@@ -1,20 +1,5 @@
 {
-    "1.8.55a": [
-        "Added new feature for beta testers tracking",
-        "Improved changelog display system",
-        "Fixed various UI bugs",
-        "Optimized performance for large changelogs"
-    ],
-    "1.8.54b": [
-        "Initial implementation of changelog system",
-        "Added version comparison functionality",
-        "Implemented window dragging and sizing",
-        "Added custom title bar support"
-    ],
-    "1.8.53": [
-        "Basic UI framework implementation",
-        "Added font support for different sizes",
-        "Implemented color system for text",
-        "Added window management system"
+    "1.8.27": [
+        "Released on GitLab"
     ]
 }
