@@ -1,6 +1,6 @@
 script_name("autobind")
 script_description("Autobind is a collection of useful features and modifications")
-script_version("1.8.27")
+script_version("1.8.27a")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
