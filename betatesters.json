@@ -1,0 +1,14 @@
+[
+    {
+        "nickName": "ExampleTester1",
+        "discord": "ExampleTester1#1234",
+        "bugFinds": "5",
+        "hoursWasted": 120.5
+    },
+    {
+        "nickName": "ExampleTester2",
+        "discord": "ExampleTester2#5678",
+        "bugFinds": "3",
+        "hoursWasted": 85.25
+    }
+]
