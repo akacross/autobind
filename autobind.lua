@@ -1,8 +1,8 @@
 script_name("autobind")
 script_description("Autobind is a collection of useful features and modifications")
-script_version("1.8.27")
+script_version("1.8.27a")
 script_authors("akacross")
-script_url("https://akacross.net/")
+script_url("https://gitlab.com/akacross/autobind/")
 
 local shortName = "ab"
 
@@ -10,6 +10,7 @@ local scriptPath = thisScript().path
 local scriptName = thisScript().name
 local scriptVersion = thisScript().version
 local scriptDesc = thisScript().description
+local scriptUrl = thisScript().url
 
 local workingDir = getWorkingDirectory()
 
@@ -31,51 +32,27 @@ local Files = {
     trebucbd = Paths.windowsFonts .. 'trebucbd.ttf'
 }
 
-local function isBetaUrl(bool)
-    return "https://gitlab.com/akacross/autobind/-/raw/main/" .. (bool and "beta/" or "")
+local function getBranchUrl(bool)
+    return scriptUrl .. "-/raw/" .. (bool and "beta/" or "main/")
 end
 
 local Urls = {
-    libraries = isBetaUrl(false) .. "lib/",
-    resource = isBetaUrl(false) .. "resource/",
+    libraries = getBranchUrl(false) .. "lib/",
+    resource = getBranchUrl(false) .. "resource/",
     script = function(bool)
-        return isBetaUrl(bool) .. scriptName .. ".lua"
+        return getBranchUrl(bool) .. scriptName .. ".lua"
     end,
     update = function(bool)
-        return isBetaUrl(bool) .. "update.json"
+        return getBranchUrl(bool) .. "update.json"
     end,
-    skinsPath = isBetaUrl(false) .. "resource/skins/",
-    skins = isBetaUrl(false) .. "skins.json",
-    names = isBetaUrl(false) .. "names.json",
-    charges = isBetaUrl(false) .. "charges.json",
-    changelog = isBetaUrl(false) .. "changelog.json",
-    betatesters = isBetaUrl(true) .. "betatesters.json",
-    scriptGitHub = "https://gitlab.com/akacross/autobind"
+    skinsPath = "https://assets.open.mp/assets/images/skins/",
+    skins = getBranchUrl(false) .. "skins.json",
+    names = getBranchUrl(false) .. "names.json",
+    charges = getBranchUrl(false) .. "charges.json",
+    changelog = getBranchUrl(false) .. "changelog.json",
+    betatesters = getBranchUrl(true) .. "betatesters.json",
+    scriptGitHub = scriptUrl
 }
-
-for _, url in pairs(Urls) do
-    if type(url) == "function" then
-        print(url())
-    else
-        print(url)
-    end
-end
-
---[[
-
-[ML] [18:30:46.267] [script] autobind: https://gitlab.com/akacross/autobind/-/raw/main/autobind.lua
-[ML] [18:30:46.267] [script] autobind: https://gitlab.com/akacross/autobind/-/raw/main/changelog.json
-[ML] [18:30:46.267] [script] autobind: https://gitlab.com/akacross/autobind/-/raw/main/names.json
-[ML] [18:30:46.267] [script] autobind: https://gitlab.com/akacross/autobind/-/raw/main/resource/
-[ML] [18:30:46.267] [script] autobind: https://gitlab.com/akacross/autobind/-/raw/main/beta/betatesters.json
-[ML] [18:30:46.267] [script] autobind: https://gitlab.com/akacross/autobind/-/raw/main/skins.json
-[ML] [18:30:46.267] [script] autobind: https://gitlab.com/akacross/autobind/-/raw/main/lib/
-[ML] [18:30:46.267] [script] autobind: https://gitlab.com/akacross/autobind/-/raw/main/charges.json
-[ML] [18:30:46.267] [script] autobind: https://gitlab.com/akacross/autobind/-/raw/main/resource/skins/
-[ML] [18:30:46.268] [script] autobind: https://gitlab.com/akacross/autobind/-/raw/main/update.json
-[ML] [18:30:46.268] [script] autobind: https://github.com/akacross/autobind
-
-]]
 
 local function safeRequire(moduleName)
     local ok, result = pcall(require, moduleName)
@@ -84,6 +61,12 @@ end
 
 local dependencies = {
     {required = false, name = 'ltn12', var = 'ltn12', localFile = "ltn12.lua"},
+    {required = false, name = 'mime', var = 'mime', 
+        localFiles = {
+            "mime.lua",
+            "mime/core.dll"
+        }
+    },
     {required = false, name = 'ssl.https', var = 'https', 
         localFiles = {
             "ssl.dll",
@@ -111,9 +94,12 @@ local dependencies = {
         }, 
         callback = function(module) return module.configure() end
     },
+    {required = false, name = 'vector3d', var = 'vector3d', localFile = "vector3d.lua"},
+    {required = false, name = 'inicfg', var = 'inicfg', localFile = "inicfg.lua"},
+    {required = false, name = 'sampfuncs', var = 'sampfuncs', localFile = "sampfuncs.lua"}, 
     {required = true, name = 'moonloader', var = 'moonloader', localFile = "moonloader.lua"}, 
     {required = true, name = 'ffi', var = 'ffi'},
-    {required = true, name = 'memory', var = 'mem'},
+    {required = true, name = 'memory', var = 'mem', localFile = "memory.lua"},
     {required = true, name = 'vkeys', var = 'vk', localFile = "vkeys.lua"},
     {required = true, name = 'game.keys', var = 'gkeys',
         localFiles = {
@@ -135,7 +121,8 @@ local dependencies = {
             "mimgui/cimguidx9.dll",
             "mimgui/dx9.lua",
             "mimgui/imgui.lua",
-            "mimgui/init.lua"
+            "mimgui/init.lua",
+            "mimgui/win32.lua"
         }
     },
     {required = true, name = 'encoding', var = 'encoding',
@@ -277,9 +264,9 @@ local function checkAndDownloadDependencies(callback)
 
         if not filesMissing then
             if dep.import == nil then
-                local mod = safeRequire(dep.name)
+                local mod, err = safeRequire(dep.name)
                 if not mod then
-                    print("Missing dependency and no download info provided: " .. dep.name)
+                    print("Missing dependency and no download info provided: " .. dep.name .. " (" .. err .. ")")
                 end
 
                 if dep.version then
@@ -1417,7 +1404,7 @@ local lastMouseY = 0
 local skinsUrls = {}
 for i = 0, 311 do
     table.insert(skinsUrls, {
-        url = string.format("%sSkin_%d.png", Urls.skinsPath, i),
+        url = string.format("%s%d.png", Urls.skinsPath, i),
         path = string.format("%sSkin_%d.png", Paths.skins, i),
         replace = false,
         index = i
@@ -1547,7 +1534,7 @@ local fetchOperations = {
             namesList = table.listToSet(autobind.AutoVest.names)
         end
     },
-    {
+    --[[{
         name = "charges",
         url = function() return Urls.charges end,
         condition = function() return autobind.Settings.mode == "Faction" end,
@@ -1558,7 +1545,7 @@ local fetchOperations = {
             end
             return false
         end
-    },
+    },]]
     {
         name = "betatesters",
         url = function() return Urls.betatesters end,
@@ -1711,27 +1698,8 @@ function initializeComponents()
     menu.Initialized[0] = true
 end
 
-local oldConfigNames = {"autobind", "autofind", "lastbackup", "names", "pedscount", "reconnect", "skins"}
-
 function main()
 	if not isSampLoaded() or not isSampfuncsLoaded() then return end
-
-    for _, filename in ipairs(oldConfigNames) do
-        local file = Paths.settings .. filename .. ".json"
-        if doesFileExist(file) then
-            local remove, error = pcall(os.remove, file)
-            if not remove then
-                print("Error removing file: " .. error)
-            end
-        end
-    end
-
-    if doesFileExist(Paths.config .. "autobind.json") then
-        local remove, error = pcall(os.remove, Paths.config .. "autobind.json")
-        if not remove then
-            print("Error removing file: " .. error)
-        end
-    end
 
 	-- Create Directories and load all configs
     for _, path in pairs({Paths.libraries, Paths.config, Paths.resource, Paths.settings, Paths.skins, Paths.fonts}) do
