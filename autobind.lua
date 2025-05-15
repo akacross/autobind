@@ -1,6 +1,6 @@
 script_name("autobind")
 script_description("Autobind is a collection of useful features and modifications")
-script_version("1.8.27a")
+script_version("1.8.27a1")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -131,7 +131,6 @@ local dependencies = {
             "iconv.dll"
         }
     },
-    {required = true, name = "tabler_icons", var = "ti", localFile = "tabler_icons.lua"},
     {required = true, name = 'fAwesome5', var = 'fa', localFile = "fAwesome5.lua", resourceFile = "fonts/fa-solid-900.ttf"},
     {import = true, name = "mimtoasts", var = "mimtoasts", localFile = "mimtoasts.lua"},
     {required = true, name = 'samp.events', var = 'sampev',
@@ -321,9 +320,7 @@ function main()
     wait(-1)
 end
 
--- Start checking (and, if needed, downloading) missing dependencies.
 local mainScript, scriptError = xpcall(checkAndDownloadDependencies, debug.traceback, function()
-
 local statusMessages = {success = {}, failed = {}}
 
 for _, dep in ipairs(dependencies) do
@@ -370,22 +367,21 @@ if #statusMessages.failed > 0 then
     print("Failed to load modules: " .. table.concat(statusMessages.failed, ", "))
 end
 
--- Dynamically set script dependencies if needed.
 script_dependencies(table.unpack(statusMessages.success))
 
 encoding.default = 'CP1251'
 local u8 = encoding.UTF8
 
-local pivots = {
-    {name = "Top-Left", value = {x = 0.0, y = 0.0}, icon = fa.ICON_FA_ARROW_LEFT},
-    {name = "Top-Center", value = {x = 0.5, y = 0.0}, icon = fa.ICON_FA_ARROW_UP},
-    {name = "Top-Right", value = {x = 1.0, y = 0.0}, icon = fa.ICON_FA_ARROW_RIGHT},
-    {name = "Center-Left", value = {x = 0.0, y = 0.5}, icon = fa.ICON_FA_ARROW_LEFT},
-    {name = "Center", value = {x = 0.5, y = 0.5}, icon = fa.ICON_FA_SQUARE},
-    {name = "Center-Right", value = {x = 1.0, y = 0.5}, icon = fa.ICON_FA_ARROW_RIGHT},
-    {name = "Bottom-Left", value = {x = 0.0, y = 1.0}, icon = fa.ICON_FA_ARROW_LEFT},
-    {name = "Bottom-Center", value = {x = 0.5, y = 1.0}, icon = fa.ICON_FA_ARROW_DOWN},
-    {name = "Bottom-Right", value = {x = 1.0, y = 1.0}, icon = fa.ICON_FA_ARROW_RIGHT}
+local pivotTypes = {
+    {name = "Top-Left", value = {x = 0.0, y = 0.0}, icon = function() return fa.ICON_FA_ARROW_LEFT end},
+    {name = "Top-Center", value = {x = 0.5, y = 0.0}, icon = function() return fa.ICON_FA_ARROW_UP end},
+    {name = "Top-Right", value = {x = 1.0, y = 0.0}, icon = function() return fa.ICON_FA_ARROW_RIGHT end},
+    {name = "Center-Left", value = {x = 0.0, y = 0.5}, icon = function() return fa.ICON_FA_ARROW_LEFT end},
+    {name = "Center", value = {x = 0.5, y = 0.5}, icon = function() return fa.ICON_FA_SQUARE end},
+    {name = "Center-Right", value = {x = 1.0, y = 0.5}, icon = function() return fa.ICON_FA_ARROW_RIGHT end},
+    {name = "Bottom-Left", value = {x = 0.0, y = 1.0}, icon = function() return fa.ICON_FA_ARROW_LEFT end},
+    {name = "Bottom-Center", value = {x = 0.5, y = 1.0}, icon = function() return fa.ICON_FA_ARROW_DOWN end},
+    {name = "Bottom-Right", value = {x = 1.0, y = 1.0}, icon = function() return fa.ICON_FA_ARROW_RIGHT end}
 }
 
 local locationTypes = {}
@@ -857,7 +853,6 @@ local autobind_defaults = {
 
 local autobind = configs.deepCopy(autobind_defaults)
 
--- Horizon Server Health
 local hzrpHealth = 5000000
 
 local guardTime = 12.0
@@ -1209,11 +1204,21 @@ local currentContent = nil
 local isUpdateHovered = false
 
 local updateStatusIcons = {
-    up_to_date = fa.ICON_FA_CHECK .. ' Up to date',
-    new_version = fa.ICON_FA_RETWEET .. ' Update\nNew Version',
-    outdated = fa.ICON_FA_EXCLAMATION_TRIANGLE .. ' Update\n Outdated',
-    failed = fa.ICON_FA_EXCLAMATION_TRIANGLE .. ' Update\n    Failed',
-    beta_version = fa.ICON_FA_RETWEET .. ' Update\nBeta Version'
+    up_to_date = function(showIcon) 
+        return (showIcon and fa.ICON_FA_CHECK .. ' '  or '') .. 'Up to date' 
+    end,
+    new_version = function(showIcon) 
+        return (showIcon and fa.ICON_FA_RETWEET .. ' '  or '') .. 'Update\nNew Version' 
+    end,
+    outdated = function(showIcon) 
+        return (showIcon and fa.ICON_FA_EXCLAMATION_TRIANGLE .. ' '  or '') .. 'Update\n Outdated' 
+    end,
+    failed = function(showIcon)
+        return (showIcon and fa.ICON_FA_EXCLAMATION_TRIANGLE .. ' '  or '') .. 'Update\n    Failed' 
+    end,
+    beta_version = function(showIcon) 
+        return (showIcon and fa.ICON_FA_RETWEET .. ' ' or '') .. 'Update\nBeta Version' 
+    end
 }
 
 local updateTypeStyles = {
@@ -1224,11 +1229,15 @@ local updateTypeStyles = {
     beta_version = 1
 }
 
+local function titleBar(message)
+    return ("{%06x}%s{%06x} %s - v%s - %s"):format(clr_GREEN, fa.ICON_FA_CANNABIS, clr_WHITE, shortName:upper(), scriptVersion, message)
+end
+
 local menu = {
     Initialized = new.bool(false),
     Confirm = {
         flags = imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoTitleBar,
-        title = function() return ("{%06x}%s{%06x} %s - Update Script"):format(clr_GREEN, fa.ICON_FA_CANNABIS, clr_WHITE, shortName:upper()) end,
+        title = function() return titleBar("Update Script") end,
         window = new.bool(false),
         size = {x = 282, y = 160},
         pivot = {x = 0.5, y = 0.5},
@@ -1237,8 +1246,8 @@ local menu = {
     },
 	Settings = {
         flags = imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoTitleBar,
-        title = function() 
-            return ("{%06x}%s{%06x} %s - v%s - Type '{%06x}/ab help{%06x}' for more info."):format(clr_GREEN, fa.ICON_FA_CANNABIS, clr_WHITE, shortName:upper(), scriptVersion, clr_GREY, clr_WHITE) 
+        title = function()
+            return titleBar("Type '{%06x}/ab help{%06x}' for more info."):format(clr_GREY, clr_WHITE)
         end,
 		window = new.bool(false),
         size = {x = 588, y = 410},
@@ -1270,7 +1279,7 @@ local menu = {
     },
     Charges = {
         flags = imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoTitleBar,
-        title = function() return ("{%06x}%s{%06x} %s - Charges"):format(clr_GREEN, fa.ICON_FA_CANNABIS, clr_WHITE, shortName:upper()) end,
+        title = function() return titleBar("Charges") end,
 		window = new.bool(false),
         size = {x = 575, y = 420},
         pivot = {x = 0.5, y = 0.5},
@@ -1278,7 +1287,7 @@ local menu = {
     },
 	Names = {
         flags = imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoTitleBar,
-        title = function() return ("{%06x}%s{%06x} %s - Name Settings"):format(clr_GREEN, fa.ICON_FA_CANNABIS, clr_WHITE, shortName:upper()) end,
+        title = function() return titleBar("Name Settings") end,
 		window = new.bool(false),
         size = {x = 494, y = 154},
         pivot = {x = 0.5, y = 0.5},
@@ -1286,7 +1295,7 @@ local menu = {
 	},
 	Skins = {
         flags = imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoTitleBar,
-        title = function() return ("{%06x}%s{%06x} %s - %s Skins"):format(clr_GREEN, fa.ICON_FA_CANNABIS, clr_WHITE, shortName:upper(), autobind.Settings.mode or "Unknown") end,
+        title = function() return titleBar("Skins") end,
 		window = new.bool(false),
         size = {x = 472, y = 395},
         pivot = {x = 0.5, y = 0.5},
@@ -1314,7 +1323,13 @@ local menu = {
 	Changelog = {
         flags = imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoTitleBar,
         title = function() 
-            return ("{%06x}%s{%06x} %s - Script: v%s - Latest: v%s - Last: v%s - Updated: %s - Updated By: %s"):format(clr_GREEN, fa.ICON_FA_CANNABIS, clr_WHITE, shortName:upper(), scriptVersion, currentContent.version or "Unknown", currentContent.lastversion or "Unknown", currentContent.date or "Unknown", currentContent.updatedBy or "Unknown")
+            return titleBar("Script: v%s - Latest: v%s - Last: v%s - Updated: %s - Updated By: %s"):format(
+                scriptVersion, 
+                currentContent.version or "N/A", 
+                currentContent.lastversion or "N/A", 
+                currentContent.date or "N/A", 
+                currentContent.updatedBy or "N/A"
+            )
         end,
 		window = new.bool(false),
         size = {x = 650, y = 400},
@@ -1329,7 +1344,7 @@ local menu = {
     FastMap = {
         flags = imgui.WindowFlags.NoDecoration + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoScrollWithMouse,
         title = function() 
-            return ("{%06x}%s{%06x} %s - Fast Map"):format(clr_GREEN, fa.ICON_FA_CANNABIS, clr_WHITE, shortName:upper())
+            return titleBar("Fast Map")
         end,
 		window = new.bool(false),
         size = {x = resX - 380, y = resY - 380},
@@ -1339,7 +1354,7 @@ local menu = {
     ATM = {
         flags = imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoTitleBar,
         title = function() 
-            return ("{%06x}%s{%06x} %s - ATM"):format(clr_GREEN, fa.ICON_FA_CANNABIS, clr_WHITE, shortName:upper())
+            return titleBar("ATM")
         end,
         window = new.bool(false),
         size = {x = 350, y = 256},
@@ -1643,7 +1658,7 @@ function initializeComponents()
 
     if autobind.Settings.checkForUpdates then
         updateCheck(function()
-            mimtoasts.Show(updateStatusIcons[updateStatus] or "Update", updateTypeStyles[updateStatus] or 0, 4)
+            mimtoasts.Show(updateStatusIcons[updateStatus](false) or "Update", updateTypeStyles[updateStatus] or 0, 4)
         end)
     end
 
@@ -1753,7 +1768,7 @@ function main()
             end
         end
 
-        if sampGetGamestate() == 3 and (isCharOnFoot(ped) or isCharInWater(ped) or isCharInAnyCar(ped)) then
+        if sampGetGamestate() == 3 --[[and (isCharOnFoot(ped) or isCharInWater(ped) or isCharInAnyCar(ped))]] then
             if not hasPlayerConnected then
                 hasPlayerConnected = true
             end
@@ -2683,7 +2698,7 @@ local dialogConfigs = {
         onButton1 = function(list)
             autobind.TimeAndWeather.weather = list
             if list >= 22 then
-                formattedAddChatMessage("You have selected weather: Unknown.")
+                formattedAddChatMessage("You have selected weather: N/A.")
             else
                 formattedAddChatMessage(("You have selected weather: %s (%d)."):format(getWeatherName(list), list))
             end
@@ -3081,7 +3096,7 @@ local clientCommands = {
     },
 	autofind = {
         cmd = "autofind",
-        alt = {--[["find",]] "af"},
+        alt = {"af"},
         desc = "Repeativly finds a player every 20 seconds",
         id = 5,
         func = function(cmd, params)
@@ -3121,7 +3136,7 @@ local clientCommands = {
             autofind.playerId = playerid
             autofind.playerName = name
             if autofind.enable then
-                local displayName = name and name:gsub("_", " ") or "Unknown"
+                local displayName = name and name:gsub("_", " ") or "N/A"
                 formattedAddChatMessage(string.format("Now finding: {%06x}%s (ID %d).", clr_REALGREEN, displayName, playerid))
                 autofind.location = ""
                 return
@@ -3998,7 +4013,7 @@ local autobindCommands = {
             table.sort(functionsToRun, function(a, b) return a.id < b.id end)
 
             for _, item in ipairs(functionsToRun) do
-                local status = item.status or "unknown"
+                local status = item.status or "n/a"
                 local state = item.enabled and "started" or "idle"
 
                 local statusColor
@@ -4190,6 +4205,9 @@ function onScriptTerminate(scr, quitGame)
 		for _, command in pairs(clientCommands) do
 			sampUnregisterChatCommand(command.cmd)
 		end
+
+        --saveAllConfigs()
+        print("exit autobind")
 	end
 end
 
@@ -4228,8 +4246,8 @@ local messageHandlers = {
                     configs.saveConfigWithErrorHandling(Files.currentplayer, autobind.CurrentPlayer)
                     configs.saveConfigWithErrorHandling(Files.vehiclestorage, autobind.VehicleStorage)
 
-                    sampSendChat("/stats")
                     statsCmdSent = true
+                    sampSendChat("/stats")
                 end)
 
                 return {clrRGBA["NEWS"], string.format("Welcome to Horizon Roleplay, {%06x}%s.", clr_GREY, name)}
@@ -4710,10 +4728,12 @@ local messageHandlers = {
             formattedAddChatMessage("You can't use your lockers if you were recently shot. Timer extended by 5 seconds.")
             setTimer(5, timers.Heal)
 
-            lockers["FactionLocker"].isBindActive = false
             if lockers["FactionLocker"].thread then
                 lockers["FactionLocker"].thread:terminate()
             end
+
+            lockers["FactionLocker"].isBindActive = false
+            lockers["FactionLocker"].isProcessing = false
 
             return false
         end
@@ -5295,17 +5315,6 @@ local messageHandlers = {
             end
         end
     },
-    {   -- You have switched to faction ID %d+ ((.+))%.$
-        pattern = "^You have switched to faction ID (%d+)%s*%((.+)%)%.$",
-        color = clrRGBA["LIGHTBLUE"],
-        action = function(factionId, factionName)
-            --[[if not autobind.Faction then
-                return
-            end]]
-
-            debugMessage(string.format("%s %s", factionId, factionName), false, true)
-        end
-    },
     {   -- * You sold your (.+) to (.+) for %$([%d,]+)%.$
         pattern = "^%* You sold your (.+) to (.+) for %$([%d,]+)%.$",
         color = clrRGBA["WHITE"],
@@ -5354,29 +5363,17 @@ local messageHandlers = {
         pattern = "^HQ:%s*Suspect:%s*%{%x+%}(.-)%{%x+%}%s*-%s*Crime:%s*%{%x+%}(.-)$",
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(suspect, crime)
-            local id = sampGetPlayerIdByNickname(suspect:gsub(" ", "_"))
-            updateWantedList("charged", "add", suspect, id, 1)
+            local suspectId = sampGetPlayerIdByNickname(suspect:gsub(" ", "_"))
+            updateWantedList("charged", "add", suspect, suspectId, 1)
 
             if factionChargeReporter then
-                autobind.Charges.List = autobind.Charges.List or {}
-                autobind.Charges.List[suspect] = autobind.Charges.List[suspect] or {crimes = {}, totalCharges = 0, totalArrests = 0}
-                
-                local currentTime = os.time()
-                table.insert(autobind.Charges.List[suspect].crimes, {
-                    crime = crime,
-                    reporter = factionChargeReporter,
-                    timestamp = currentTime,
-                    date = os.date("%Y-%m-%d %H:%M:%S", currentTime)
-                })
-                
-                autobind.Charges.List[suspect].totalCharges = (autobind.Charges.List[suspect].totalCharges or 0) + 1
-
                 if autobind.Faction.hideChargeReporter then
                     local reporter = factionChargeReporter
+                    local reporterId = sampGetPlayerIdByNickname(reporter:gsub(" ", "_"))
                     factionChargeReporter = nil
                     return {
                         clrRGBA["TEAM_BLUE_COLOR"], 
-                        string.format("HQ: LEO: {%06x}%s{%06x} Suspect: {%06x}%s [%s]", clr_WHITE, reporter, clr_TEAM_BLUE_COLOR, clr_WHITE, suspect, crime)
+                        string.format("HQ: %s(%d) has charged %s(%d) with {%06x}'%s'", reporter, reporterId, suspect, suspectId, clr_WHITE, crime)
                     }
                 end
             end
@@ -5397,19 +5394,6 @@ local messageHandlers = {
         action = function(name, store, location)
             local id = sampGetPlayerIdByNickname(name:gsub(" ", "_"))
             updateWantedList("robbery", "add", name, id, 1)
-
-            autobind.Charges.List = autobind.Charges.List or {}
-            autobind.Charges.List[name] = autobind.Charges.List[name] or {crimes = {}, totalCharges = 0, totalArrests = 0}
-            
-            local currentTime = os.time()
-            table.insert(autobind.Charges.List[name].crimes, {
-                crime = "Robbery",
-                reporter = "Store Clerk",
-                timestamp = currentTime,
-                date = os.date("%Y-%m-%d %H:%M:%S", currentTime)
-            })
-            
-            autobind.Charges.List[name].totalCharges = (autobind.Charges.List[name].totalCharges or 0) + 1
         end
     },
     {   -- HQ: All units, officer Wajahat Bukhari has completed their assignment.
@@ -5429,21 +5413,6 @@ local messageHandlers = {
             checkWantedList("processed", name, nil)
 
             if factionArrestReporter then
-                autobind.Charges.List = autobind.Charges.List or {}
-                autobind.Charges.List[name] = autobind.Charges.List[name] or {crimes = {}, totalArrests = 0, totalCharges = 0}
-                
-                local currentTime = os.time()
-                table.insert(autobind.Charges.List[name].crimes, {
-                    crime = "Arrested",
-                    reporter = factionArrestReporter,
-                    timestamp = currentTime,
-                    date = os.date("%Y-%m-%d %H:%M:%S", currentTime)
-                })
-
-                autobind.Charges.List[name].totalArrests = (autobind.Charges.List[name].totalArrests or 0) + 1
-
-                --configs.saveConfigWithErrorHandling(Files.charges, autobind.Charges)
-
                 if autobind.Faction.hideArrestReporter then
                     local reporter = factionArrestReporter
                     factionArrestReporter = nil
@@ -5823,23 +5792,8 @@ local messageHandlers = {
     }
 }
 
-function listSuspectCharges(suspect)
-    if not autobind.Charges.List or not autobind.Charges.List[suspect] then
-        formattedAddChatMessage(string.format("No charges found for %s", suspect))
-        return
-    end
-    
-    local charges = autobind.Charges.List[suspect]
-    formattedAddChatMessage(string.format("%s has %d total charges:", suspect, charges.totalCharges or #charges.crimes))
-    
-    for i, crimeData in ipairs(charges.crimes) do
-        formattedAddChatMessage(string.format("  %d. Crime: %s | Reported by: %s | Date: %s", 
-            i, crimeData.crime, crimeData.reporter, crimeData.date or "Unknown"))
-    end
-end
-
 function sampev.onServerMessage(color, text)
-    if not isGameFocused or not hasConfigLoaded then
+    if --[[not isGameFocused or]] not hasConfigLoaded then
         goto skipServerMessage
     end
 
@@ -6814,7 +6768,7 @@ local buttons1 = {
     {   -- Update Button
         id = 5,
         icon = function() 
-            return updateStatusIcons[updateStatus] or "Update"
+            return updateStatusIcons[updateStatus](true) or "Update"
         end,
         tooltip = function() return 'Check for update' end,
         action = function()
@@ -6832,7 +6786,7 @@ local buttons1 = {
                     menu.Confirm.window[0] = true
                 end
     
-                mimtoasts.Show(updateStatusIcons[updateStatus] or "Update", updateTypeStyles[updateStatus] or 0, 4)
+                mimtoasts.Show(updateStatusIcons[updateStatus](false) or "Update", updateTypeStyles[updateStatus] or 0, 4)
             end)
         end,
         color = function()
@@ -7347,9 +7301,9 @@ function(self)
         for _, value in pairs(autobind[vsKey].Vehicles[playerName]) do
             if value.id and value.status and value.vehicle and value.location then
                 table.insert(vehText.id, string.format("%s", value.id and value.id + 1 or "N/A"))
-                table.insert(vehText.status, string.format("%s", value.status or "Unknown"))
-                table.insert(vehText.vehicle, string.format("%s", value.vehicle or "Unknown"))
-                table.insert(vehText.location, string.format("%s", value.location or "Unknown"))
+                table.insert(vehText.status, string.format("%s", value.status or "N/A"))
+                table.insert(vehText.vehicle, string.format("%s", value.vehicle or "N/A"))
+                table.insert(vehText.location, string.format("%s", value.location or "N/A"))
             end
         end
 
@@ -7728,6 +7682,11 @@ function renderMainSettings(label)
             imgui_funcs.CustomTooltip("Opens faction locker settings.")
             imgui_funcs.CustomTooltip(string.format("You can also use {%06x}'/%s locker'{%06x} to open this menu.", clr_GREY, shortName, clr_WHITE))
         end
+
+        imgui.PushFont(fontData.medium.font)
+        imgui.SameLine()
+        imgui.Text(autobind.Settings.mode or "N/A")
+        imgui.PopFont()
     end
     imgui.EndChild()
     imgui.PopFont()
@@ -8511,9 +8470,9 @@ function renderWanted()
     imgui.SameLine()
     imgui.PushItemWidth(125)
     if imgui.BeginCombo("Align", findPivotIndex(autobind.Wanted.Pivot)) then
-        for i = 1, #pivots do
-            local pivot = pivots[i]
-            if imgui.Selectable(pivot.name .. " " .. pivot.icon, comparePivots(autobind.Wanted.Pivot, pivot.value)) then
+        for i = 1, #pivotTypes do
+            local pivot = pivotTypes[i]
+            if imgui.Selectable(pivot.name .. " " .. pivot.icon(), comparePivots(autobind.Wanted.Pivot, pivot.value)) then
                 autobind.Wanted.Pivot = pivot.value
             end
         end
@@ -8744,9 +8703,9 @@ function renderVehicleStorage()
     imgui.SameLine()
     imgui.PushItemWidth(125)
     if imgui.BeginCombo("Align##Vstorage", findPivotIndex(autobind.VehicleStorage.Pivot)) then
-        for i = 1, #pivots do
-            local pivot = pivots[i]
-            if imgui.Selectable(pivot.name .. " " .. pivot.icon, comparePivots(autobind.VehicleStorage.Pivot, pivot.value)) then
+        for i = 1, #pivotTypes do
+            local pivot = pivotTypes[i]
+            if imgui.Selectable(pivot.name .. " " .. pivot.icon(), comparePivots(autobind.VehicleStorage.Pivot, pivot.value)) then
                 autobind.VehicleStorage.Pivot = pivot.value
             end
         end
@@ -9271,9 +9230,9 @@ function comparePivots(pivot1, pivot2)
 end
 
 function findPivotIndex(pivot)
-    for i, p in ipairs(pivots) do
+    for i, p in ipairs(pivotTypes) do
         if comparePivots(p.value, pivot) then
-            return p.name .. " " .. p.icon
+            return p.name .. " " .. p.icon()
         end
     end
     return "Unknown"
