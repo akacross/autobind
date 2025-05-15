@@ -1,6 +1,6 @@
 script_name("autobind")
 script_description("Autobind is a collection of useful features and modifications")
-script_version("1.8.27a1")
+script_version("1.8.27a2")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -2326,10 +2326,24 @@ local keyFunctions = {
         sampSetGamestate(1)
     end,
     UseCrack = function()
+        if checkHeal() then
+            formattedAddChatMessage("You can't heal after being attacked recently. You cannot smoke crack yet.")
+            goto skipUseCrack
+        end
+
         sampSendChat("/usecrack")
+
+        ::skipUseCrack::
     end,
     UsePot = function()
+        if checkHeal() then
+            formattedAddChatMessage("You can't heal after being attacked recently. You cannot smoke pot yet.")
+            goto skipUsePot
+        end
+
         sampSendChat("/usepot")
+
+        ::skipUsePot::
     end,
     ReloadWeapon = function()
         reloadWeapon()
@@ -4238,16 +4252,18 @@ local messageHandlers = {
 
                 -- Reset vehicle storage status
                 lua_thread.create(function()
-                    wait(500)
+                    wait(0)
+                    mimtoasts.Show("Initalizing in 2 seconds.", 0, 4)
+                    wait(2000)
                     initializeVehicleStorage()
                     autobind.CurrentPlayer.welcomeMessage = true
 
                     -- Save settings
-                    configs.saveConfigWithErrorHandling(Files.currentplayer, autobind.CurrentPlayer)
-                    configs.saveConfigWithErrorHandling(Files.vehiclestorage, autobind.VehicleStorage)
+                    --configs.saveConfigWithErrorHandling(Files.currentplayer, autobind.CurrentPlayer)
+                    --configs.saveConfigWithErrorHandling(Files.vehiclestorage, autobind.VehicleStorage)
 
-                    statsCmdSent = true
                     sampSendChat("/stats")
+                    statsCmdSent = true
                 end)
 
                 return {clrRGBA["NEWS"], string.format("Welcome to Horizon Roleplay, {%06x}%s.", clr_GREY, name)}
@@ -4292,12 +4308,7 @@ local messageHandlers = {
         pattern = "(.-)%s*-%s*%(Level%:%s*(.-)%)%s*-%s*%(Playing%s*hours%:%s*(.-)%)%s*-%s*%(Gender%:%s*(.-)%)%s*-%s*%(Age%:%s*(.-)%)%s*-%s*%(Phone%s*number%:%s*(.-)%)%s*-%s*%(Warnings%:%s*(.-)%)?$",
         color = clrRGBA["WHITE"],
         action = function(name, level, hours, gender, age, number, warnings)
-            --print(name, level, hours, gender, age, number, warnings)
             if statsCmdSent then
-                lua_thread.create(function()
-                    wait(500)
-                    statsCmdSent = false
-                end)
                 return false
             end
         end
@@ -4306,61 +4317,66 @@ local messageHandlers = {
         pattern = "^%((.-)%)%s*-%s*%(Rank%:%s*(.-)%)%s*-%s*%((.-)%)%s*-%s*%(Job%:%s*(.-)%)%s*-%s*%(Job%s*2:%s*(.-)%)?$",
         color = clrRGBA["FORSTATS"],
         action = function(type, rank, division, job, job2)
-            local detectPattern = "^Lawyer %[lvl%: (.-)%]$"
-            local lawyerLevel = job:match(detectPattern) or job2:match(detectPattern)
-            if lawyerLevel then
-                wanted.lawyer = true
-            else
-                wanted.lawyer = false
-            end
-
-            local typeName = type:gsub("Faction: ", ""):gsub("Family: ", "")
-            if type:match("^Faction%:%s*None$") then
-                autobind.Settings.mode = "Civilian"
-                autobind.Faction.type = typeName
-
-                configs.saveConfigWithErrorHandling(Files.faction, autobind.Faction)
-            elseif type:match("^Faction%:%s*(.-)$") and factions.active[typeName] then
-                autobind.Settings.mode = "Faction"
-                autobind.Faction.type = typeName
-
-                -- Enable wanted list because you are now in faction mode.
-                wanted.lawyer = true
-
-                if accepter.enable then
-                    formattedAddChatMessage("Auto Accept is now disabled because you are now in Faction Mode.")
-                    accepter.enable = false
+            if statsCmdSent then
+                local detectPattern = "^Lawyer %[lvl%: (.-)%]$"
+                local lawyerLevel = job:match(detectPattern) or job2:match(detectPattern)
+                if lawyerLevel then
+                    wanted.lawyer = true
+                else
+                    wanted.lawyer = false
                 end
 
-                if typeName == "ARES" then
-                    local aresPriceMapping = {
-                        ["SPAS-12"] = 3200,
-                        ["MP5"]    = 250,
-                        ["M4"]     = 2100,
-                        ["AK-47"]  = 2100,
-                        ["Sniper"] = 5500
-                    }
+                local typeName = type:gsub("Faction: ", ""):gsub("Family: ", "")
+                if type:match("^Faction%:%s*None$") then
+                    autobind.Settings.mode = "Civilian"
+                    autobind.Faction.type = typeName
 
-                    for i, item in ipairs(lockers.FactionLocker.Items) do
-                        if aresPriceMapping[item.label] then
-                            item.price = aresPriceMapping[item.label]
+                    configs.saveConfigWithErrorHandling(Files.faction, autobind.Faction)
+                elseif type:match("^Faction%:%s*(.-)$") and factions.active[typeName] then
+                    autobind.Settings.mode = "Faction"
+                    autobind.Faction.type = typeName
+
+                    -- Enable wanted list because you are now in faction mode.
+                    wanted.lawyer = true
+
+                    if accepter.enable then
+                        formattedAddChatMessage("Auto Accept is now disabled because you are now in Faction Mode.")
+                        accepter.enable = false
+                    end
+
+                    if typeName == "ARES" then
+                        local aresPriceMapping = {
+                            ["SPAS-12"] = 3200,
+                            ["MP5"]    = 250,
+                            ["M4"]     = 2100,
+                            ["AK-47"]  = 2100,
+                            ["Sniper"] = 5500
+                        }
+
+                        for i, item in ipairs(lockers.FactionLocker.Items) do
+                            if aresPriceMapping[item.label] then
+                                item.price = aresPriceMapping[item.label]
+                            end
                         end
                     end
+
+                    configs.saveConfigWithErrorHandling(Files.faction, autobind.Faction)
+                elseif type:match("^Family%:%s*(.-)$") then
+                    autobind.Settings.mode = "Family"
+                    autobind.Family.name = typeName
+
+                    configs.saveConfigWithErrorHandling(Files.family, autobind.Family)
+                else
+                    print("Other type:", typeName)
                 end
 
-                configs.saveConfigWithErrorHandling(Files.faction, autobind.Faction)
-            elseif type:match("^Family%:%s*(.-)$") then
-                autobind.Settings.mode = "Family"
-                autobind.Family.name = typeName
+                configs.saveConfigWithErrorHandling(Files.settings, autobind.Settings)
 
-                configs.saveConfigWithErrorHandling(Files.family, autobind.Family)
-            else
-                print("Other type:", typeName)
-            end
+                lua_thread.create(function()
+                    wait(500)
+                    statsCmdSent = false
+                end)
 
-            configs.saveConfigWithErrorHandling(Files.settings, autobind.Settings)
-
-            if statsCmdSent then
                 return false
             end
         end
@@ -5373,7 +5389,7 @@ local messageHandlers = {
                     factionChargeReporter = nil
                     return {
                         clrRGBA["TEAM_BLUE_COLOR"], 
-                        string.format("HQ: %s(%d) has charged %s(%d) with {%06x}'%s'", reporter, reporterId, suspect, suspectId, clr_WHITE, crime)
+                        string.format("HQ: %s (%d) has charged %s (%d) with {%06x}'%s'", reporter, reporterId, suspect, suspectId, clr_WHITE, crime)
                     }
                 end
             end
@@ -5409,16 +5425,18 @@ local messageHandlers = {
     {   -- HQ: Greg Ross has been processed, was arrested.
         pattern = "^HQ:%s*(.-)%s*has been processed, was arrested%.$",
         color = clrRGBA["ARRESTED"],
-        action = function(name)
-            checkWantedList("processed", name, nil)
+        action = function(suspect)
+            local suspectId = sampGetPlayerIdByNickname(suspect:gsub(" ", "_"))
+            checkWantedList("processed", suspect, nil)
 
             if factionArrestReporter then
                 if autobind.Faction.hideArrestReporter then
                     local reporter = factionArrestReporter
+                    local reporterId = sampGetPlayerIdByNickname(reporter:gsub(" ", "_"))
                     factionArrestReporter = nil
                     return {
                         clrRGBA["TEAM_BLUE_COLOR"], 
-                        string.format("HQ: %s has arrested %s.", reporter, name)
+                        string.format("HQ: %s (%d) has arrested %s (%d).", reporter, reporterId, suspect, suspectId)
                     }
                 end
             end
@@ -5814,7 +5832,7 @@ function sampev.onServerMessage(color, text)
 end
 
 function sampev.onSendTakeDamage(senderID, damage, weapon, Bodypart)
-    if not isGameFocused or not hasConfigLoaded then
+    if --[[not isGameFocused or]] not hasConfigLoaded then
         goto skipHealTimer
     end
 
@@ -5854,9 +5872,9 @@ function sampev.onSetSpawnInfo(team, skin, _unused, position, rotation, weapons,
 end
 
 function sampev.onSendCommand(command)
-    local checkValue = command:match("^/check%s*(.+)$")
-    if checkValue then
-        print(checkValue)
+    if command == "/stats" and statsCmdSent then
+        formattedAddChatMessage("You must wait to use /stats until data has been fetched.")
+        return false
     end
 
     if checkMuted() then
@@ -5894,7 +5912,7 @@ end
 
 -- Dynamically update the locations of the black market and faction locker
 function sampev.onCreate3DText(id, color, position, distance, testLOS, attachedPlayerId, attachedVehicleId, text)
-    if not isGameFocused or not hasConfigLoaded then
+    if --[[not isGameFocused or]] not hasConfigLoaded then
         goto skipBlackMarket
     end
 
@@ -5924,7 +5942,7 @@ function sampev.onCreate3DText(id, color, position, distance, testLOS, attachedP
 end
 
 function sampev.onShowDialog(id, style, title, button1, button2, text)
-    if not isGameFocused or not hasConfigLoaded then
+    if --[[not isGameFocused or]] not hasConfigLoaded then
         goto skipDialog
     end
 
@@ -6080,7 +6098,7 @@ function sampev.onPlayerQuit(playerId, reason)
 end
 
 function sampev.onConnectionRejected(reason)
-    if not isGameFocused or not hasConfigLoaded then
+    if --[[not isGameFocused or]] not hasConfigLoaded then
         goto skipRejected
     end
 
@@ -6094,7 +6112,7 @@ function sampev.onConnectionRejected(reason)
 end
 
 function sampev.onConnectionClosed()
-    if not isGameFocused or not hasConfigLoaded then
+    if --[[not isGameFocused or]] not hasConfigLoaded then
         goto skipClosed
     end
 
@@ -6108,7 +6126,7 @@ function sampev.onConnectionClosed()
 end
 
 function sampev.onConnectionBanned()
-    if not isGameFocused or not hasConfigLoaded then
+    if --[[not isGameFocused or]] not hasConfigLoaded then
         goto skipBanned
     end
 
@@ -6122,7 +6140,7 @@ function sampev.onConnectionBanned()
 end
 
 function sampev.onConnectionLost()
-    if not isGameFocused or not hasConfigLoaded then
+    if --[[not isGameFocused or]] not hasConfigLoaded then
         goto skipLost
     end
 
@@ -6136,7 +6154,7 @@ function sampev.onConnectionLost()
 end
 
 function sampev.onSetPlayerTime(hour, minute)
-    if not isGameFocused or not hasConfigLoaded then
+    if --[[not isGameFocused or]] not hasConfigLoaded then
         goto skipTime
     end
 
@@ -6152,7 +6170,7 @@ function sampev.onSetPlayerTime(hour, minute)
 end
 
 function sampev.onSetWeather(weatherId)
-    if not isGameFocused or not hasConfigLoaded then
+    if --[[not isGameFocused or]] not hasConfigLoaded then
         goto skipWeather
     end
 
@@ -6167,7 +6185,7 @@ function sampev.onSetWeather(weatherId)
 end
 
 function sampev.onPlayAudioStream(url, position, radius, usePosition)
-    if not isGameFocused or not hasConfigLoaded then
+    if --[[not isGameFocused or]] not hasConfigLoaded then
         goto skipAudioStream
     end
 
@@ -6192,7 +6210,7 @@ function sampev.onShowTextDraw(id, data)
 end
 
 function sampev.onSendMapMarker(position)
-    if not isGameFocused or not hasConfigLoaded then
+    if --[[not isGameFocused or]] not hasConfigLoaded then
         goto skipMapMarker
     end
     
@@ -6202,7 +6220,7 @@ function sampev.onSendMapMarker(position)
 end
 
 function sampev.onSetCheckpoint(position, radius)
-    if not isGameFocused or not hasConfigLoaded then
+    if --[[not isGameFocused or]] not hasConfigLoaded then
         goto skipCheckpoint
     end
     
@@ -6212,7 +6230,7 @@ function sampev.onSetCheckpoint(position, radius)
 end
 
 function sampev.onSetRaceCheckpoint(type, position, nextPosition, size)
-    if not isGameFocused or not hasConfigLoaded then
+    if --[[not isGameFocused or]] not hasConfigLoaded then
         goto skipRaceCheckpoint
     end
     
@@ -6230,7 +6248,7 @@ function sampev.onSetRaceCheckpoint(type, position, nextPosition, size)
 end
 
 function sampev.onDisableRaceCheckpoint()
-    if not isGameFocused or not hasConfigLoaded then
+    if --[[not isGameFocused or]] not hasConfigLoaded then
         goto skipDisableRaceCheckpoint
     end
 
@@ -6456,7 +6474,7 @@ local function dragElements()
 end
 
 function onD3DPresent()
-    if not isGameFocused or not hasConfigLoaded then
+    if --[[not isGameFocused or]] not hasConfigLoaded then
         goto skipOnD3DPresent
     end
 
