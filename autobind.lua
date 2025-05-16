@@ -1,6 +1,6 @@
 script_name("autobind")
 script_description("Autobind is a collection of useful features and modifications")
-script_version("1.8.27a3")
+script_version("1.8.27a4")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -613,6 +613,7 @@ local chatInputActive = false
 local isGameFocused = true
 local isPlayerAFK = false
 local isPlayerSpectating = false
+local isPlayerStoned = false
 local hasPlayerConnected = true
 local functionsLoop_Callback = false
 local resX, resY = getScreenResolution()
@@ -862,7 +863,8 @@ local timers = {
 	Vest = {timer = guardTime, last = 0, sentTime = 0, timeOut = 5.0},
 	Accept = {timer = 0.5, last = 0},
 	Heal = {timer = 13.0, last = 0},
-    Drugs = {timer = 6.5, last = 0},
+    Pot = {timer = 6.5, last = 0},
+    Crack = {timer = 6.5, last = 0},
 	Find = {timer = 20.0, last = 0, sentTime = 0, timeOut = 5.0},
 	Muted = {timer = 13.0, last = 0},
 	Binds = {timer = 0.5, last = {}},
@@ -2326,31 +2328,58 @@ local keyFunctions = {
         GameModeRestart()
         sampSetGamestate(1)
     end,
-    UseCrack = function()
-        if checkHeal() then
-            formattedAddChatMessage("You can't heal after being attacked recently. You cannot smoke crack yet.")
-            goto skipUseCrack
-        end
-
-        local currentTime = os.clock()
-        if currentTime - timers.Drugs.last <= timers.Drugs.timer then
-            sampAddChatMessage("Hey slow down crackhead!", clr_WHITE)
-            goto skipUseCrack
-        end
-
-        sampSendChat("/usecrack")
-
-        ::skipUseCrack::
-    end,
     UsePot = function()
         if checkHeal() then
             formattedAddChatMessage("You can't heal after being attacked recently. You cannot smoke pot yet.")
             goto skipUsePot
         end
 
+        local health = getCharHealth(ped) - hzrpHealth
+        if health == 100 then
+            sampAddChatMessage("You already have full health.", clr_GREY)
+            goto skipUsePot
+        end
+
+        if isPlayerStoned then
+            sampAddChatMessage("You are already stoned, don't kill yourself.", clr_GREY)
+            goto skipUsePot
+        end
+
+        local currentTime = os.clock()
+        if currentTime - timers.Pot.last <= timers.Pot.timer then
+            sampAddChatMessage("Hey pothead slow down!", clr_GREY)
+            goto skipUsePot
+        end
+
         sampSendChat("/usepot")
 
         ::skipUsePot::
+    end,
+    UseCrack = function()
+        if checkHeal() then
+            formattedAddChatMessage("You can't heal after being attacked recently. You cannot smoke crack yet.")
+            goto skipUseCrack
+        end
+
+        if getCharArmour(ped) == 100 then
+            sampAddChatMessage("You already have full armor.", clr_GREY)
+            goto skipUseCrack
+        end
+
+        if isPlayerStoned then
+            sampAddChatMessage("You are already stoned, don't kill yourself.", clr_GREY)
+            goto skipUseCrack
+        end
+
+        local currentTime = os.clock()
+        if currentTime - timers.Crack.last <= timers.Crack.timer then
+            sampAddChatMessage("Hey crackhead slow down!", clr_GREY)
+            goto skipUseCrack
+        end
+
+        sampSendChat("/usecrack")
+
+        ::skipUseCrack::
     end,
     ReloadWeapon = function()
         reloadWeapon()
@@ -5817,12 +5846,44 @@ local messageHandlers = {
         end 
     },
     {
+        pattern = "^%s*You used 2 grams of pot%!$",
+        color = clrRGBA["GREY"],
+        action = function()
+            debugMessage("You smoked some pot!", true, true)
+            timers.Pot.last = os.clock()
+        end
+    },
+    {
         pattern = "^%s*You used 2 grams of crack%!$",
         color = clrRGBA["GREY"],
         action = function()
             debugMessage("You smoked some crack!", true, true)
-            timers.Drugs.last = os.clock()
-        end 
+            timers.Crack.last = os.clock()
+        end
+    },
+    {
+        pattern = "^You are too stoned to use pot%.$",
+        color = clrRGBA["GRAD1"],
+        action = function()
+            debugMessage("You smoked some pot!", true, true)
+            isPlayerStoned = true
+        end
+    },
+    {
+        pattern = "^You are too stoned to use crack%.$",
+        color = clrRGBA["GRAD1"],
+        action = function()
+            debugMessage("You smoked some crack!", true, true)
+            isPlayerStoned = true
+        end
+    },
+    {
+        pattern = "^You are no longer stoned%!$",
+        color = clrRGBA["GRAD1"],
+        action = function()
+            debugMessage("You are no longer stoned!", true, true)
+            isPlayerStoned = false
+        end
     }
 }
 
@@ -6087,6 +6148,13 @@ function sampev.onSendDialogResponse(dialogId, button, listboxId, input)
     local vehicle, status, location = input:match("Vehicle: ([^|]+) | Status: ([^|]+) | Location: (.+)")
     if vehicle and status and location and button == 1 then
         vehicles.currentIndex = listboxId
+    end
+end
+
+function sampev.onDisplayGameText(style, time, text)
+    if style == 3 and time == 5000 and text == "~w~You are ~b~stoned" then
+        debugMessage("you are stoned !", true, true)
+        isPlayerStoned = true
     end
 end
 
@@ -8233,11 +8301,15 @@ function renderConfirm(label)
             imgui.SameLine()
             imgui.PushFont(fontData.medium.font)
             if imgui_funcs.CustomButton(fa.ICON_FA_QUESTION_CIRCLE .. ' Changes', imguiRGBA["ARES"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], imgui.ImVec2(75, 30)) then
-                menu.Changelog.window[0] = not menu.Changelog.window[0]
+                if currentContent.commitURL then
+                    os.execute('start ' .. currentContent.commitURL)
+                else
+                    mimtoasts.Show("Commit URL Not Found!", 0, 4)
+                end
             end
 
             imgui.SetCursorPos(imgui.ImVec2(195, 0))
-            if imgui_funcs.CustomButton(fa.ICON_FA_SEARCH_LOCATION .. ' GitHub', imguiRGBA["ARES"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], imgui.ImVec2(65, 25)) then
+            if imgui_funcs.CustomButton(fa.ICON_FA_SEARCH_LOCATION .. ' GitLab', imguiRGBA["ARES"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], imgui.ImVec2(65, 25)) then
                 os.execute('start ' .. Urls.scriptGitHub)
 
             end
