@@ -1,6 +1,6 @@
 script_name("autobind")
 script_description("Autobind is a collection of useful features and modifications")
-script_version("1.8.27a2")
+script_version("1.8.27a3")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -862,6 +862,7 @@ local timers = {
 	Vest = {timer = guardTime, last = 0, sentTime = 0, timeOut = 5.0},
 	Accept = {timer = 0.5, last = 0},
 	Heal = {timer = 13.0, last = 0},
+    Drugs = {timer = 6.5, last = 0},
 	Find = {timer = 20.0, last = 0, sentTime = 0, timeOut = 5.0},
 	Muted = {timer = 13.0, last = 0},
 	Binds = {timer = 0.5, last = {}},
@@ -2328,6 +2329,12 @@ local keyFunctions = {
     UseCrack = function()
         if checkHeal() then
             formattedAddChatMessage("You can't heal after being attacked recently. You cannot smoke crack yet.")
+            goto skipUseCrack
+        end
+
+        local currentTime = os.clock()
+        if currentTime - timers.Drugs.last <= timers.Drugs.timer then
+            sampAddChatMessage("Hey slow down crackhead!", clr_WHITE)
             goto skipUseCrack
         end
 
@@ -4256,6 +4263,7 @@ local messageHandlers = {
                     mimtoasts.Show("Initalizing in 2 seconds.", 0, 4)
                     wait(2000)
                     initializeVehicleStorage()
+                    wait(500)
                     autobind.CurrentPlayer.welcomeMessage = true
 
                     -- Save settings
@@ -5807,6 +5815,14 @@ local messageHandlers = {
         action = function(begin, name, rank, crew)
             debugMessage(string.format("%s %s %s %s", begin, name, rank, crew), false, true)
         end 
+    },
+    {
+        pattern = "^%s*You used 2 grams of crack%!$",
+        color = clrRGBA["GREY"],
+        action = function()
+            debugMessage("You smoked some crack!", true, true)
+            timers.Drugs.last = os.clock()
+        end 
     }
 }
 
@@ -5862,14 +5878,23 @@ function sampev.onSendTakeDamage(senderID, damage, weapon, Bodypart)
     ::skipHealTimer::
 end
 
+--[[
+
+[ML] [16:38:30.322] [script] autobind: 254   299   109
+[ML] [16:38:35.677] [script] autobind: 254   191   0
+
 function sampev.onSetSpawnInfo(team, skin, _unused, position, rotation, weapons, ammo)
+    print(team, skin, _unused)
     if team == 254 and skin == 299 and _unused == 184 then
+        print(position.x, position.y, position.z)
         if math.abs(position.x - 1551.8800048828) < 0.1 and math.abs(position.y - -1354.3000488281) < 0.1 and math.abs(position.z - 27.979999542236) < 0.1 then
             debugMessage("onSetSpawnInfo prevented spawn", true, true)
             return false
         end
     end
 end
+
+]]
 
 function sampev.onSendCommand(command)
     if command == "/stats" and statsCmdSent then
@@ -9791,14 +9816,16 @@ function initializeVehicleStorage()
     autobind.VehicleStorage.Vehicles = autobind.VehicleStorage.Vehicles or {}
     autobind.VehicleStorage.Vehicles[playerName] = autobind.VehicleStorage.Vehicles[playerName] or {}
 
-    if autobind.VehicleStorage.Vehicles[playerName] and #autobind.VehicleStorage.Vehicles[playerName] < 1 then
-        fetchVehicleStorage()
-    end
+    if autobind.VehicleStorage.Vehicles[playerName] then
+        if #autobind.VehicleStorage.Vehicles[playerName] < 1 then
+            fetchVehicleStorage()
+        end
 
-    if not autobind.CurrentPlayer.welcomeMessage then
-        for _, vehicle in pairs(autobind.VehicleStorage.Vehicles[playerName]) do
-            if vehicle.status and vehicle.status ~= "Stored" and vehicle.status ~= "Disabled" and vehicle.status ~= "Impounded" then
-                vehicle.status = "Stored"
+        if not autobind.CurrentPlayer.welcomeMessage then
+            for _, vehicle in pairs(autobind.VehicleStorage.Vehicles[playerName]) do
+                if vehicle.status and vehicle.status ~= "Stored" and vehicle.status ~= "Disabled" and vehicle.status ~= "Impounded" then
+                    vehicle.status = "Stored"
+                end
             end
         end
     end
@@ -9839,7 +9866,6 @@ function updateVehicleStorage(status, vehName)
     end
 end
 
--- Search for vehicles that contain "partialName" (case-insensitive) in their 'vehicle' field.
 function findVehiclesByName(vehList, partialName)
     local results = {}
     partialName = partialName:lower()
@@ -9867,7 +9893,7 @@ end
 function debugMessage(message, showChat, showPrint)
     if autobind.Settings.enableDebugMessages then
         if showChat then
-            formattedAddChatMessage(message)
+            sampAddChatMessage(string.format("[AB] {%06x}%s", clr_WHITE, message), clr_GREEN)
         end
 
         if showPrint then
