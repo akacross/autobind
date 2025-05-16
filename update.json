@@ -1,7 +1,8 @@
 {
-    "version": "1.8.27a2",
-    "lastversion": "1.8.27a1",
+    "version": "1.8.27a3",
+    "lastversion": "1.8.27a2",
     "updatedBy": "akacross",
-    "date": "05/15/25",
-    "time": "18:49"
+    "date": "05/16/25",
+    "time": "17:19",
+    "commitURL": "https://gitlab.com/akacross/autobind/-/commit/ed086d2bf8bedcc487a16cf32d742e5a8907fc7a"
 }
