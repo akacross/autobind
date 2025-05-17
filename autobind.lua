@@ -1,6 +1,6 @@
 script_name("autobind")
 script_description("Autobind is a collection of useful features and modifications")
-script_version("1.8.27a4")
+script_version("1.8.27a5")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -586,6 +586,10 @@ for name, color in pairs(colors.list()) do
         clrs.a = 0.8
     else
         clrs.a = 1.0
+    end
+
+    if name == "GREEN" then
+        imguiRGBA["GREEN2"] = imgui.ImVec4(clrs.r, clrs.g, clrs.b, 0.5)
     end
 
     if name == "ARES" then
@@ -1735,9 +1739,14 @@ function main()
     registerClientCommands()
     createFonts()
 
-    sampRegisterChatCommand("testconfirm", function()
-        menu["Confirm"].update[0] = true
-        menu["Confirm"].window[0] = true
+    sampRegisterChatCommand("testconfirm", function(params)
+        local newVersion = tostring(params)
+        if #newVersion > 0 then
+            print(newVersion)
+            scriptVersion = newVersion
+        else
+            print("You put in nothing")
+        end
     end)
 
     sampRegisterChatCommand("testanim", function(params)
@@ -6728,7 +6737,7 @@ function getRandomMessage(messages)
     return randomMessage
 end
 
-local buttons1 = {
+local sideMenuButtons = {
     {   -- Logo Button
         id = 1,
         icon = function() return fa.ICON_FA_CANNABIS end,
@@ -6881,24 +6890,10 @@ local buttons1 = {
         icon = function() 
             return updateStatusIcons[updateStatus](true) or "Update"
         end,
-        tooltip = function() return 'Check for update' end,
+        tooltip = function() return 'Update Menu' end,
         action = function()
-            updateCheck(function()
-                if updateStatus == "new_version" or updateStatus == "beta_version" or updateStatus == "outdated" then
-                    local autoRebootScript = script.find("ML-AutoReboot")
-                    if autoRebootScript then
-                        autoRebootScript:unload()
-                        autoReboot = true
-                    else
-                        autoReboot = false
-                    end
-    
-                    menu.Confirm.update[0] = true
-                    menu.Confirm.window[0] = true
-                end
-    
-                mimtoasts.Show(updateStatusIcons[updateStatus](false) or "Update", updateTypeStyles[updateStatus] or 0, 4)
-            end)
+            menu.Confirm.update[0] = true
+            menu.Confirm.window[0] = true
         end,
         color = function()
             return (updateStatus == "new_version" or updateStatus == "beta_version" or updateStatus == "outdated") and imguiRGBA["GREEN"] or imguiRGBA["DARKGREY"]
@@ -6916,7 +6911,7 @@ local buttons1 = {
     }
 }
 
-local buttons2 = {
+local topMenuButtons = {
     {
         id = 1,
         icon = function()
@@ -6984,7 +6979,7 @@ local buttons2 = {
 }
 
 local cursor_positions_y_buttons1 = {}
-for i, _ in ipairs(buttons1) do
+for i, _ in ipairs(sideMenuButtons) do
     cursor_positions_y_buttons1[i] = (i - 1) * 76
 end
 
@@ -6995,6 +6990,8 @@ function onWindowMessage(msg, wparam, lparam)
         timers.Pause.last = currentTime
         isGameFocused = true
 
+        sampToggleCursor(false)
+
         if isPlayerAFK or (currentTime - timers.AFK.last >= timers.AFK.timer) then
             setTimer(timers.AFK.timer, timers.AFK)
             isPlayerAFK = false
@@ -7002,9 +6999,10 @@ function onWindowMessage(msg, wparam, lparam)
     elseif msg == wm.WM_KILLFOCUS then
         isGameFocused = false
         timers.Pause.last = os.clock()
+
+        sampToggleCursor(true)
     end
 
-    -- Auto Close Samp Help Dialog
     if wparam == VK_F1 then
         if msg == wm.WM_KEYUP then
             sampCloseCurrentDialogWithButton(0)
@@ -7012,7 +7010,6 @@ function onWindowMessage(msg, wparam, lparam)
     end
 
     if wparam == VK_ESCAPE then
-        -- Check if any menu is open
         local anyMenuOpen = false
         for _, state in pairs(menuData.states) do
             if state[0] then
@@ -7023,11 +7020,9 @@ function onWindowMessage(msg, wparam, lparam)
 
         if anyMenuOpen then
             if msg == wm.WM_KEYDOWN then
-                -- Consume the message to prevent further processing
                 consumeWindowMessage(true, false)
             end
             if msg == wm.WM_KEYUP then
-                -- Set the flag to indicate Escape was pressed
                 escapePressed = true
             end
         end
@@ -7128,7 +7123,7 @@ function(self)
 
     if escapePressed then
         for key, state in pairs(menuData.states) do
-            if state[0] and key ~= "Confirm" then
+            if state[0] then
                 state[0] = false
 
                 if key == "Names" then
@@ -7201,7 +7196,6 @@ function(self)
             -- Detect if the menu has just been opened
             if not menuData.previous[key] and state[0] then
                 if key == "Settings" then
-                    updateCheck()
                 end
             end
 
@@ -7673,7 +7667,7 @@ function renderMainSettings(label)
     imgui.SetCursorPosY(30)
     imgui.PushFont(fontData.medium.font)
     if imgui.BeginChild("##SideButtons", child_size1, false) then
-        for i, button in ipairs(buttons1) do
+        for i, button in ipairs(sideMenuButtons) do
             imgui.SetCursorPosY(cursor_positions_y_buttons1[i])
 
             -- Push custom font if specified
@@ -7688,22 +7682,6 @@ function renderMainSettings(label)
             
             if not isUpdateHovered then
                 imgui_funcs.CustomTooltip(button.tooltip())
-            end
-
-            if button.id == 5 then
-                imgui.PushStyleVarFloat(imgui.StyleVar.FrameRounding, 5)
-
-                imgui.SetCursorPos(imgui.ImVec2(15, cursor_positions_y_buttons1[i] + 50))
-                imgui.BeginChild("##checkbox", imgui.ImVec2(55, 20), false)
-                imgui.SetCursorPos(imgui.ImVec2(0, 2))
-                if imgui.Checkbox('Beta', new.bool(autobind[label].fetchBeta)) then
-                    autobind[label].fetchBeta = toggleBind("Beta Updates", autobind[label].fetchBeta)
-                    updateCheck()
-                end
-                imgui_funcs.CustomTooltip('Fetch the latest version from the beta branch')
-                isUpdateHovered = imgui.IsItemHovered()
-                imgui.EndChild()
-                imgui.PopStyleVar(1)
             end
         end
     end
@@ -7723,7 +7701,7 @@ function renderMainSettings(label)
     local buttonSize = imgui.ImVec2(buttonWidth, buttonHeight)
 
     if imgui.BeginChild("##Pages", child_size2, false) then
-        for i, button in ipairs(buttons2) do
+        for i, button in ipairs(topMenuButtons) do
             if button.id == 1 then
                 imgui.BeginGroup()
             elseif button.id == numColumns + 1 then
@@ -7745,7 +7723,7 @@ function renderMainSettings(label)
                 imgui_funcs.CustomTooltip(button.tooltip)
             end
 
-            if (button.id == numColumns or button.id == numColumns * 2) or button.id == #buttons2 then
+            if (button.id == numColumns or button.id == numColumns * 2) or button.id == #topMenuButtons then
                 imgui.EndGroup()
             end
 
@@ -7759,7 +7737,7 @@ function renderMainSettings(label)
 
     imgui.SetCursorPos(imgui.ImVec2(75, 105))
     if imgui.BeginChild("##PageRenders", child_size_pages, false) then
-        for _, button in ipairs(buttons2) do
+        for _, button in ipairs(topMenuButtons) do
             if button.id == menu[label].pageId and button.render then
                 button.render()
                 break
@@ -8283,11 +8261,12 @@ function renderConfirm(label)
             local buttonWidth = (180 - imgui.GetStyle().ItemSpacing.x) / 2
             local buttonSize = imgui.ImVec2(buttonWidth, 30)
 
-            if imgui_funcs.CustomButton(fa.ICON_FA_CHECK .. '  Update', imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], buttonSize) then
+            if imgui_funcs.CustomButton(fa.ICON_FA_CHECK .. '  Update', (updateStatus == "new_version" or updateStatus == "beta_version" or updateStatus == "outdated") and imguiRGBA["GREEN"] or imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], buttonSize) then
                 updateScript()
                 menu[label].update[0] = false
                 menu[label].window[0] = false
             end
+            imgui_funcs.CustomTooltip(Urls.script(autobind.Settings.fetchBeta))
             imgui.SameLine()
             if imgui_funcs.CustomButton(fa.ICON_FA_TIMES .. '  Cancel', imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], buttonSize) then
                 menu[label].update[0] = false
@@ -8298,6 +8277,7 @@ function renderConfirm(label)
                 end
             end
             imgui.PopFont()
+            imgui_funcs.CustomTooltip("Close the update menu.")
             imgui.SameLine()
             imgui.PushFont(fontData.medium.font)
             if imgui_funcs.CustomButton(fa.ICON_FA_QUESTION_CIRCLE .. ' Changes', imguiRGBA["ARES"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], imgui.ImVec2(75, 30)) then
@@ -8307,12 +8287,25 @@ function renderConfirm(label)
                     mimtoasts.Show("Commit URL Not Found!", 0, 4)
                 end
             end
+            imgui_funcs.CustomTooltip(currentContent.commitURL or "Not fetched.")
 
             imgui.SetCursorPos(imgui.ImVec2(195, 0))
             if imgui_funcs.CustomButton(fa.ICON_FA_SEARCH_LOCATION .. ' GitLab', imguiRGBA["ARES"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], imgui.ImVec2(65, 25)) then
                 os.execute('start ' .. Urls.scriptGitHub)
-
             end
+            imgui_funcs.CustomTooltip(Urls.scriptGitHub)
+            
+            imgui.SetCursorPos(imgui.ImVec2(250, 3))
+            if imgui.Button(fa.ICON_FA_COPY, imgui.ImVec2(18, 18)) then
+                setClipboardText(Urls.scriptGitHub)
+            end
+            
+            imgui.SetCursorPos(imgui.ImVec2(145, 0))
+            if imgui_funcs.CustomButton(fa.ICON_FA_SYNC .. ' Beta', autobind.Settings.fetchBeta and imguiRGBA["GREEN"] or imguiRGBA["DARKGREY"], imguiRGBA["GREEN2"], autobind.Settings.fetchBeta and imguiRGBA["RED"] or imguiRGBA["GREEN"], imguiRGBA["WHITE"], imgui.ImVec2(45, 25)) then
+                autobind.Settings.fetchBeta = not autobind.Settings.fetchBeta
+                updateCheck()
+            end
+            imgui_funcs.CustomTooltip("Turning this on will pull beta versions of autobind.")
             imgui.PopFont()
         end
         imgui.EndChild()
