@@ -1,6 +1,6 @@
 script_name("autobind")
 script_description("Autobind is a collection of useful features and modifications")
-script_version("1.8.27a5")
+script_version("1.8.27a6")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -618,7 +618,6 @@ local isGameFocused = true
 local isPlayerAFK = false
 local isPlayerSpectating = false
 local isPlayerStoned = false
-local hasPlayerConnected = true
 local functionsLoop_Callback = false
 local resX, resY = getScreenResolution()
 
@@ -641,6 +640,7 @@ local autobind_defaults = {
         callSecondaryBackup = false,
         notifySkins = false,
 		mode = "Civilian",
+        AllowPlayerRadio = true,
         HZRadio = true,
         LoginMusic = true,
         mustTargetToFrisk = false,
@@ -1594,13 +1594,11 @@ local fetchOperations = {
     }
 }
 
--- Track results
 local fetchResults = {
     success = {},
     failed = {}
 }
 
--- Function to process all fetch operations
 local function processFetchOperations()
     local pendingFetches = 0
     
@@ -1619,7 +1617,6 @@ local function processFetchOperations()
                 
                 pendingFetches = pendingFetches - 1
                 
-                -- If all fetches are complete, show the final message
                 if pendingFetches == 0 then
                     local successMsg = #fetchResults.success > 0 
                         and table.concat(fetchResults.success, ", ") 
@@ -1643,52 +1640,121 @@ local function processFetchOperations()
         end
     end
     
-    -- If no fetches were started, show a message
     if pendingFetches == 0 then
         mimtoasts.Show("No items to fetch", 0, 8)
     end
 end
 
-function initializeComponents()
-    -- Check if update is in progress and check update status
-    if autobind.Settings.updateInProgress then
-        formattedAddChatMessage(("You have successfully upgraded from Version: %s to %s"):format(autobind.Settings.lastVersion, scriptVersion))
-        autobind.Settings.updateInProgress = false
-        configs.saveConfigWithErrorHandling(Files.settings, autobind.Settings)
-    end
-
-    -- Set autovest timer based on donor status
-    timers.Vest.timer = autobind.AutoVest.donor and ddguardTime or guardTime
-
-    -- Start the fetch process
-    processFetchOperations()
-
-    if autobind.Settings.checkForUpdates then
-        updateCheck(function()
-            mimtoasts.Show(updateStatusIcons[updateStatus](false) or "Update", updateTypeStyles[updateStatus] or 0, 4)
-        end)
-    end
-
-    -- Startup Timers
-    local currentTime = os.clock()
-    for name, timer in pairs(timers) do
-
-        if name == "Pause" then
-            timer.last = currentTime
+local initFunctions = {
+    function()
+        debugMessage("Starting createFonts", true, true)
+        createFonts()
+    end,
+    function()
+        debugMessage("Starting registerClientCommands", true, true)
+        registerClientCommands()
+    end,
+    function()
+        debugMessage("Starting processFetchOperations", true, true)
+        processFetchOperations()
+    end,
+    function()
+        debugMessage("Starting Update Checks", true, true)
+        if autobind.Settings.updateInProgress then
+            formattedAddChatMessage(("You have successfully upgraded from Version: %s to %s"):format(autobind.Settings.lastVersion, scriptVersion))
+            autobind.Settings.updateInProgress = false
+            configs.saveConfigWithErrorHandling(Files.settings, autobind.Settings)
         end
 
-        if timer.timer and type(timer.last) == "number" and name ~= "AFK" then
-            timer.last = currentTime - timer.timer
+        if autobind.Settings.checkForUpdates then
+            updateCheck(function()
+                mimtoasts.Show(updateStatusIcons[updateStatus](false) or "Update", updateTypeStyles[updateStatus] or 0, 4)
+            end)
         end
-        if timer.sendTime and type(timer.sentTime) == "number" then
-            timer.sentTime = currentTime - timer.timeOut
+    end,
+    function()
+        debugMessage("Setting up autovest timer", true, true)
+        timers.Vest.timer = autobind.AutoVest.donor and ddguardTime or guardTime
+    end,
+    function()
+        debugMessage("Resetting timers", true, true)
+        local currentTime = os.clock()
+        for name, timer in pairs(timers) do
+
+            if name == "Pause" then
+                timer.last = currentTime
+            end
+
+            if timer.timer and type(timer.last) == "number" and name ~= "AFK" then
+                timer.last = currentTime - timer.timer
+            end
+            if timer.sendTime and type(timer.sentTime) == "number" then
+                timer.sentTime = currentTime - timer.timeOut
+            end
+        end
+    end,
+    function()
+        debugMessage("Checking Skins", true, true)
+        downloadSkins()
+    end,
+    function()
+        debugMessage("Initizaling Locker Key Functions", true, true)
+        for _, name in pairs(lockerVars) do
+            InitializeLockerKeyFunctions(name, lockers[name].name, lockers[name].command, autobind[name].maxKits)
+        end
+    end,
+    function()
+        debugMessage("Setting Weather And Time", true, true)
+        if autobind.TimeAndWeather.modifyWeather then
+            setWeather(autobind.TimeAndWeather.weather)
+        end
+
+        if autobind.TimeAndWeather.modifyTime then
+            setTime(autobind.TimeAndWeather.hour, autobind.TimeAndWeather.minute)
         end
     end
+}
 
-    -- Setup Skins
-    downloadSkins()
 
-    -- Turn radio on/off and set favorite radio
+function initializeFunctions()
+    lua_thread.create(function()
+        for i, fn in ipairs(initFunctions) do
+            fn()
+            wait(500)
+        end
+
+        debugMessage("Initizaling ImGui", true, true)
+        menu.Initialized[0] = true
+    end)
+end
+
+function main()
+	if not isSampLoaded() or not isSampfuncsLoaded() then return end
+
+    for _, path in pairs({Paths.libraries, Paths.config, Paths.resource, Paths.settings, Paths.skins, Paths.fonts}) do
+        createDirectory(path)
+    end
+
+	loadAllConfigs()
+
+    while not hasConfigLoaded do wait(500) end
+    while not isSampAvailable() do wait(500) end
+
+    registerAutobindCommands()
+
+    sampRegisterChatCommand("fastmap", function()
+        menu.FastMap.window[0] = not menu.FastMap.window[0]
+    end)
+
+    --[[
+        F1KeyHandler = {['R1'] = 0x713D6, ['R3'] = 0x752C6},
+        ShowHelpDialog = {['R1'] = 0x713F2, ['R3'] = 0x752E2}
+    ]]
+
+    local pointer = getModuleHandle("samp.dll")
+    mem.fill(pointer + 0x713D6, 0x90, 28, true)
+    mem.fill(pointer + 0x713F2, 0x90, 5, true)
+
     lua_thread.create(function()
         if isCharInAnyCar(ped) and not autobind.Settings.noRadio then
             setRadioChannel(12)
@@ -1700,93 +1766,11 @@ function initializeComponents()
         if autobind.Settings.noRadio then
             wait(1000)
             setRadioChannel(autobind.Settings.favoriteRadio or 0)
-        end
+        end 
     end)
 
-    -- Setup Locker Keybinds
-    for _, name in pairs(lockerVars) do
-        InitializeLockerKeyFunctions(name, lockers[name].name, lockers[name].command, autobind[name].maxKits)
-    end
-
-    if autobind.TimeAndWeather.modifyWeather then
-        setWeather(autobind.TimeAndWeather.weather)
-    end
-
-    if autobind.TimeAndWeather.modifyTime then
-        setTime(autobind.TimeAndWeather.hour, autobind.TimeAndWeather.minute)
-    end
-
-    -- Initialize Menu
-    menu.Initialized[0] = true
-end
-
-function main()
-	if not isSampLoaded() or not isSampfuncsLoaded() then return end
-
-	-- Create Directories and load all configs
-    for _, path in pairs({Paths.libraries, Paths.config, Paths.resource, Paths.settings, Paths.skins, Paths.fonts}) do
-        createDirectory(path)
-    end
-
-	loadAllConfigs()
-
-    while not hasConfigLoaded do wait(500) end
-
-    while not isSampAvailable() do wait(500) end
-
-    -- Create Chat Commands and Fonts
-    registerAutobindCommands()
-    registerClientCommands()
-    createFonts()
-
-    sampRegisterChatCommand("testconfirm", function(params)
-        local newVersion = tostring(params)
-        if #newVersion > 0 then
-            print(newVersion)
-            scriptVersion = newVersion
-        else
-            print("You put in nothing")
-        end
-    end)
-
-    sampRegisterChatCommand("testanim", function(params)
-        local playerId = tonumber(params)
-        if playerId then
-            local pAnimId2 = sampGetPlayerAnimationId(playerId)
-            print(pAnimId2)
-            if pAnimId2 == 746 then
-                print("True")
-            else
-                print("False")
-            end
-        else
-            print("Invalid player ID")
-        end
-    end)
-
-    sampRegisterChatCommand("fastmap", function()
-        menu.FastMap.window[0] = not menu.FastMap.window[0]
-    end)
-
-    while true do wait(0)
-        if sampGetGamestate() ~= 3 then
-            if hasPlayerConnected then
-                resetAccepterAndBodyguard()
-
-                clearWantedList()
-
-                autobind.CurrentPlayer.welcomeMessage = false
-                hasPlayerConnected = false
-            end
-        end
-
-        if sampGetGamestate() == 3 --[[and (isCharOnFoot(ped) or isCharInWater(ped) or isCharInAnyCar(ped))]] then
-            if not hasPlayerConnected then
-                hasPlayerConnected = true
-            end
-        end
-
-        for _, vehicle in pairs(getAllVehicles()) do
+    while true do wait(1)
+        --[[for _, vehicle in pairs(getAllVehicles()) do
             local positionX, positionY, positionZ = getCarCoordinates(vehicle)
             local positionX2, positionY2, positionZ2 = getCharCoordinates(ped)
             if getDistanceBetweenCoords3d(positionX, positionY, positionZ, positionX2, positionY2, positionZ2) < 10.0 then
@@ -1798,14 +1782,12 @@ function main()
                     --print(getVehicleName(model) .. " - Locked")
                 end
             end
-        end
+        end]]
 
-        -- Reset Locker Processing if player is not in location
         for _, name in pairs(lockerVars) do
             resetLockerProcessing(name, autobind[name].Locations)
         end
 
-        -- Get Radio Channel if player is in a vehicle
         if isCharInAnyCar(ped) then
             currentRadio = getRadioChannel()
         end
@@ -1814,14 +1796,7 @@ function main()
         chatInputActive = sampIsChatInputActive()
 
         functionsLoop(function(success)
-            initializeComponents()
-
-            formattedAddChatMessage(("%s has loaded successfully! {%06x}Type /%s help for more information."):format(scriptVersion, clr_GREY, shortName))
-            for name, success in pairs(success) do
-                if not success then
-                    formattedAddChatMessage(("Failed to load %s!"):format(name), clr_RED)
-                end
-            end
+            initializeFunctions()
         end)
     end
 end
@@ -1860,21 +1835,9 @@ local modeTypes = {
 }
 
 function vestModeConditions(playerData)
-    -- Check if vesting is allowed for everyone
-    if autobind.AutoVest.everyone then
+    if (autobind.AutoVest.everyone) or (autobind.AutoVest.useNames and namesList[playerData.playerName]) or (modeTypes[autobind.Settings.mode](playerData)) then
         return true
     end
-
-    -- Check if the player's name is in the priority names list
-    if autobind.AutoVest.useNames and namesList[playerData.playerName] then
-        return true
-    end
-
-    -- Check conditions based on the current mode
-    if modeTypes[autobind.Settings.mode](playerData) then
-        return true
-    end
-
     return false
 end
 
@@ -1990,14 +1953,10 @@ function checkAndAcceptVest(allowAutoAccept)
 end
 
 function isPlayerInLocation(locations)
-    -- Adjustable Z axis limits
     local zTopLimit = 0.7 
     local zBottomLimit = -0.7 
-
-    -- Get player coordinates
     local playerX, playerY, playerZ = getCharCoordinates(ped)
 
-    -- Check if player is in any of the locations
     for _, location in pairs(locations) do
         local distance = getDistanceBetweenCoords3d(playerX, playerY, playerZ, location.x, location.y, location.z)
         local zDifference = playerZ - location.z
@@ -2009,15 +1968,15 @@ function isPlayerInLocation(locations)
 end
 
 function playerHasItem(item)
-    if item.weapon then -- Check if item is a weapon
+    if item.weapon then
         return hasCharGotWeapon(ped, item.weapon)
-    elseif item.label == 'Baton/Mace' then -- Check if item is a baton and mace
+    elseif item.label == 'Baton/Mace' then
         return hasCharGotWeapon(ped, 3) and hasCharGotWeapon(ped, 41)
-    elseif item.label == 'Health' then -- Check full health
+    elseif item.label == 'Health' then
         return getCharHealth(ped) - hzrpHealth == 100
-    elseif item.label == 'Armor' then -- Check full armor
+    elseif item.label == 'Armor' then
         return getCharArmour(ped) == 100
-    elseif item.label == 'Health/Armor' then -- Check full health and armor
+    elseif item.label == 'Health/Armor' then
         local health = getCharHealth(ped) - hzrpHealth
         local armor = getCharArmour(ped)
         return health == 100 and armor == 100
@@ -2112,7 +2071,6 @@ function handleLocker(kitNumber, name, label, command)
         return false
     end
 
-    -- Check if the player can afford the kit
     local kitItems = autobind[name]["Kit" .. kitNumber]
     local money = getPlayerMoney()
     local totalPrice = calculateTotalPrice(kitItems, lockers[name].Items)
@@ -2135,7 +2093,6 @@ function handleLocker(kitNumber, name, label, command)
     lockers[name].getItemFrom = kitNumber
 
     lockers[name].thread = lua_thread.create(function()
-        -- Check for what items are needed
         local neededItems = {}
         local skippedItems = {}
         for _, itemIndex in ipairs(kitItems) do
@@ -2149,7 +2106,6 @@ function handleLocker(kitNumber, name, label, command)
             end
         end
 
-        -- Start getting items
         for i, item in ipairs(neededItems) do
             if not lockers[name].isProcessing then
                 return false
@@ -2194,24 +2150,20 @@ function handleLocker(kitNumber, name, label, command)
             wait(200)
         end
 
-        -- Check if items were obtained
         if #lockers[name].obtainedItems > 0 then
             formattedAddChatMessage(string.format("Obtained items: {%06x}%s.", clr_WHITE, table.concat(lockers[name].obtainedItems, ", ")), clr_YELLOW)
         end
         
-        -- Check if items were skipped
         if #skippedItems > 0 then
             formattedAddChatMessage(string.format("Skipped items: {%06x}%s.", clr_WHITE, table.concat(skippedItems, ", ")), clr_REALRED)
         end
 
         wait(500)
 
-        -- Reset processing and locker
         lockers[name].isProcessing = false
         lockers[name].isBindActive = false
         resetLocker(name)
 
-        -- Verify items are actually in the player's possession now
         local notObtained = {}
         for _, item in ipairs(neededItems) do
             if canObtainItem(item, lockers[name].Items) then
@@ -2219,7 +2171,6 @@ function handleLocker(kitNumber, name, label, command)
             end
         end
 
-        -- If anything is still missing, notify the player
         if #notObtained > 0 then
             formattedAddChatMessage(("The following items were not successfully fetched (due to lag or other issues): {%06x}%s"):format(
                 clr_REALRED,
@@ -2334,8 +2285,11 @@ local keyFunctions = {
         ::skipRequestBackup::
     end,
     Reconnect = function()
-        GameModeRestart()
-        sampSetGamestate(1)
+        autoReconnect()
+
+        if family.gzData then
+            family.gzData = nil
+        end
     end,
     UsePot = function()
         if checkHeal() then
@@ -2490,17 +2444,6 @@ function createAutoCapture()
 end
 
 function createPointBounds()
-    -- Reset data if you are not connected to a server
-    if sampGetGamestate() ~= 3 then
-        family.gzData = nil
-        goto skipPointBounds
-    end
-
-    if not family.gzData then
-        family.gzData = ffi.cast('struct stGangzonePool*', sampGetGangzonePoolPtr())
-        goto skipPointBounds
-    end
-
     if autobind.Settings.mode ~= "Family" then
         goto skipPointBounds
     end
@@ -3449,8 +3392,11 @@ local clientCommands = {
         desc = "Reconnects you to the server",
         id = 18,
         func = function(cmd)
-            GameModeRestart()
-            sampSetGamestate(1)
+            autoReconnect()
+
+            if family.gzData then
+                family.gzData = nil
+            end
         end
     },
     autoreconnect = {
@@ -3478,8 +3424,11 @@ local clientCommands = {
 
             sampSetLocalPlayerName(params)
             formattedAddChatMessage(string.format("Your name has been changed to {%06x}%s.", clr_GREY, params))
-            GameModeRestart()
-            sampSetGamestate(1)
+            autoReconnect()
+
+            if family.gzData then
+                family.gzData = nil
+            end
         end
     },
     changemode = {
@@ -3704,6 +3653,14 @@ local clientCommands = {
             autobind.Settings.callSecondaryBackup = toggleBind("Secondary Backup", autobind.Settings.callSecondaryBackup)
         end
     },
+    playerradio = {
+        cmd = "playerradio",
+        desc = "Allows player set radio stations to be played",
+        id = 26,
+        func = function(cmd)
+            autobind.Settings.AllowPlayerRadio = toggleBind("Player Radio", autobind.Settings.AllowPlayerRadio)
+        end
+    },
     hzradio = {
         cmd = "hzradio",
         alt = {"hzr"},
@@ -3789,7 +3746,7 @@ local autobindCommands = {
     ["help"] = function(newParams, cmd, alias)
         if #newParams < 1 then
             formattedAddChatMessage(string.format("%s | Type '/%s %s desc' to display the description of all commands.", cmd:upperFirst(), alias, cmd), clr_GREY)
-            formattedAddChatMessage(string.format("/%s {%06x}cmds, showkeys, getskin, status, funcs, reload, debug", alias, clr_GREY))
+            formattedAddChatMessage(string.format("/%s {%06x}cmds, showkeys, getskin, getanim, status, funcs, reload, debug", alias, clr_GREY))
             formattedAddChatMessage(string.format("/%s {%06x}names, charges, skins, bms, locker", alias, clr_GREY))
             formattedAddChatMessage(string.format("/%s {%06x}changelog, betatesters", alias, clr_GREY))
         elseif newParams:match("^desc$") then
@@ -3798,6 +3755,7 @@ local autobindCommands = {
                 {cmd = "cmds", desc = "Lists all available commands"},
                 {cmd = "showkeys", desc = "Lists all keys for keybinds"},
                 {cmd = "getskin", desc = "Gets the skin ID of a player"},
+                {cmd = "getanim", desc = "Gets the anim ID of a player"},
                 {cmd = "status", desc = "Display debug information"},
                 {cmd = "funcs", desc = "Lists all functions and their status"},
                 {cmd = "reload", desc = "Reloads the script"},  
@@ -3962,6 +3920,20 @@ local autobindCommands = {
         end
 
         formattedAddChatMessage(result and string.format("Skin ID: %d", getCharModel(peds)) or "Player is not in your view.")
+    end,
+    ["getanim"] = function(newParams, cmd, alias)
+        if #newParams < 1 then
+            formattedAddChatMessage(string.format("USAGE: /%s %s [playerid/partofname]", alias, cmd))
+            return
+        end
+
+        local result, playerId, name = findPlayer(newParams, true)
+        if not result then
+            formattedAddChatMessage("Invalid player specified.")
+            return
+        end
+
+        formattedAddChatMessage(result and string.format("Anim ID: %d", sampGetPlayerAnimationId(playerId)) or "Player is not in your view.")
     end,
     ["status"] = function(newParams, cmd, alias)
         if #newParams < 1 then
@@ -4155,7 +4127,7 @@ local autobindCommands = {
         menu.FactionLocker.window[0] = not menu.FactionLocker.window[0]
     end,
     ["reload"] = function()
-        saveAllConfigs()
+        --saveAllConfigs()
         formattedAddChatMessage("This script will be reloaded in 1 second, please wait.")
         lua_thread.create(function()
             wait(1000)
@@ -4265,8 +4237,7 @@ function onScriptTerminate(scr, quitGame)
 			sampUnregisterChatCommand(command.cmd)
 		end
 
-        --saveAllConfigs()
-        print("exit autobind")
+        saveAllConfigs()
 	end
 end
 
@@ -4298,15 +4269,12 @@ local messageHandlers = {
                 -- Reset vehicle storage status
                 lua_thread.create(function()
                     wait(0)
-                    mimtoasts.Show("Initalizing in 2 seconds.", 0, 4)
-                    wait(2000)
                     initializeVehicleStorage()
                     wait(500)
                     autobind.CurrentPlayer.welcomeMessage = true
 
-                    -- Save settings
-                    --configs.saveConfigWithErrorHandling(Files.currentplayer, autobind.CurrentPlayer)
-                    --configs.saveConfigWithErrorHandling(Files.vehiclestorage, autobind.VehicleStorage)
+                    configs.saveConfigWithErrorHandling(Files.currentplayer, autobind.CurrentPlayer)
+                    configs.saveConfigWithErrorHandling(Files.vehiclestorage, autobind.VehicleStorage)
 
                     sampSendChat("/stats")
                     statsCmdSent = true
@@ -5897,7 +5865,7 @@ local messageHandlers = {
 }
 
 function sampev.onServerMessage(color, text)
-    if --[[not isGameFocused or]] not hasConfigLoaded then
+    if not hasConfigLoaded then
         goto skipServerMessage
     end
 
@@ -5918,7 +5886,7 @@ function sampev.onServerMessage(color, text)
 end
 
 function sampev.onSendTakeDamage(senderID, damage, weapon, Bodypart)
-    if --[[not isGameFocused or]] not hasConfigLoaded then
+    if not hasConfigLoaded then
         goto skipHealTimer
     end
 
@@ -6007,7 +5975,7 @@ end
 
 -- Dynamically update the locations of the black market and faction locker
 function sampev.onCreate3DText(id, color, position, distance, testLOS, attachedPlayerId, attachedVehicleId, text)
-    if --[[not isGameFocused or]] not hasConfigLoaded then
+    if not hasConfigLoaded then
         goto skipBlackMarket
     end
 
@@ -6037,7 +6005,7 @@ function sampev.onCreate3DText(id, color, position, distance, testLOS, attachedP
 end
 
 function sampev.onShowDialog(id, style, title, button1, button2, text)
-    if --[[not isGameFocused or]] not hasConfigLoaded then
+    if not hasConfigLoaded then
         goto skipDialog
     end
 
@@ -6169,7 +6137,17 @@ end
 
 function sampev.onSendClientJoin()
 	setSampfuncsGlobalVar("aduty", 0)
+
+    resetAccepterAndBodyguard()
+
+    clearWantedList()
+
+    autobind.CurrentPlayer.welcomeMessage = false
     backup.enable = false
+
+    if not family.gzData then
+        family.gzData = ffi.cast('struct stGangzonePool*', sampGetGangzonePoolPtr())
+    end
 end
 
 function sampev.onPlayerQuit(playerId, reason)
@@ -6200,13 +6178,17 @@ function sampev.onPlayerQuit(playerId, reason)
 end
 
 function sampev.onConnectionRejected(reason)
-    if --[[not isGameFocused or]] not hasConfigLoaded then
+    if not hasConfigLoaded then
         goto skipRejected
+    end
+
+    if family.gzData then
+        family.gzData = nil
     end
 
     if autobind.Settings.autoReconnect then
         formattedAddChatMessage("Connection rejected, attempting to reconnect...")
-        autoConnect()
+        autoReconnect()
         return false
     end
 
@@ -6214,13 +6196,17 @@ function sampev.onConnectionRejected(reason)
 end
 
 function sampev.onConnectionClosed()
-    if --[[not isGameFocused or]] not hasConfigLoaded then
+    if not hasConfigLoaded then
         goto skipClosed
+    end
+
+    if family.gzData then
+        family.gzData = nil
     end
 
     if autobind.Settings.autoReconnect then
         formattedAddChatMessage("Connection closed, attempting to reconnect...")
-        autoConnect()
+        autoReconnect()
         return false
     end
 
@@ -6228,13 +6214,17 @@ function sampev.onConnectionClosed()
 end
 
 function sampev.onConnectionBanned()
-    if --[[not isGameFocused or]] not hasConfigLoaded then
+    if not hasConfigLoaded then
         goto skipBanned
+    end
+
+    if family.gzData then
+        family.gzData = nil
     end
 
     if autobind.Settings.autoReconnect then
         formattedAddChatMessage("Connection banned, attempting to reconnect...")
-        autoConnect()
+        autoReconnect()
         return false
     end
 
@@ -6242,13 +6232,17 @@ function sampev.onConnectionBanned()
 end
 
 function sampev.onConnectionLost()
-    if --[[not isGameFocused or]] not hasConfigLoaded then
+    if not hasConfigLoaded then
         goto skipLost
+    end
+
+    if family.gzData then
+        family.gzData = nil
     end
 
     if autobind.Settings.autoReconnect then
         formattedAddChatMessage("Connection lost, attempting to reconnect...")
-        autoConnect()
+        autoReconnect()
         return false
     end
 
@@ -6256,7 +6250,7 @@ function sampev.onConnectionLost()
 end
 
 function sampev.onSetPlayerTime(hour, minute)
-    if --[[not isGameFocused or]] not hasConfigLoaded then
+    if not hasConfigLoaded then
         goto skipTime
     end
 
@@ -6272,7 +6266,7 @@ function sampev.onSetPlayerTime(hour, minute)
 end
 
 function sampev.onSetWeather(weatherId)
-    if --[[not isGameFocused or]] not hasConfigLoaded then
+    if not hasConfigLoaded then
         goto skipWeather
     end
 
@@ -6287,7 +6281,7 @@ function sampev.onSetWeather(weatherId)
 end
 
 function sampev.onPlayAudioStream(url, position, radius, usePosition)
-    if --[[not isGameFocused or]] not hasConfigLoaded then
+    if not hasConfigLoaded then
         goto skipAudioStream
     end
 
@@ -6295,6 +6289,8 @@ function sampev.onPlayAudioStream(url, position, radius, usePosition)
         return false
     elseif url:match("^https://hzgaming.net/zhao/sounds%/%w+.mp3$") and not autobind.Settings.LoginMusic then
         formattedAddChatMessage("You have login music disabled, type /loginmusic to enable it.")
+        return false
+    elseif isCharInAnyCar(ped) and not autobind.Settings.AllowPlayerRadio then
         return false
     end
 
@@ -6312,7 +6308,7 @@ function sampev.onShowTextDraw(id, data)
 end
 
 function sampev.onSendMapMarker(position)
-    if --[[not isGameFocused or]] not hasConfigLoaded then
+    if not hasConfigLoaded then
         goto skipMapMarker
     end
     
@@ -6322,7 +6318,7 @@ function sampev.onSendMapMarker(position)
 end
 
 function sampev.onSetCheckpoint(position, radius)
-    if --[[not isGameFocused or]] not hasConfigLoaded then
+    if not hasConfigLoaded then
         goto skipCheckpoint
     end
     
@@ -6332,7 +6328,7 @@ function sampev.onSetCheckpoint(position, radius)
 end
 
 function sampev.onSetRaceCheckpoint(type, position, nextPosition, size)
-    if --[[not isGameFocused or]] not hasConfigLoaded then
+    if not hasConfigLoaded then
         goto skipRaceCheckpoint
     end
     
@@ -6350,7 +6346,7 @@ function sampev.onSetRaceCheckpoint(type, position, nextPosition, size)
 end
 
 function sampev.onDisableRaceCheckpoint()
-    if --[[not isGameFocused or]] not hasConfigLoaded then
+    if not hasConfigLoaded then
         goto skipDisableRaceCheckpoint
     end
 
@@ -6371,7 +6367,7 @@ local elements = {
         textFunc = function(self)
             local offeredTo = string.format("%s (%d)", bodyguard.playerName:gsub("_", " "), bodyguard.playerId)
             local timeLeft = math.ceil(timers.Vest.timer - (os.clock() - timers.Vest.last))
-            return string.format("{%06x}Offered To: {%06x}%s; $%s (%d)", self.colors().text, self.colors().value, menu.Settings.window[0] and "Player_Name (ID)" or offeredTo, formatNumber(bodyguard.price), timeLeft > 1 and timeLeft or 1)
+            return string.format("{%06x}Offered To: {%06x}%s; $%s; (%02d)", self.colors().text, self.colors().value, menu.Settings.window[0] and "Player_Name (ID)" or offeredTo, formatNumber(bodyguard.price), timeLeft > 0 and timeLeft or 0)
         end,
         isVisible = function()
             return (bodyguard.playerName and bodyguard.playerName ~= "" and bodyguard.playerId and bodyguard.playerId ~= -1) or menu.Settings.window[0]
@@ -6421,7 +6417,7 @@ local elements = {
             local playerName = string.format("%s (%d)", autofind.playerName:gsub("_", " "), autofind.playerId)
             local timeLeft = math.ceil(timers.Find.timer - (os.clock() - timers.Find.last))
             local locationText = menu.Settings.window[0] and "; Location" or (autofind.location == "" and "" or ("; " .. autofind.location))
-            return string.format("{%06x}Auto Find: {%06x}%s; Next: %02ds%s", self.colors().text, self.colors().value, menu.Settings.window[0] and "Player_Name (ID)" or playerName, timeLeft < 0 and 0 or timeLeft, locationText)
+            return string.format("{%06x}Auto Find: {%06x}%s; (%02d)%s", self.colors().text, self.colors().value, menu.Settings.window[0] and "Player_Name (ID)" or playerName, timeLeft < 0 and 0 or timeLeft, locationText)
         end,
         isVisible = function()
             return (autofind.playerName and autofind.playerName ~= "" and autofind.playerId and autofind.playerId ~= -1 and autobind.Settings.autoFind) or menu.Settings.window[0]
@@ -6576,7 +6572,7 @@ local function dragElements()
 end
 
 function onD3DPresent()
-    if --[[not isGameFocused or]] not hasConfigLoaded then
+    if not hasConfigLoaded then
         goto skipOnD3DPresent
     end
 
@@ -7147,13 +7143,13 @@ function(self)
         end
         escapePressed = false
 
-        saveAllConfigs()
+        --saveAllConfigs()
     else
         for key, state in pairs(menuData.states) do
             -- Check if the menu has just been closed
             if menuData.previous[key] and not state[0] then
                 if key == "Settings" then
-                    saveAllConfigs()
+                    --saveAllConfigs()
                 end
 
                 if key == "BlackMarket" then
@@ -10474,7 +10470,7 @@ function GameModeRestart()
     raknetDeleteBitStream(bs)
 end
 
-function autoConnect()
+function autoReconnect()
     GameModeRestart()
     sampSetGamestate(1)
 end
