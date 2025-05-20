@@ -1,6 +1,6 @@
 script_name("autobind")
 script_description("Autobind is a collection of useful features and modifications")
-script_version("1.8.27a6")
+script_version("1.8.27a7")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -624,7 +624,7 @@ local resX, resY = getScreenResolution()
 local autobind_defaults = {
 	Settings = {
         enableDebugMessages = false,
-        checkForUpdates = true,
+        checkForUpdatesAtStart = true,
         updateInProgress = false,
         lastVersion = "",
         fetchBeta = false,
@@ -855,7 +855,6 @@ local autobind_defaults = {
         FirstAid = {Toggle = true, Keys = {VK_F1}, Type = {'KeyPressed'}}
     }
 }
-
 local autobind = configs.deepCopy(autobind_defaults)
 
 local hzrpHealth = 5000000
@@ -878,6 +877,7 @@ local timers = {
     AFK = {timer = 90.0, last = 0, sentTime = 0, timeOut = 5.0},
     Pause = {timer = 2.5, last = 0}
 }
+local timersDefaults = configs.deepCopy(timers)
 
 local lastKeybindTime = 0
 local keyBindDelay = 1.5
@@ -893,6 +893,7 @@ local accepter = {
     price = 0,
     thread = nil
 }
+local accepterDefaults = configs.deepCopy(accepter)
 
 local bodyguard = {
     enable = true,
@@ -901,6 +902,7 @@ local bodyguard = {
 	playerId = -1,
     price = 0
 }
+local bodyguardDefaults = configs.deepCopy(bodyguard)
 
 local autofind ={
 	enable = false,
@@ -910,6 +912,7 @@ local autofind ={
     counter = 0,
     location = ""
 }
+local autofindDefaults = configs.deepCopy(autofind)
 
 local backup = {
     enable = false,
@@ -917,18 +920,21 @@ local backup = {
     playerId = -1,
     location = ""
 }
+local backupDefaults = configs.deepCopy(backup)
 
 local farmer = {
     farming = false,
     harvesting = false,
     harvestingCount = 0
 }
+local farmerDefaults = configs.deepCopy(farmer)
 
 local wanted = {
     wantedTypes = {"disconnected", "lawyer", "processed", "cleared"},
     lawyer = true,
     received = false,
 }
+local wantedDefaults = configs.deepCopy(wanted)
 
 local wantedRefreshCount = 0
 local last_wanted = 0
@@ -967,6 +973,7 @@ local vehicles = {
     currentIndex = -1,
     initialFetch = false
 }
+local vehiclesDefaults = configs.deepCopy(vehicles)
 
 local statusVehicleColors = {
     Stored = imguiRGBA["REALRED"],
@@ -986,6 +993,7 @@ local family = {
     enteredPoint = false,
     preventHealTimer = false
 }
+local familyDefaults = configs.deepCopy(family)
 
 local factionData = {
     LSPD = {
@@ -1187,6 +1195,7 @@ local lockers = {
         }
     }
 }
+local lockersDefaults = configs.deepCopy(lockers)
 
 local lockerVars = {}
 for var, locker in pairs(lockers) do
@@ -1492,7 +1501,7 @@ function loadAllConfigs()
         autobind[section] = configs.deepCopy(config)
     end
 
-    mimtoasts.Show("All configurations loaded successfully!", 1, 4)
+    mimtoasts.Show("All configurations loaded successfully!", 1, 8)
     hasConfigLoaded = true
 end
 
@@ -1504,7 +1513,7 @@ function saveAllConfigs()
         end
     end
 
-    mimtoasts.Show("All configurations saved successfully!", 1, 4)
+    mimtoasts.Show("All configurations saved successfully!", 1, 8)
 end
 
 -- C Definitions
@@ -1647,12 +1656,18 @@ end
 
 local initFunctions = {
     function()
-        debugMessage("Starting createFonts", true, true)
-        createFonts()
-    end,
-    function()
         debugMessage("Starting registerClientCommands", true, true)
         registerClientCommands()
+    end,
+    function()
+        debugMessage("Setting Weather And Time", true, true)
+        if autobind.TimeAndWeather.modifyWeather then
+            setWeather(autobind.TimeAndWeather.weather)
+        end
+
+        if autobind.TimeAndWeather.modifyTime then
+            setTime(autobind.TimeAndWeather.hour, autobind.TimeAndWeather.minute)
+        end
     end,
     function()
         debugMessage("Starting processFetchOperations", true, true)
@@ -1666,18 +1681,21 @@ local initFunctions = {
             configs.saveConfigWithErrorHandling(Files.settings, autobind.Settings)
         end
 
-        if autobind.Settings.checkForUpdates then
+        if autobind.Settings.checkForUpdatesAtStart then
             updateCheck(function()
-                mimtoasts.Show(updateStatusIcons[updateStatus](false) or "Update", updateTypeStyles[updateStatus] or 0, 4)
+                mimtoasts.Show(updateStatusIcons[updateStatus](false) or "Update", updateTypeStyles[updateStatus] or 0, 8)
             end)
         end
     end,
     function()
-        debugMessage("Setting up autovest timer", true, true)
-        timers.Vest.timer = autobind.AutoVest.donor and ddguardTime or guardTime
+        debugMessage("Checking Skins", true, true)
+        downloadSkins()
     end,
     function()
-        debugMessage("Resetting timers", true, true)
+        debugMessage("Setting timers", true, true)
+
+        timers.Vest.timer = autobind.AutoVest.donor and ddguardTime or guardTime
+
         local currentTime = os.clock()
         for name, timer in pairs(timers) do
 
@@ -1694,37 +1712,36 @@ local initFunctions = {
         end
     end,
     function()
-        debugMessage("Checking Skins", true, true)
-        downloadSkins()
-    end,
-    function()
         debugMessage("Initizaling Locker Key Functions", true, true)
         for _, name in pairs(lockerVars) do
             InitializeLockerKeyFunctions(name, lockers[name].name, lockers[name].command, autobind[name].maxKits)
         end
     end,
     function()
-        debugMessage("Setting Weather And Time", true, true)
-        if autobind.TimeAndWeather.modifyWeather then
-            setWeather(autobind.TimeAndWeather.weather)
-        end
-
-        if autobind.TimeAndWeather.modifyTime then
-            setTime(autobind.TimeAndWeather.hour, autobind.TimeAndWeather.minute)
-        end
+        debugMessage("Starting createFonts", true, true)
+        createFonts()
     end
 }
-
-
+ 
 function initializeFunctions()
     lua_thread.create(function()
-        for i, fn in ipairs(initFunctions) do
-            fn()
-            wait(500)
+        for index, func in ipairs(initFunctions) do
+            local success, errorMsg = pcall(func)
+            if not success then
+                formattedAddChatMessage(string.format("Error initializing function: %s, ID: %d", errorMsg:gsub(scriptPath .. ":", "at line "), index), clr_YELLOW)
+            end
+            wait(400)
         end
+
+        wait(600)
 
         debugMessage("Initizaling ImGui", true, true)
         menu.Initialized[0] = true
+
+        wait(500)
+
+        formattedAddChatMessage(("%s has loaded successfully! {%06x}Type /%s or /ab help."):format(scriptVersion, clr_GREY, shortName))
+        mimtoasts.Show(("%s has Initialized!"):format(scriptVersion, clr_GREY, shortName), 0, 8)
     end)
 end
 
@@ -1735,10 +1752,11 @@ function main()
         createDirectory(path)
     end
 
-	loadAllConfigs()
+    while not isSampAvailable() do wait(500) end
+
+    loadAllConfigs()
 
     while not hasConfigLoaded do wait(500) end
-    while not isSampAvailable() do wait(500) end
 
     registerAutobindCommands()
 
@@ -1746,14 +1764,14 @@ function main()
         menu.FastMap.window[0] = not menu.FastMap.window[0]
     end)
 
-    --[[
-        F1KeyHandler = {['R1'] = 0x713D6, ['R3'] = 0x752C6},
-        ShowHelpDialog = {['R1'] = 0x713F2, ['R3'] = 0x752E2}
-    ]]
-
     local pointer = getModuleHandle("samp.dll")
-    mem.fill(pointer + 0x713D6, 0x90, 28, true)
-    mem.fill(pointer + 0x713F2, 0x90, 5, true)
+    mem.fill(pointer + 0x713D6, 0x90, 28, true) -- F1KeyHandler = {['R1'] = 0x713D6, ['R3'] = 0x752C6}
+    mem.fill(pointer + 0x713F2, 0x90, 5, true) -- ShowHelpDialog = {['R1'] = 0x713F2, ['R3'] = 0x752E2}
+
+    local oldProtect = mem.unprotect(0x53C136, 5)
+    mem.hex2bin("E865041C00", 0x53C136, 5)
+    mem.protect(0x53C136, 5, oldProtect)
+    -- mem.fill(0x53C136, 0x90, 5, true) [Reset]
 
     lua_thread.create(function()
         if isCharInAnyCar(ped) and not autobind.Settings.noRadio then
@@ -1788,7 +1806,7 @@ function main()
             resetLockerProcessing(name, autobind[name].Locations)
         end
 
-        if isCharInAnyCar(ped) then
+        if isCharInAnyCar(ped) and autobind.Settings.noRadio then
             currentRadio = getRadioChannel()
         end
 
@@ -1806,14 +1824,8 @@ function getVehicleName(modelId)
 end
 
 function resetAccepterAndBodyguard()
-    if accepter.playerName ~= "" and accepter.playerId ~= -1 then
-        accepter.playerName = ""
-        accepter.playerId = -1
-    end
-    if bodyguard.playerName ~= "" and bodyguard.playerId ~= -1 then
-        bodyguard.playerName = ""
-        bodyguard.playerId = -1
-    end
+    accepter = configs.deepCopy(accepterDefaults)
+    bodyguard = configs.deepCopy(bodyguardDefaults)
 end
 
 local function checkAnimationCondition(playerId)
@@ -2748,7 +2760,7 @@ function createWantedCommand()
     if PausedLength >= 600 and PausedLength ~= 0 then
         if PausedLength >= currentTime - (timers.Pause.last + timers.Pause.timer) then
             --formattedAddChatMessage(string.format("Wanted list cleared. (You were paused for %s)", formatTimeSeconds(PausedLength)))
-            mimtoasts.Show(string.format("Wanted list cleared. (You were paused for %s)", formatTimeSeconds(PausedLength)), 0, 4)
+            mimtoasts.Show(string.format("Wanted list cleared. (You were paused for %s)", formatTimeSeconds(PausedLength)), 0, 8)
             PausedLength = 0
             clearWantedList()
             last_wanted = currentTime - autobind.Wanted.Timer + 1
@@ -4127,7 +4139,7 @@ local autobindCommands = {
         menu.FactionLocker.window[0] = not menu.FactionLocker.window[0]
     end,
     ["reload"] = function()
-        --saveAllConfigs()
+        saveAllConfigs()
         formattedAddChatMessage("This script will be reloaded in 1 second, please wait.")
         lua_thread.create(function()
             wait(1000)
@@ -4236,8 +4248,6 @@ function onScriptTerminate(scr, quitGame)
 		for _, command in pairs(clientCommands) do
 			sampUnregisterChatCommand(command.cmd)
 		end
-
-        saveAllConfigs()
 	end
 end
 
@@ -4265,17 +4275,22 @@ local messageHandlers = {
                 -- Set current player name and id
                 autobind.CurrentPlayer.name = name:gsub("%s+", "_")
                 autobind.CurrentPlayer.id = sampGetPlayerIdByNickname(autobind.CurrentPlayer.name)
+                debugMessage(string.format("%s %d", name:gsub("%s+", "_"), sampGetPlayerIdByNickname(autobind.CurrentPlayer.name)), true, true)
 
                 -- Reset vehicle storage status
                 lua_thread.create(function()
                     wait(0)
+                    debugMessage("Starting initializeVehicleStorage", true, true)
                     initializeVehicleStorage()
                     wait(500)
+                    debugMessage("Setting welcomeMessage to true", true, true)
                     autobind.CurrentPlayer.welcomeMessage = true
 
+                    debugMessage("Saving currentplayer and vehiclestorage configs", true, true)
                     configs.saveConfigWithErrorHandling(Files.currentplayer, autobind.CurrentPlayer)
                     configs.saveConfigWithErrorHandling(Files.vehiclestorage, autobind.VehicleStorage)
 
+                    debugMessage("Sending stats command and setting statsCmdSent to true", true, true)
                     sampSendChat("/stats")
                     statsCmdSent = true
                 end)
@@ -5885,16 +5900,18 @@ function sampev.onServerMessage(color, text)
     ::skipServerMessage::
 end
 
-function sampev.onSendTakeDamage(senderID, damage, weapon, Bodypart)
+--[[function sampev.onSendTakeDamage(senderID, damage, weapon, Bodypart)
     if not hasConfigLoaded then
         goto skipHealTimer
     end
 
 	if damage < 1 then
+        debugMessage("damage less than 1 skipping timer", true, true)
 		goto skipHealTimer
 	end
 
     if (weapon >= 49 and weapon <= 54) or weapon == 255 then
+        debugMessage("Skipping Weapon ID: " .. weapon, true, true)
         goto skipHealTimer
     end
 
@@ -5905,7 +5922,7 @@ function sampev.onSendTakeDamage(senderID, damage, weapon, Bodypart)
 			if currentTime - timers.Point.last >= timers.Point.timer then
 				family.preventHealTimer = false
 			else
-				print("Heal timer is prevented for 3 minutes after leaving the pointbounds.")
+				debugMessage("Heal timer is prevented for 3 minutes after leaving the pointbounds.", true, true)
 				goto skipHealTimer
 			end
 		end
@@ -5914,25 +5931,8 @@ function sampev.onSendTakeDamage(senderID, damage, weapon, Bodypart)
     timers.Heal.last = currentTime
 
     ::skipHealTimer::
-end
-
---[[
-
-[ML] [16:38:30.322] [script] autobind: 254   299   109
-[ML] [16:38:35.677] [script] autobind: 254   191   0
-
-function sampev.onSetSpawnInfo(team, skin, _unused, position, rotation, weapons, ammo)
-    print(team, skin, _unused)
-    if team == 254 and skin == 299 and _unused == 184 then
-        print(position.x, position.y, position.z)
-        if math.abs(position.x - 1551.8800048828) < 0.1 and math.abs(position.y - -1354.3000488281) < 0.1 and math.abs(position.z - 27.979999542236) < 0.1 then
-            debugMessage("onSetSpawnInfo prevented spawn", true, true)
-            return false
-        end
-    end
-end
-
-]]
+    return {senderID, damage, weapon, Bodypart}
+end]]
 
 function sampev.onSendCommand(command)
     if command == "/stats" and statsCmdSent then
@@ -5947,6 +5947,19 @@ function sampev.onSendCommand(command)
 
     if isLoadingObjects then
         debugMessage(string.format("Objects are loading, skipping command: %s", command), true, true)
+        if command == "/stats" then
+            lua_thread.create(function()
+                wait(50)
+                if statsCmdSent then
+                    statsCmdSent = false
+                    debugMessage("statsCmdSent false", true, true)
+                    wait(2000)
+                    sampSendChat("/stats")
+                    statsCmdSent = true
+                    debugMessage("statsCmdSent sent", true, true)
+                end
+            end)
+        end
         return false
     end
 
@@ -6144,6 +6157,7 @@ function sampev.onSendClientJoin()
 
     autobind.CurrentPlayer.welcomeMessage = false
     backup.enable = false
+    statsCmdSent = false
 
     if not family.gzData then
         family.gzData = ffi.cast('struct stGangzonePool*', sampGetGangzonePoolPtr())
@@ -6754,7 +6768,7 @@ local sideMenuButtons = {
                 "Light it up!"
             }
             local randomMessage = getRandomMessage(weedMessages)
-            mimtoasts.Show(randomMessage, 1, 5)
+            mimtoasts.Show(randomMessage, 1, 8)
         end,
         color = function()
             return imguiRGBA["ARESALT"]
@@ -6865,7 +6879,7 @@ local sideMenuButtons = {
                 namesList = table.listToSet(autobind.AutoVest.names)
             end
 
-            mimtoasts.Show("All configurations reset successfully!", 1, 4)
+            mimtoasts.Show("All configurations reset successfully!", 1, 8)
         end,
         color = function()
             return imguiRGBA["DARKGREY"]
@@ -6986,8 +7000,6 @@ function onWindowMessage(msg, wparam, lparam)
         timers.Pause.last = currentTime
         isGameFocused = true
 
-        sampToggleCursor(false)
-
         if isPlayerAFK or (currentTime - timers.AFK.last >= timers.AFK.timer) then
             setTimer(timers.AFK.timer, timers.AFK)
             isPlayerAFK = false
@@ -6995,14 +7007,6 @@ function onWindowMessage(msg, wparam, lparam)
     elseif msg == wm.WM_KILLFOCUS then
         isGameFocused = false
         timers.Pause.last = os.clock()
-
-        sampToggleCursor(true)
-    end
-
-    if wparam == VK_F1 then
-        if msg == wm.WM_KEYUP then
-            sampCloseCurrentDialogWithButton(0)
-        end
     end
 
     if wparam == VK_ESCAPE then
@@ -7122,6 +7126,10 @@ function(self)
             if state[0] then
                 state[0] = false
 
+                if key == "Settings" then
+                    saveAllConfigs()
+                end
+
                 if key == "Names" then
                     autobind.AutoVest.names = table.setToList(namesList)
                 end
@@ -7142,14 +7150,12 @@ function(self)
             menuData.previous[key] = false
         end
         escapePressed = false
-
-        --saveAllConfigs()
     else
         for key, state in pairs(menuData.states) do
             -- Check if the menu has just been closed
             if menuData.previous[key] and not state[0] then
                 if key == "Settings" then
-                    --saveAllConfigs()
+                    saveAllConfigs()
                 end
 
                 if key == "BlackMarket" then
@@ -9882,11 +9888,9 @@ function initializeVehicleStorage()
             fetchVehicleStorage()
         end
 
-        if not autobind.CurrentPlayer.welcomeMessage then
-            for _, vehicle in pairs(autobind.VehicleStorage.Vehicles[playerName]) do
-                if vehicle.status and vehicle.status ~= "Stored" and vehicle.status ~= "Disabled" and vehicle.status ~= "Impounded" then
-                    vehicle.status = "Stored"
-                end
+        for _, vehicle in pairs(autobind.VehicleStorage.Vehicles[playerName]) do
+            if vehicle.status and vehicle.status ~= "Stored" and vehicle.status ~= "Disabled" and vehicle.status ~= "Impounded" then
+                vehicle.status = "Stored"
             end
         end
     end
