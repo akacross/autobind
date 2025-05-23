@@ -1,6 +1,6 @@
 script_name("autobind")
 script_description("Autobind is a collection of useful features and modifications")
-script_version("1.8.27a7")
+script_version("1.8.27a8")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -25,12 +25,15 @@ Paths.settings = Paths.config .. scriptName .. '\\'
 Paths.skins = Paths.resource .. 'skins\\'
 Paths.fonts = Paths.resource .. 'fonts\\'
 Paths.maps = Paths.resource .. 'sa_map\\'
+Paths.mapIcons = Paths.maps .. 'mapicons\\'
 
 local Files = {
     script = Paths.settings .. scriptName .. '.lua',
     fawesome5 = Paths.fonts .. 'fa-solid-900.ttf',
     trebucbd = Paths.windowsFonts .. 'trebucbd.ttf'
 }
+
+local resourceURL = "https://akacross.com/resource/"
 
 local function getBranchUrl(bool)
     return scriptUrl .. "-/raw/" .. (bool and "beta/" or "main/")
@@ -45,7 +48,9 @@ local Urls = {
     update = function(bool)
         return getBranchUrl(bool) .. "update.json"
     end,
-    skinsPath = "https://assets.open.mp/assets/images/skins/",
+    skinsPath = resourceURL .. "sa_skins/",
+    mapsPath = resourceURL .. "sa_map/",
+    mapIconsPath = resourceURL .. "sa_map/mapicons/",
     skins = getBranchUrl(false) .. "skins.json",
     names = getBranchUrl(false) .. "names.json",
     charges = getBranchUrl(false) .. "charges.json",
@@ -639,6 +644,8 @@ local autobind_defaults = {
         favoriteRadio = 6,
         callSecondaryBackup = false,
         notifySkins = false,
+        notifyMaps = false,
+        notifyMapIcons = false,
 		mode = "Civilian",
         AllowPlayerRadio = true,
         HZRadio = true,
@@ -986,10 +993,11 @@ local statusVehicleColors = {
 
 local namesList = {}
 
+local gangZoneData = nil
+
 local family = {
     turfColor = 0x8C0000FF, -- Active Turf Color (Flashing)
     skins = {},
-    gzData = nil,
     enteredPoint = false,
     preventHealTimer = false
 }
@@ -1417,16 +1425,19 @@ local fontData = {
 local escapePressed = false
 local skinTextures = {}
 local mapTextures = {}
+local mapIconTextures = {}
 
 local baseSize = 256
 local mapZoom = 2.0
-local minZoom = 1.0
+local minZoom = 0.525
 local maxZoom = 3.0
 local raceCheckpoints = {}
+local mapMarkers = {}
+local mapIcons = {}
 local isMapRotating = false
 
 local targetZoom = mapZoom
-local zoomSmoothing = 0.1 
+local zoomSmoothing = 1.0
 
 local isDragging = false
 local lastMouseX = 0
@@ -1435,14 +1446,36 @@ local lastMouseY = 0
 local skinsUrls = {}
 for i = 0, 311 do
     table.insert(skinsUrls, {
-        url = string.format("%s%d.png", Urls.skinsPath, i),
+        url = string.format("%sSkin_%d.png", Urls.skinsPath, i),
         path = string.format("%sSkin_%d.png", Paths.skins, i),
         replace = false,
         index = i
     })
 end
 
+local mapUrls = {}
+for i = 0, 143 do
+    table.insert(mapUrls, {
+        url = string.format("%smap_%d.png", Urls.mapsPath, i),
+        path = string.format("%smap_%d.png", Paths.maps, i),
+        replace = false,
+        index = i
+    })
+end
+
+local mapIconUrls = {}
+for i = 2, 63 do
+    table.insert(mapIconUrls, {
+        url = string.format("%sradar_%d.png", Urls.mapIconsPath, i),
+        path = string.format("%sradar_%d.png", Paths.mapIcons, i),
+        replace = false,
+        index = i
+    })
+end
+
 table.sort(skinsUrls, function(a, b) return tonumber(a.index) < tonumber(b.index) end)
+table.sort(mapUrls, function(a, b) return tonumber(a.index) < tonumber(b.index) end)
+table.sort(mapIconUrls, function(a, b) return tonumber(a.index) < tonumber(b.index) end)
 
 local changeKey = {}
 local keyEditors = {
@@ -1656,18 +1689,12 @@ end
 
 local initFunctions = {
     function()
-        debugMessage("Starting registerClientCommands", true, true)
-        registerClientCommands()
+        debugMessage("Checking Skins", true, true)
+        downloadSkinFiles()
     end,
     function()
-        debugMessage("Setting Weather And Time", true, true)
-        if autobind.TimeAndWeather.modifyWeather then
-            setWeather(autobind.TimeAndWeather.weather)
-        end
-
-        if autobind.TimeAndWeather.modifyTime then
-            setTime(autobind.TimeAndWeather.hour, autobind.TimeAndWeather.minute)
-        end
+        debugMessage("Checking Maps", true, true)
+        downloadMapFiles()
     end,
     function()
         debugMessage("Starting processFetchOperations", true, true)
@@ -1688,8 +1715,24 @@ local initFunctions = {
         end
     end,
     function()
-        debugMessage("Checking Skins", true, true)
-        downloadSkins()
+        debugMessage("Initializing ImGui and Fonts", true, true)
+        menu.Initialized[0] = true
+
+        createFonts()
+    end,
+    function()
+        debugMessage("Starting registerClientCommands", true, true)
+        registerClientCommands()
+    end,
+    function()
+        debugMessage("Setting Weather And Time", true, true)
+        if autobind.TimeAndWeather.modifyWeather then
+            setWeather(autobind.TimeAndWeather.weather)
+        end
+
+        if autobind.TimeAndWeather.modifyTime then
+            setTime(autobind.TimeAndWeather.hour, autobind.TimeAndWeather.minute)
+        end
     end,
     function()
         debugMessage("Setting timers", true, true)
@@ -1716,10 +1759,6 @@ local initFunctions = {
         for _, name in pairs(lockerVars) do
             InitializeLockerKeyFunctions(name, lockers[name].name, lockers[name].command, autobind[name].maxKits)
         end
-    end,
-    function()
-        debugMessage("Starting createFonts", true, true)
-        createFonts()
     end
 }
  
@@ -1730,18 +1769,11 @@ function initializeFunctions()
             if not success then
                 formattedAddChatMessage(string.format("Error initializing function: %s, ID: %d", errorMsg:gsub(scriptPath .. ":", "at line "), index), clr_YELLOW)
             end
-            wait(400)
+            wait(150)
         end
 
-        wait(600)
-
-        debugMessage("Initizaling ImGui", true, true)
-        menu.Initialized[0] = true
-
-        wait(500)
-
-        formattedAddChatMessage(("%s has loaded successfully! {%06x}Type /%s or /ab help."):format(scriptVersion, clr_GREY, shortName))
-        mimtoasts.Show(("%s has Initialized!"):format(scriptVersion, clr_GREY, shortName), 0, 8)
+        formattedAddChatMessage(("%s has initialized! {%06x}Type /%s or /ab help."):format(scriptVersion, clr_GREY, shortName))
+        mimtoasts.Show(("%s has initialized!"):format(scriptVersion), 0, 8)
     end)
 end
 
@@ -2298,10 +2330,6 @@ local keyFunctions = {
     end,
     Reconnect = function()
         autoReconnect()
-
-        if family.gzData then
-            family.gzData = nil
-        end
     end,
     UsePot = function()
         if checkHeal() then
@@ -2460,10 +2488,14 @@ function createPointBounds()
         goto skipPointBounds
     end
 
+    if not gangZoneData then
+        goto skipPointBounds
+    end
+
     for i = 0, 1023 do
-        if family.gzData.iIsListed[i] ~= 0 and family.gzData.pGangzone[i] ~= nil then
-            local pos = family.gzData.pGangzone[i].fPosition
-            local color = family.gzData.pGangzone[i].dwColor
+        if gangZoneData.iIsListed[i] ~= 0 and gangZoneData.pGangzone[i] ~= nil then
+            local pos = gangZoneData.pGangzone[i].fPosition
+            local color = gangZoneData.pGangzone[i].dwColor
             local ped_pos = { getCharCoordinates(ped) }
             
             local min1, max1 = math.min(pos[0], pos[2]), math.max(pos[0], pos[2])
@@ -2504,6 +2536,8 @@ function createAutoFind()
     if not sampIsPlayerConnected(autofind.playerId) then
         formattedAddChatMessage("The player you were finding has disconnected, you are no longer finding anyone.")
         autofind.enable = false
+
+        raceCheckpoints = {}
         goto skipAutoFind
     end
 
@@ -3130,6 +3164,8 @@ local clientCommands = {
                     autofind.enable = false
                     autofind.playerName = ""
                     autofind.playerId = -1
+
+                    raceCheckpoints = {}
                 else
                     formattedAddChatMessage(string.format("USAGE: /%s [playerid/partofname]", cmd))
                 end
@@ -3405,10 +3441,6 @@ local clientCommands = {
         id = 18,
         func = function(cmd)
             autoReconnect()
-
-            if family.gzData then
-                family.gzData = nil
-            end
         end
     },
     autoreconnect = {
@@ -3437,10 +3469,6 @@ local clientCommands = {
             sampSetLocalPlayerName(params)
             formattedAddChatMessage(string.format("Your name has been changed to {%06x}%s.", clr_GREY, params))
             autoReconnect()
-
-            if family.gzData then
-                family.gzData = nil
-            end
         end
     },
     changemode = {
@@ -4870,6 +4898,8 @@ local messageHandlers = {
                     autofind.counter = 0
                 end
                 autofind.enable = false
+
+                raceCheckpoints = {}
                 formattedAddChatMessage("You are no longer finding anyone because you are not a detective.")
                 return false
             end
@@ -4911,6 +4941,8 @@ local messageHandlers = {
                     autofind.playerId = -1
                     autofind.playerName = ""
                     autofind.counter = 0
+
+                    raceCheckpoints = {}
                     formattedAddChatMessage("You are no longer finding anyone because you are unable to find this person.")
                     return false
                 end
@@ -6159,8 +6191,8 @@ function sampev.onSendClientJoin()
     backup.enable = false
     statsCmdSent = false
 
-    if not family.gzData then
-        family.gzData = ffi.cast('struct stGangzonePool*', sampGetGangzonePoolPtr())
+    if not gangZoneData then
+        gangZoneData = ffi.cast('struct stGangzonePool*', sampGetGangzonePoolPtr())
     end
 end
 
@@ -6180,6 +6212,8 @@ function sampev.onPlayerQuit(playerId, reason)
         autofind.enable = false
         autofind.playerName = ""
         autofind.playerId = -1
+
+        raceCheckpoints = {}
     end
 
     if playerId == backup.playerId then
@@ -6196,10 +6230,6 @@ function sampev.onConnectionRejected(reason)
         goto skipRejected
     end
 
-    if family.gzData then
-        family.gzData = nil
-    end
-
     if autobind.Settings.autoReconnect then
         formattedAddChatMessage("Connection rejected, attempting to reconnect...")
         autoReconnect()
@@ -6212,10 +6242,6 @@ end
 function sampev.onConnectionClosed()
     if not hasConfigLoaded then
         goto skipClosed
-    end
-
-    if family.gzData then
-        family.gzData = nil
     end
 
     if autobind.Settings.autoReconnect then
@@ -6232,10 +6258,6 @@ function sampev.onConnectionBanned()
         goto skipBanned
     end
 
-    if family.gzData then
-        family.gzData = nil
-    end
-
     if autobind.Settings.autoReconnect then
         formattedAddChatMessage("Connection banned, attempting to reconnect...")
         autoReconnect()
@@ -6248,10 +6270,6 @@ end
 function sampev.onConnectionLost()
     if not hasConfigLoaded then
         goto skipLost
-    end
-
-    if family.gzData then
-        family.gzData = nil
     end
 
     if autobind.Settings.autoReconnect then
@@ -6321,12 +6339,49 @@ function sampev.onShowTextDraw(id, data)
     end
 end
 
+function sampev.onSetMapIcon(iconId, position, type, color, style)
+    if not hasConfigLoaded then
+        goto skipMapIcon
+    end
+
+    print(iconId, position.x, position.y, type, color, style)
+
+    table.insert(mapIcons, {
+        iconId = iconId,
+        position = position,
+        type = type,
+        color = color,
+        style = style,
+        time = os.time()
+    })
+
+    ::skipMapIcon::
+end
+
+function sampev.onRemoveMapIcon(iconId)
+    if not hasConfigLoaded then
+        goto skipRemoveMapIcon
+    end
+
+    for i, icon in ipairs(mapIcons) do
+        if icon.iconId == iconId then
+            table.remove(mapIcons, i)
+            break
+        end
+    end
+
+    ::skipRemoveMapIcon::
+end
+
 function sampev.onSendMapMarker(position)
     if not hasConfigLoaded then
         goto skipMapMarker
     end
     
-    print(position.x, position.y, position.z)
+    table.insert(mapMarkers, {
+        position = position,
+        time = os.time()
+    })
     
     ::skipMapMarker::
 end
@@ -6346,15 +6401,15 @@ function sampev.onSetRaceCheckpoint(type, position, nextPosition, size)
         goto skipRaceCheckpoint
     end
     
-    print(type, position.x, position.y, position.z, nextPosition.x, nextPosition.y, nextPosition.z, size)
-
-    -- Store the checkpoint positions
-    table.insert(raceCheckpoints, {
-        type = type,
-        position = position,
-        nextPosition = nextPosition,
-        size = size
-    })
+    if autofind.enable then
+        table.insert(raceCheckpoints, {
+            type = type,
+            position = position,
+            nextPosition = nextPosition,
+            size = size,
+            time = os.time()
+        })
+    end
 
     ::skipRaceCheckpoint::
 end
@@ -6610,40 +6665,67 @@ function onD3DPresent()
     ::skipOnD3DPresent::
 end
 
+local skinTextureIndex = 0
+local mapTextureIndex = 0
+local mapIconTextureIndex = 2 
+local loadingInProgress = false
+
 imgui.OnInitialize(function()
     imgui.GetIO().IniFilename = nil
 
-	-- Check if the font exists
 	assert(doesFileExist(Files.trebucbd), string.format('[%s] Font "%s" doesn\'t exist!', shortName:upper(), Files.trebucbd))
 
-    -- Setup Font and Icons (Large, Medium, Small)
     imgui_funcs.loadFontIcons(true, 14.0, fa.min_range, fa.max_range, Files.fawesome5)
     for _, font in pairs(fontData) do
         font.font = imgui.GetIO().Fonts:AddFontFromFileTTF(Files.trebucbd, font.size)
         imgui_funcs.loadFontIcons(true, font.size, fa.min_range, fa.max_range, Files.fawesome5)
     end
 
-	-- Load skin images
-	for i = 0, 311 do
-		if skinTextures[i] == nil then
-			local skinPath = string.format("%sSkin_%d.png", Paths.skins, i)
-			if doesFileExist(skinPath) then
-				skinTextures[i] = imgui.CreateTextureFromFile(skinPath)
-			end
-		end
-	end
-
-    for i = 0, 143 do
-        if mapTextures[i] == nil then
-            local mapPath = string.format("%smap_%d.png", Paths.maps, i)
-            if doesFileExist(mapPath) then
-                mapTextures[i] = imgui.CreateTextureFromFile(mapPath)
-            end
-        end
-    end
+    loadingInProgress = true
 
     apply_custom_style(colors.convertColor(clr_ARES, true, false, false))
 end)
+
+function loadTextures()
+    for i = 1, 1 do
+        if skinTextureIndex <= 311 then
+            if skinTextures[skinTextureIndex] == nil then
+                local skinPath = string.format("%sSkin_%d.png", Paths.skins, skinTextureIndex)
+                if doesFileExist(skinPath) then
+                    skinTextures[skinTextureIndex] = imgui.CreateTextureFromFile(skinPath)
+                end
+            end
+            skinTextureIndex = skinTextureIndex + 1
+        end
+
+        if skinTextureIndex > 311 and mapTextureIndex <= 143 then
+            if mapTextures[mapTextureIndex] == nil then
+                local mapPath = string.format("%smap_%d.png", Paths.maps, mapTextureIndex)
+                if doesFileExist(mapPath) then
+                    mapTextures[mapTextureIndex] = imgui.CreateTextureFromFile(mapPath)
+                end
+            end
+            mapTextureIndex = mapTextureIndex + 1
+        end
+
+        if skinTextureIndex > 311 and mapTextureIndex > 143 and mapIconTextureIndex <= 63 then
+            if mapIconTextures[mapIconTextureIndex] == nil then
+                local mapIconPath = string.format("%sradar_%d.png", Paths.mapIcons, mapIconTextureIndex)
+                if doesFileExist(mapIconPath) then
+                    mapIconTextures[mapIconTextureIndex] = imgui.CreateTextureFromFile(mapIconPath)
+                end
+            end
+            mapIconTextureIndex = mapIconTextureIndex + 1
+        end
+
+        if skinTextureIndex > 311 and mapTextureIndex > 143 and mapIconTextureIndex > 63 then
+            debugMessage("Loading done", true, true)
+            loadingInProgress = false
+            return false
+        end
+    end
+    return true
+end
 
 function apply_custom_style(color)
     imgui.SwitchContext()
@@ -7058,44 +7140,38 @@ function getGameRadarSin()
 end
 
 function convertGameCoordsToImGuiMapCoords(gameX, gameY)
-    local totalMapWidth = baseSize * 12 * mapZoom  -- 12 tiles across
-    local totalMapHeight = baseSize * 12 * mapZoom -- 12 tiles down
+    local totalMapWidth = baseSize * 12 * mapZoom
+    local totalMapHeight = baseSize * 12 * mapZoom
     
-    local adjustedX = (gameX + 3000) / 6000  -- Normalize to 0-1
-    local adjustedY = (gameY + 3000) / 6000  -- Normalize to 0-1
+    local adjustedX = (gameX + 3000) / 6000
+    local adjustedY = (gameY + 3000) / 6000
     
     local mapX = adjustedX * totalMapWidth
-    local mapY = (1 - adjustedY) * totalMapHeight  -- Flip Y axis
+    local mapY = (1 - adjustedY) * totalMapHeight
 
     return mapX, mapY
 end
 
 function convertGameCoordsToRotatedMapCoords(gameX, gameY, centerX, centerY)
-    local totalMapWidth = baseSize * 12 * mapZoom  -- 12 tiles across
-    local totalMapHeight = baseSize * 12 * mapZoom -- 12 tiles down
+    local totalMapWidth = baseSize * 12 * mapZoom
+    local totalMapHeight = baseSize * 12 * mapZoom
     
-    -- Normalize coordinates to 0-1
     local normalizedX = (gameX + 3000) / 6000
     local normalizedY = (gameY + 3000) / 6000
     
-    -- Calculate map coordinates
     local mapX = normalizedX * totalMapWidth
-    local mapY = (1 - normalizedY) * totalMapHeight  -- Flip Y axis
+    local mapY = (1 - normalizedY) * totalMapHeight
     
     if isMapRotating then
-        -- Get center of the map in pixels
         local centerMapX, centerMapY = convertGameCoordsToImGuiMapCoords(centerX, centerY)
         
-        -- Calculate position relative to center
         local relX = mapX - centerMapX
         local relY = mapY - centerMapY
         
-        -- Rotate point around center
         local cos_a = getGameRadarCos()
         local sin_a = getGameRadarSin()
         local rotated = ImRotate(imgui.ImVec2(relX, relY), cos_a, sin_a)
         
-        -- Return rotated coordinates relative to center
         return centerMapX + rotated.x, centerMapY + rotated.y
     end
     
@@ -7107,7 +7183,10 @@ imgui.OnFrame(function() return hasConfigLoaded and menu.Initialized[0] end,
 function(self)
     if not isSampLoaded() or not isSampAvailable() then return end
 
-    -- Check if any menu window is open to control cursor visibility
+    if loadingInProgress then
+        loadTextures()
+    end
+
     local anyMenuOpen = false
     for key, state in pairs(menuData.states) do
         if state[0] then
@@ -7116,7 +7195,6 @@ function(self)
         end
     end
 
-    -- Show/hide cursor based on menu state
     if not isPauseMenuActive() then
         self.HideCursor = not anyMenuOpen or cursorActive
     end
@@ -7146,13 +7224,11 @@ function(self)
                     isFastMapOpen = false
                 end
             end
-            -- Update previous state to reflect that the menu is now closed
             menuData.previous[key] = false
         end
         escapePressed = false
     else
         for key, state in pairs(menuData.states) do
-            -- Check if the menu has just been closed
             if menuData.previous[key] and not state[0] then
                 if key == "Settings" then
                     saveAllConfigs()
@@ -7195,13 +7271,10 @@ function(self)
                 end
             end
 
-            -- Detect if the menu has just been opened
             if not menuData.previous[key] and state[0] then
                 if key == "Settings" then
                 end
             end
-
-            -- Update previous state
             menuData.previous[key] = state[0]
         end
     end
@@ -7504,8 +7577,7 @@ function(self)
                         
                         local ratioX = cursorPosX / (baseSize * 12 * mapZoom)
                         local ratioY = cursorPosY / (baseSize * 12 * mapZoom)
-                        
-                        local oldZoom = mapZoom
+
                         local zoomDelta = wheel * 0.03
                         mapZoom = math.max(minZoom, math.min(maxZoom, mapZoom + zoomDelta))
                         
@@ -7516,7 +7588,7 @@ function(self)
                         imgui.SetScrollY((ratioY * newHeight) - (mousePos.y - windowPos.y))
                     end
             
-                    if imgui.IsMouseDown(0) then -- Left mouse button
+                    if imgui.IsMouseDown(0) then
                         menu[fastMapKey].dragging[0] = false
                         local mousePos = imgui.GetMousePos()
                         
@@ -7583,7 +7655,7 @@ function(self)
                     imgui.GetColorU32Vec4(imgui.ImVec4(1, 0, 0, 1))
                 )
 
-                local heading = getCharHeading(PLAYER_PED)
+                --[[local heading = getCharHeading(PLAYER_PED)
                 local headingRad = math.rad(heading)
                 local arrowLength = 10 * mapZoom
                 
@@ -7601,31 +7673,119 @@ function(self)
                     imgui.ImVec2(arrowEndX, arrowEndY),
                     imgui.GetColorU32Vec4(imgui.ImVec4(1, 1, 0, 1)),
                     2.0 * mapZoom
-                )
+                )]]
 
-                for _, data in ipairs(getVisiblePlayers(999.0, "all")) do
+                if gangZoneData then
+                    local currentTime = os.clock()
+                    local flashFactor = (math.sin(currentTime * math.pi * 2) + 1) / 2
+                    
+                    for i = 0, 1023 do
+                        if gangZoneData.iIsListed[i] ~= 0 and gangZoneData.pGangzone[i] ~= nil then
+                            local pos = gangZoneData.pGangzone[i].fPosition
+                            local mainColor = colors.convertColor(gangZoneData.pGangzone[i].dwColor, true, true)
+                            local altColor = colors.convertColor(gangZoneData.pGangzone[i].dwAltColor or gangZoneData.pGangzone[i].dwColor, true, true)
+                            
+                            local currentColor = {
+                                r = mainColor.r + (altColor.r - mainColor.r) * flashFactor,
+                                g = mainColor.g + (altColor.g - mainColor.g) * flashFactor,
+                                b = mainColor.b + (altColor.b - mainColor.b) * flashFactor,
+                                a = mainColor.a or 0.6
+                            }
+                            
+                            local minX, maxX = math.min(pos[0], pos[2]), math.max(pos[0], pos[2])
+                            local minY, maxY = math.min(pos[1], pos[3]), math.max(pos[1], pos[3])
+                            
+                            local x1, y1 = convertGameCoordsToImGuiMapCoords(minX, minY)
+                            local x2, y2 = convertGameCoordsToImGuiMapCoords(maxX, maxY)
+                            
+                            local screenX1 = x1 - scrollX + windowPos.x
+                            local screenY1 = y1 - scrollY + windowPos.y
+                            local screenX2 = x2 - scrollX + windowPos.x
+                            local screenY2 = y2 - scrollY + windowPos.y
+                            
+                            imgui.GetWindowDrawList():AddRectFilled(
+                                imgui.ImVec2(screenX1, screenY1),
+                                imgui.ImVec2(screenX2, screenY2),
+                                imgui.GetColorU32Vec4(imgui.ImVec4(
+                                    currentColor.b,
+                                    currentColor.g,
+                                    currentColor.r,
+                                    currentColor.a
+                                ))
+                            )
+                        end
+                    end
+                end
+
+                for _, data in ipairs(getVisiblePlayers(-1, "all")) do
                     local playerX, playerY = convertGameCoordsToImGuiMapCoords(data.pos.x, data.pos.y)
                     local playerScreenX = playerX - scrollX + windowPos.x
                     local playerScreenY = playerY - scrollY + windowPos.y
+                    local playerColor = colors.convertColor(data.playerColor, true, true)
 
                     imgui.GetWindowDrawList():AddCircleFilled(
                         imgui.ImVec2(playerScreenX, playerScreenY),
                         markerSize,
-                        imgui.GetColorU32Vec4(imgui.ImVec4(0, 1, 0, 1))
+                        imgui.GetColorU32Vec4(imgui.ImVec4(playerColor.r, playerColor.g, playerColor.b, playerColor.a))
                     )
                 end
 
-                -- Render race checkpoints
-                for _, checkpoint in ipairs(raceCheckpoints) do
+                for _, vehicle in ipairs(getAllVehicles()) do
+                    if getDriverOfCar(vehicle) == -1 then
+                        local vehicleX, vehicleY = convertGameCoordsToImGuiMapCoords(getCarCoordinates(vehicle))
+                        local vehicleScreenX = vehicleX - scrollX + windowPos.x
+                        local vehicleScreenY = vehicleY - scrollY + windowPos.y
+                        local vehicleColor = colors.convertColor(clr_FADE5, true, false)
+
+                        imgui.GetWindowDrawList():AddCircleFilled(
+                            imgui.ImVec2(vehicleScreenX, vehicleScreenY),
+                            2.5 * mapZoom,
+                            imgui.GetColorU32Vec4(imgui.ImVec4(vehicleColor.r, vehicleColor.g, vehicleColor.b, 0.8))
+                        )
+                    end
+                end
+
+                local checkpoint = raceCheckpoints[#raceCheckpoints]
+                if checkpoint then
                     local checkpointX, checkpointY = convertGameCoordsToImGuiMapCoords(checkpoint.position.x, checkpoint.position.y)
                     local checkpointScreenX = checkpointX - scrollX + windowPos.x
                     local checkpointScreenY = checkpointY - scrollY + windowPos.y
+                    local checkpointColor = colors.convertColor(clr_FIND_COLOR, true, false)
 
                     imgui.GetWindowDrawList():AddCircleFilled(
                         imgui.ImVec2(checkpointScreenX, checkpointScreenY),
                         markerSize,
-                        imgui.GetColorU32Vec4(imgui.ImVec4(0, 1, 0, 1))
+                        imgui.GetColorU32Vec4(imgui.ImVec4(checkpointColor.r, checkpointColor.g, checkpointColor.b, 1.0))
                     )
+                end
+
+                local marker = mapMarkers[#mapMarkers]
+                if marker then
+                    local markerX, markerY = convertGameCoordsToImGuiMapCoords(marker.position.x, marker.position.y)
+                    local markerScreenX = markerX - scrollX + windowPos.x
+                    local markerScreenY = markerY - scrollY + windowPos.y
+
+                    if mapIconTextures[41] then
+                        imgui.GetWindowDrawList():AddImage(
+                            mapIconTextures[41],
+                            imgui.ImVec2(markerScreenX - markerSize, markerScreenY - markerSize),
+                            imgui.ImVec2(markerScreenX + markerSize, markerScreenY + markerSize)
+                        )
+                    end
+                end
+
+                for _, icon in ipairs(mapIcons) do
+                    local iconX, iconY = convertGameCoordsToImGuiMapCoords(icon.position.x, icon.position.y)
+                    local iconScreenX = iconX - scrollX + windowPos.x
+                    local iconScreenY = iconY - scrollY + windowPos.y
+
+                    if mapIconTextures[icon.type] then
+                        imgui.GetWindowDrawList():AddImage(
+                            mapIconTextures[icon.type],
+                            imgui.ImVec2(iconScreenX - markerSize, iconScreenY - markerSize),
+                            imgui.ImVec2(iconScreenX + markerSize, iconScreenY + markerSize)
+                        )
+                    end
                 end
             end
             imgui.EndChild()
@@ -7875,13 +8035,6 @@ function renderSkins(label)
                     imgui.PushStyleColor(imgui.Col.Button, imguiRGBA["REALGREEN"]) -- Green highlight
                 end
 
-                if skinTextures[skinId] == nil then
-                    local skinPath = string.format("%sSkin_%d.png", Paths.skins, skinId)
-                    if doesFileExist(skinPath) then
-                        skinTextures[skinId] = imgui.CreateTextureFromFile(skinPath)
-                    end
-                end
-
                 if imgui.ImageButton(skinTextures[skinId], imgui.ImVec2(50, 80)) then
                     if isSelected then
                         family.skins[skinId] = nil -- Remove entry if deselected
@@ -7916,13 +8069,6 @@ function renderSkins(label)
                 if isSelected then
                     if index % 7 ~= 1 then
                         imgui.SameLine()
-                    end
-
-                    if skinTextures[skinId] == nil then
-                        local skinPath = string.format("%sSkin_%d.png", Paths.skins, skinId)
-                        if doesFileExist(skinPath) then
-                            skinTextures[skinId] = imgui.CreateTextureFromFile(skinPath)
-                        end
                     end
 
                     imgui.ImageButton(skinTextures[skinId], imgui.ImVec2(50, 80))
@@ -9187,10 +9333,6 @@ function drawSkinImages(skins, columns, imageSize, spacing, startPos)
             imgui.Image(skinTextures[skinId], imageSize)
         else
             imgui.Button("No\nImage", imageSize)
-            local skinPath = string.format("%sSkin_%d.png", Paths.skins, skinId)
-            if doesFileExist(skinPath) then
-                skinTextures[skinId] = imgui.CreateTextureFromFile(skinPath)
-            end
         end
         if imgui.IsItemHovered() then
             imgui.SetTooltip("Skin " .. skinId)
@@ -9666,15 +9808,50 @@ function updateScript()
     end)
 end
 
-function downloadSkins()
+function downloadSkinFiles()
     downloadFilesFromURL(skinsUrls, true, function(result)
         if result then
             formattedAddChatMessage("All skins files were downloaded successfully!")
             autobind.Settings.notifySkins = false
+
+            skinTextureIndex = 0
+            loadingInProgress = true
         else
             if not autobind.Settings.notifySkins then
                 formattedAddChatMessage("No skins files were needed to be downloaded.")
                 autobind.Settings.notifySkins = true
+            end
+        end
+    end)
+end
+
+function downloadMapFiles()
+    downloadFilesFromURL(mapUrls, true, function(result)
+        if result then
+            formattedAddChatMessage("All map tiles were downloaded successfully!")
+            autobind.Settings.notifyMaps = false
+
+            mapTextureIndex = 0
+            loadingInProgress = true
+        else
+            if not autobind.Settings.notifyMaps then
+                formattedAddChatMessage("No maps tiles were needed to be downloaded.")
+                autobind.Settings.notifyMaps = true
+            end
+        end
+    end)
+
+    downloadFilesFromURL(mapIconUrls, true, function(result)
+        if result then
+            formattedAddChatMessage("All map icons were downloaded successfully!")
+            autobind.Settings.notifyMapIcons = false
+
+            mapIconTextureIndex = 2
+            loadingInProgress = true
+        else
+            if not autobind.Settings.notifyMapIcons then
+                formattedAddChatMessage("No map icons were needed to be downloaded.")
+                autobind.Settings.notifyMapIcons = true
             end
         end
     end)
@@ -9996,40 +10173,33 @@ function getVisiblePlayers(maxDist, type)
     local myX, myY, myZ = getCharCoordinates(ped)
 
     for _, peds in pairs(getAllChars()) do
-        -- Skip the local player
         if peds == ped then
             goto continue
         end
 
-        -- Get player coordinates and distance
         local playerX, playerY, playerZ = getCharCoordinates(peds)
         local distance = getDistanceBetweenCoords3d(playerX, playerY, playerZ, myX, myY, myZ)
 
-        -- Check if the player is too far away
-        if distance >= maxDist then
+        if maxDist ~= -1 and distance >= maxDist then
             goto continue
         end
 
-        -- Convert handle to playerid and check if the player is paused
         local result, playerId = sampGetPlayerIdByCharHandle(peds)
         if not result or sampIsPlayerPaused(playerId) then
             goto continue
         end
 
-        -- Find _ to prevent admins from being detected
         local playerName = sampGetPlayerNickname(playerId)
         if not playerName:find("_") then
             goto continue
         end
         
-        -- Type checks
-        if (type == "armor" and sampGetPlayerArmor(playerId) >= 49) or -- armor check
-           (type == "car" and (isCharInAnyCar(ped) or not isCharInAnyCar(peds))) or -- car check
-           (type ~= "all" and type ~= "armor" and type ~= "car") then -- all check
+        if (type == "armor" and sampGetPlayerArmor(playerId) >= 49) or
+           (type == "car" and (isCharInAnyCar(ped) or not isCharInAnyCar(peds))) or
+           (type ~= "all" and type ~= "armor" and type ~= "car") then
             goto continue
         end
 
-        -- Insert player info
         local playerInfo = {
             playerId = playerId,
             playerName = playerName,
@@ -10047,7 +10217,6 @@ function getVisiblePlayers(maxDist, type)
         ::continue::
     end
 
-    -- Sort players by distance and return
     table.sort(visiblePlayers, function(a, b) return a.distance < b.distance end)
     return visiblePlayers
 end
