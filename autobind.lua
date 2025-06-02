@@ -150,7 +150,7 @@ local dependencies = {
             "samp/events/utils.lua"
         }
     },
-    {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "0.1.0"},
+    {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.0.0"},
     {required = true, name = "akacross.configs", var = "configs", localFile = "akacross/configs.lua", version = "0.1.0"},
     {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.2"},
     {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.1.3"}
