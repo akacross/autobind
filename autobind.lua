@@ -1,6 +1,6 @@
 script_name("autobind")
 script_description("Autobind is a collection of useful features and modifications")
-script_version("1.8.27a8")
+script_version("1.8.27a9")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -150,7 +150,7 @@ local dependencies = {
             "samp/events/utils.lua"
         }
     },
-    {required = true, name = "akacross.downloads", var = "downloads", localFile = "akacross/downloads.lua", version = "0.1.0"},
+    {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "0.1.0"},
     {required = true, name = "akacross.configs", var = "configs", localFile = "akacross/configs.lua", version = "0.1.0"},
     {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.2"},
     {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.1.3"}
@@ -377,36 +377,56 @@ script_dependencies(table.unpack(statusMessages.success))
 encoding.default = 'CP1251'
 local u8 = encoding.UTF8
 
+local downloads = downloadManager:initialize({
+    maxConcurrentDownloads = 25,
+    timeout = 15,
+    userAgent = "MyApp/1.0",
+    maxRetries = 3
+})
+
+function getImGuiFontIcon(icon)
+    return fa and fa["ICON_FA_" .. icon] or "?"
+end
+
 local pivotTypes = {
-    {name = "Top-Left", value = {x = 0.0, y = 0.0}, icon = function() return fa.ICON_FA_ARROW_LEFT end},
-    {name = "Top-Center", value = {x = 0.5, y = 0.0}, icon = function() return fa.ICON_FA_ARROW_UP end},
-    {name = "Top-Right", value = {x = 1.0, y = 0.0}, icon = function() return fa.ICON_FA_ARROW_RIGHT end},
-    {name = "Center-Left", value = {x = 0.0, y = 0.5}, icon = function() return fa.ICON_FA_ARROW_LEFT end},
-    {name = "Center", value = {x = 0.5, y = 0.5}, icon = function() return fa.ICON_FA_SQUARE end},
-    {name = "Center-Right", value = {x = 1.0, y = 0.5}, icon = function() return fa.ICON_FA_ARROW_RIGHT end},
-    {name = "Bottom-Left", value = {x = 0.0, y = 1.0}, icon = function() return fa.ICON_FA_ARROW_LEFT end},
-    {name = "Bottom-Center", value = {x = 0.5, y = 1.0}, icon = function() return fa.ICON_FA_ARROW_DOWN end},
-    {name = "Bottom-Right", value = {x = 1.0, y = 1.0}, icon = function() return fa.ICON_FA_ARROW_RIGHT end}
+    {name = "Top-Left", value = {x = 0.0, y = 0.0}, icon = getImGuiFontIcon("ARROW_LEFT")},
+    {name = "Top-Center", value = {x = 0.5, y = 0.0}, icon = getImGuiFontIcon("ARROW_UP")},
+    {name = "Top-Right", value = {x = 1.0, y = 0.0}, icon = getImGuiFontIcon("ARROW_RIGHT")},
+    {name = "Center-Left", value = {x = 0.0, y = 0.5}, icon = getImGuiFontIcon("ARROW_LEFT")},
+    {name = "Center", value = {x = 0.5, y = 0.5}, icon = getImGuiFontIcon("SQUARE")},
+    {name = "Center-Right", value = {x = 1.0, y = 0.5}, icon = getImGuiFontIcon("ARROW_RIGHT")},
+    {name = "Bottom-Left", value = {x = 0.0, y = 1.0}, icon = getImGuiFontIcon("ARROW_LEFT")},
+    {name = "Bottom-Center", value = {x = 0.5, y = 1.0}, icon = getImGuiFontIcon("ARROW_DOWN")},
+    {name = "Bottom-Right", value = {x = 1.0, y = 1.0}, icon = getImGuiFontIcon("ARROW_RIGHT")}
 }
 
-local locationTypes = {}
+local new, str, sizeof = imgui.new, ffi.string, ffi.sizeof
+local ped, h = playerPed, playerHandle
 
-for _, pointName in ipairs({
-    "Fossil Fuel Company",
-    "Materials Pickup 1",
-    "Drug Factory",
-    "Materials Factory 1",
-    "Drug House",
-    "Materials Pickup 2",
-    "Crack Lab",
-    "Materials Factory 2",
-    "Auto Export Company",
-    "Materials Pickup 3",
-    "Sprunk Factory",
-    "Materials Factory 3"
-}) do
-    locationTypes[pointName] = "point"
-end
+local autoReboot = false
+
+local chargeList = nil
+local changelog = nil
+local betatesters = nil
+
+local isLoadingObjects = false
+local cursorActive = false
+local chatInputActive = false
+local isGameFocused = true
+local isPlayerAFK = false
+local isPlayerSpectating = false
+local isPlayerStoned = false
+local functionsLoop_Callback = false
+local resX, resY = getScreenResolution()
+
+local gangZoneData = nil
+local gangZoneCount = -1
+local gangZonePoolPtr = nil
+local radarTrace = nil
+local centerPlayerOnMap = false
+local turfAltColor = 0xAA3333AA
+
+local locationTypes = {}
 
 for _, turfName in ipairs({
     "East Beach",
@@ -445,6 +465,25 @@ for _, turfName in ipairs({
     "Palomino Creek"
 }) do
     locationTypes[turfName] = "turf"
+    gangZoneCount = gangZoneCount + 1
+end
+
+for _, pointName in ipairs({
+    "Fossil Fuel Company",
+    "Materials Pickup 1",
+    "Drug Factory",
+    "Materials Factory 1",
+    "Drug House",
+    "Materials Pickup 2",
+    "Crack Lab",
+    "Materials Factory 2",
+    "Auto Export Company",
+    "Materials Pickup 3",
+    "Sprunk Factory",
+    "Materials Factory 3"
+}) do
+    locationTypes[pointName] = "point"
+    gangZoneCount = gangZoneCount + 1
 end
 
 local radioStations = {
@@ -606,26 +645,6 @@ for name, color in pairs(colors.list()) do
     imguiRGBA[name] = imgui.ImVec4(clrs.r, clrs.g, clrs.b, clrs.a)
 end
 
--- Global Variables
-local new, str, sizeof = imgui.new, ffi.string, ffi.sizeof
-local ped, h = playerPed, playerHandle
-
-local autoReboot = false
-
-local chargeList = nil
-local changelog = nil
-local betatesters = nil
-
-local isLoadingObjects = false
-local cursorActive = false
-local chatInputActive = false
-local isGameFocused = true
-local isPlayerAFK = false
-local isPlayerSpectating = false
-local isPlayerStoned = false
-local functionsLoop_Callback = false
-local resX, resY = getScreenResolution()
-
 local autobind_defaults = {
 	Settings = {
         enableDebugMessages = false,
@@ -653,7 +672,8 @@ local autobind_defaults = {
         mustTargetToFrisk = false,
         mustAimToFrisk = true,
         friskOnlyInjured = true,
-        blankMessagesAtConnection = true
+        blankMessagesAtConnection = true,
+        enableSun = true
 	},
     Family = {
         name = "",
@@ -676,7 +696,7 @@ local autobind_defaults = {
         showSpikes = true,
         showSpikesLocal = false,
         showFlares = true,
-        showCones = true,
+        showCones = true
     },
     AutoVest = {
         autoGuard = true,
@@ -831,7 +851,7 @@ local autobind_defaults = {
             disconnected = 10.0,
             lawyer = 10.0,
             processed = 10.0,
-            cleared = 10.0,
+            cleared = 10.0
         }
     },
     Charges = {
@@ -859,25 +879,27 @@ local autobind_defaults = {
         UsePot = {Toggle = true, Keys = {VK_F2}, Type = {'KeyPressed'}},
         UseCrack = {Toggle = true, Keys = {VK_F3}, Type = {'KeyPressed'}},
         ReloadWeapon = {Toggle = false, Keys = {VK_R}, Type = {'KeyPressed'}},
-        FirstAid = {Toggle = true, Keys = {VK_F1}, Type = {'KeyPressed'}}
+        FirstAid = {Toggle = true, Keys = {VK_F1}, Type = {'KeyPressed'}},
+        FastMap = {Toggle = true, Keys = {VK_M}, Type = {'KeyPressed'}}
     }
 }
 local autobind = configs.deepCopy(autobind_defaults)
 
 local hzrpHealth = 5000000
 
-local guardTime = 12.0
-local ddguardTime = 6.0
+function setDonorGuardTime(bool)
+    return bool and 6.0 or 12.0
+end
 
 local timers = {
-	Vest = {timer = guardTime, last = 0, sentTime = 0, timeOut = 5.0},
+	Vest = {timer = setDonorGuardTime(false), last = 0, sentTime = 0, timeOut = 5.0},
 	Accept = {timer = 0.5, last = 0},
 	Heal = {timer = 13.0, last = 0},
     Pot = {timer = 6.5, last = 0},
     Crack = {timer = 6.5, last = 0},
 	Find = {timer = 20.0, last = 0, sentTime = 0, timeOut = 5.0},
 	Muted = {timer = 13.0, last = 0},
-	Binds = {timer = 0.5, last = {}},
+	Binds = {timer = 0.1, last = {}},
     Capture = {timer = 1.5, last = 0, sentTime = 0, timeOut = 5.0},
     Sprunk = {timer = 0.2, last = 0},
     Point = {timer = 180.0, last = 0},
@@ -993,10 +1015,9 @@ local statusVehicleColors = {
 
 local namesList = {}
 
-local gangZoneData = nil
-
 local family = {
-    turfColor = 0x8C0000FF, -- Active Turf Color (Flashing)
+    pointColor = 0x8C0000FF,
+    pointAltColor = 0x8C000080,
     skins = {},
     enteredPoint = false,
     preventHealTimer = false
@@ -1229,19 +1250,19 @@ local isUpdateHovered = false
 
 local updateStatusIcons = {
     up_to_date = function(showIcon) 
-        return (showIcon and fa.ICON_FA_CHECK .. ' '  or '') .. 'Up to date' 
+        return (showIcon and getImGuiFontIcon("CHECK") .. ' '  or '') .. 'Up to date' 
     end,
     new_version = function(showIcon) 
-        return (showIcon and fa.ICON_FA_RETWEET .. ' '  or '') .. 'Update\nNew Version' 
+        return (showIcon and getImGuiFontIcon("RETWEET") .. ' '  or '') .. 'Update\nNew Version' 
     end,
     outdated = function(showIcon) 
-        return (showIcon and fa.ICON_FA_EXCLAMATION_TRIANGLE .. ' '  or '') .. 'Update\n Outdated' 
+        return (showIcon and getImGuiFontIcon("EXCLAMATION_TRIANGLE") .. ' '  or '') .. 'Update\n Outdated' 
     end,
     failed = function(showIcon)
-        return (showIcon and fa.ICON_FA_EXCLAMATION_TRIANGLE .. ' '  or '') .. 'Update\n    Failed' 
+        return (showIcon and getImGuiFontIcon("EXCLAMATION_TRIANGLE") .. ' '  or '') .. 'Update\n    Failed' 
     end,
     beta_version = function(showIcon) 
-        return (showIcon and fa.ICON_FA_RETWEET .. ' ' or '') .. 'Update\nBeta Version' 
+        return (showIcon and getImGuiFontIcon("RETWEET") .. ' ' or '') .. 'Update\nBeta Version' 
     end
 }
 
@@ -1254,7 +1275,7 @@ local updateTypeStyles = {
 }
 
 local function titleBar(message)
-    return ("{%06x}%s{%06x} %s - v%s - %s"):format(clr_GREEN, fa.ICON_FA_CANNABIS, clr_WHITE, shortName:upper(), scriptVersion, message)
+    return ("{%06x}%s{%06x} %s - v%s - %s"):format(clr_GREEN, getImGuiFontIcon("CANNABIS"), clr_WHITE, shortName:upper(), scriptVersion, message)
 end
 
 local menu = {
@@ -1437,7 +1458,6 @@ local mapIcons = {}
 local isMapRotating = false
 
 local targetZoom = mapZoom
-local zoomSmoothing = 1.0
 
 local isDragging = false
 local lastMouseX = 0
@@ -1490,7 +1510,9 @@ local keyEditors = {
     {label = "Frisk", key = "Frisk", description = "Frisks a player. (Options are in Autobind Tab)"},
     {label = "Take-Pills", key = "TakePills", description = "Types /takepills."},
     {label = "Reload Weapon", key = "ReloadWeapon", description = "Reloads your weapon."},
-    {label = "First Aid", key = "FirstAid", description = "Types /faid."}
+    {label = "First Aid", key = "FirstAid", description = "Types /faid."},
+    {label = "Reconnect", key = "Reconnect", description = "Reconnects to the server."},
+    {label = "Fast Map", key = "FastMap", description = "Opens the fast map."}
 }
 
 local ignoreKeysMap = {
@@ -1551,8 +1573,29 @@ end
 
 -- C Definitions
 ffi.cdef[[
-	// Gangzone
-	struct stGangzone {
+    typedef struct { float x, y, z; } CVector;
+
+    struct tRadarTrace {
+        unsigned int   color;
+        unsigned int   handle;
+        CVector        pos;
+        unsigned short counter;
+        float          radius;
+        unsigned short size;
+        struct CEntryExit* m_pEntryExit;
+        unsigned char  spriteId;
+        unsigned char  m_bBright : 1;
+        unsigned char  m_bInUse : 1;
+        unsigned char  m_bShortRange : 1;
+        unsigned char  m_bFriendly : 1;
+        unsigned char  m_bBlipRemain : 1;
+        unsigned char  m_bBlipFade : 1;
+        unsigned char  m_nCoordBlipAppearance : 2;
+        unsigned char  m_nBlipDisplay : 2;
+        unsigned char  m_nBlipType : 4;
+    };
+
+    struct stGangzone {
 		float fPosition[4];
 		uint32_t dwColor;
 		uint32_t dwAltColor;
@@ -1562,6 +1605,22 @@ ffi.cdef[[
 		struct stGangzone *pGangzone[1024];
 		int iIsListed[1024];
 	};
+
+    struct stCheckpoint {
+        unsigned short nType;
+        bool           bIsUsed;
+        bool           bMustBeRenderedThisFrame;
+        int            nIdentifier;
+        int            colour; // CRGBA
+        short          nPulsePeriod;
+        short          nRotateRate;
+        CVector        vecPosition;
+        CVector        vecDirection;
+        float          fPulseFraction;
+        float          fSize;
+        float          fDistanceToPlayer;
+        float          multiSize;
+    };
 ]]
 
 -- Create a table to track all fetch operations
@@ -1725,7 +1784,7 @@ local initFunctions = {
         registerClientCommands()
     end,
     function()
-        debugMessage("Setting Weather And Time", true, true)
+        debugMessage("Setting Weather/Time/Sun", true, true)
         if autobind.TimeAndWeather.modifyWeather then
             setWeather(autobind.TimeAndWeather.weather)
         end
@@ -1733,11 +1792,13 @@ local initFunctions = {
         if autobind.TimeAndWeather.modifyTime then
             setTime(autobind.TimeAndWeather.hour, autobind.TimeAndWeather.minute)
         end
+
+        toggleSun(autobind.Settings.enableSun)
     end,
     function()
         debugMessage("Setting timers", true, true)
 
-        timers.Vest.timer = autobind.AutoVest.donor and ddguardTime or guardTime
+        timers.Vest.timer = setDonorGuardTime(autobind.AutoVest.donor)
 
         local currentTime = os.clock()
         for name, timer in pairs(timers) do
@@ -1757,7 +1818,7 @@ local initFunctions = {
     function()
         debugMessage("Initizaling Locker Key Functions", true, true)
         for _, name in pairs(lockerVars) do
-            InitializeLockerKeyFunctions(name, lockers[name].name, lockers[name].command, autobind[name].maxKits)
+            setLockerKeyFunctions(name, lockers[name].name, lockers[name].command, autobind[name].maxKits)
         end
     end
 }
@@ -1792,18 +1853,10 @@ function main()
 
     registerAutobindCommands()
 
-    sampRegisterChatCommand("fastmap", function()
-        menu.FastMap.window[0] = not menu.FastMap.window[0]
-    end)
-
+    -- Disable F1 Key and Dialog
     local pointer = getModuleHandle("samp.dll")
     mem.fill(pointer + 0x713D6, 0x90, 28, true) -- F1KeyHandler = {['R1'] = 0x713D6, ['R3'] = 0x752C6}
     mem.fill(pointer + 0x713F2, 0x90, 5, true) -- ShowHelpDialog = {['R1'] = 0x713F2, ['R3'] = 0x752E2}
-
-    local oldProtect = mem.unprotect(0x53C136, 5)
-    mem.hex2bin("E865041C00", 0x53C136, 5)
-    mem.protect(0x53C136, 5, oldProtect)
-    -- mem.fill(0x53C136, 0x90, 5, true) [Reset]
 
     lua_thread.create(function()
         if isCharInAnyCar(ped) and not autobind.Settings.noRadio then
@@ -1817,6 +1870,23 @@ function main()
             wait(1000)
             setRadioChannel(autobind.Settings.favoriteRadio or 0)
         end 
+    end)
+
+    lua_thread.create(function()
+        while sampGetGamestate() ~= 3 do wait(500) end
+
+        debugMessage("Gamestate: " .. sampGetGamestate(), true, true)
+
+        gangZonePoolPtr = sampGetGangzonePoolPtr()
+        debugMessage(string.format("Gangzone Pool Pointer: 0x%X", gangZonePoolPtr), true, true)
+
+        if gangZonePoolPtr then
+            gangZoneData = ffi.cast('struct stGangzonePool*', gangZonePoolPtr)
+        end
+
+        radarTrace = ffi.cast("struct tRadarTrace*", 0xBA86F0)
+
+        centerPlayerOnMap = false
     end)
 
     while true do wait(1)
@@ -2117,7 +2187,7 @@ function handleLocker(kitNumber, name, label, command)
 
     local kitItems = autobind[name]["Kit" .. kitNumber]
     local money = getPlayerMoney()
-    local totalPrice = calculateTotalPrice(kitItems, lockers[name].Items)
+    local totalPrice = calculateTotalKitPrice(kitItems, lockers[name].Items)
     if totalPrice and money < totalPrice and totalPrice ~= 0 then
         formattedAddChatMessage(("You do not have enough money to buy this kit, you need $%s more. Total price: $%s."):format(
             formatNumber(totalPrice - money), 
@@ -2199,7 +2269,13 @@ function handleLocker(kitNumber, name, label, command)
         end
         
         if #skippedItems > 0 then
-            formattedAddChatMessage(string.format("Skipped items: {%06x}%s.", clr_WHITE, table.concat(skippedItems, ", ")), clr_REALRED)
+            if #lockers[name].obtainedItems == 0 then
+                -- If no items were obtained and some were skipped
+                formattedAddChatMessage("You have skipped all items in this kit.", clr_YELLOW)
+            else
+                -- If some items were obtained but some were skipped
+                formattedAddChatMessage(string.format("Skipped items: {%06x}%s.", clr_WHITE, table.concat(skippedItems, ", ")), clr_REALRED)
+            end
         end
 
         wait(500)
@@ -2389,16 +2465,13 @@ local keyFunctions = {
     end,
     FirstAid = function()
         sampSendChat("/faid")
+    end,
+    FastMap = function()
+        menu.FastMap.window[0] = not menu.FastMap.window[0]
     end
 }
 
-function reloadWeapon()
-	if not sampIsCursorActive() and isPlayerPlaying(h) then
-		writeMemory(getCharPointer(ped) + 1440 + readMemory(getCharPointer(ped) + 1816, 1, false) * 28 + 4, 4, 2, true)
-	end
-end
-
-function InitializeLockerKeyFunctions(name, label, command, maxKits)
+function setLockerKeyFunctions(name, label, command, maxKits)
     for kitId = 1, maxKits do
         if keyFunctions[name .. kitId] == nil then
             keyFunctions[name .. kitId] = function()
@@ -2408,7 +2481,7 @@ function InitializeLockerKeyFunctions(name, label, command, maxKits)
     end
 end
 
-function resetLockersKeyFunctions()
+function resetLockerKeyFunctions()
     for kitId = 1, lockers.maxKits do
         keyFunctions["BlackMarket" .. kitId] = nil
         keyFunctions["FactionLocker" .. kitId] = nil
@@ -2447,26 +2520,19 @@ function createKeybinds()
                     if key ~= "BikeBind" and key ~= "Reconnect" then
                         lastKeybindTime = currentTime
                     end
+                    break
                 end
+            end
+        end
+
+        if key == "FastMap" then
+            if wasKeyReleased(bind.keys[#bind.keys]) then
+                menu.FastMap.window[0] = false
             end
         end
 
         ::skipKeybinds::
     end
-end
-
-function getZoneName(x, y, z)
-	return getGxtText(getNameOfZone(x, y, z))
-end
-
-local subZones = {
-    GAN1 = 'Grove Street', GAN2 = "Apartments", IWD1 = 'Freeway', IWD2 = 'Drug Den', IWD3A = 'Gas Station', IWD3B = 'Maximus Club',
-    IWD4 = 'Ghetto Area', IWD5 = 'Pizza', LMEX1A = "South", LMEX1B = "North", ELS1A = "Crack Lab", ELS1B = "Pig Pen", ELS2 = "Apartments", 
-    ELS3A = "The Court", ELS3C = "Alleyway", ELS4 = "Carwash", ELCO1 = "Unity Station", ELCO2 = "Apartments", LIND1A = "West", LIND2A = "South", LIND2B = "South", LIND3 = "East"
-}
-
-function getSubZoneName(x, y, z)
-    return subZones[getNameOfInfoZone(x, y, z)] or nil
 end
  
 function createAutoCapture()
@@ -2483,40 +2549,49 @@ function createAutoCapture()
     ::skipAutoCapture::
 end
 
-function createPointBounds()
-    if autobind.Settings.mode ~= "Family" then
-        goto skipPointBounds
+function createGangZoneBounds()
+    if autobind.Settings.mode == "Civilian" then
+        goto skipGangZoneBounds
     end
 
     if not gangZoneData then
-        goto skipPointBounds
+        goto skipGangZoneBounds
     end
 
-    for i = 0, 1023 do
+    for i = 0, gangZoneCount do
         if gangZoneData.iIsListed[i] ~= 0 and gangZoneData.pGangzone[i] ~= nil then
             local pos = gangZoneData.pGangzone[i].fPosition
             local color = gangZoneData.pGangzone[i].dwColor
-            local ped_pos = { getCharCoordinates(ped) }
+            local coloralt = gangZoneData.pGangzone[i].dwAltColor
+            local x, y, z = getCharCoordinates(ped)
             
             local min1, max1 = math.min(pos[0], pos[2]), math.max(pos[0], pos[2])
             local min2, max2 = math.min(pos[1], pos[3]), math.max(pos[1], pos[3])
             
-            if i >= 34 and i <= 45 then
-                if ped_pos[1] >= min1 and ped_pos[1] <= max1 and ped_pos[2] >= min2 and ped_pos[2] <= max2 and color == family.turfColor then
+            if x >= min1 and x <= max1 and y >= min2 and y <= max2 then
+                if color == family.pointColor and coloralt == family.pointAltColor then
+                    debugMessage("Entered point", true, true)
                     family.enteredPoint = true
                     break
                 else
-                    if family.enteredPoint then
-                        timers.Point.last = os.clock()
-                        family.preventHealTimer = true
-                    end
+                    --[[if coloralt == turfAltColor then
+                        debugMessage(string.format("Entered fashing turf %d", i), true, true)
+                    else
+                        debugMessage(string.format("Entered turf %d", i), true, true)
+                    end]]
+                end
+            else
+                if family.enteredPoint then
+                    debugMessage("Left point starting timer", true, true)
+                    timers.Point.last = os.clock()
+                    family.preventHealTimer = true
                     family.enteredPoint = false
                 end
             end
         end
     end
 
-    ::skipPointBounds::
+    ::skipGangZoneBounds::
 end
 
 function createAutoFind()
@@ -2613,7 +2688,8 @@ local afkKeys = {
     gkeys.player.FIREWEAPON,
     gkeys.player.CROUCH,
     gkeys.player.LOOKBEHIND,
-    gkeys.player.WALK
+    gkeys.player.WALK,
+    gkeys.player.JUMP
 }
 
 local initialAFKStart = true
@@ -2892,7 +2968,7 @@ local functionsToRun = {
         id = 4,
         name = "Keybinds",
         func = createKeybinds,
-        interval = 0.001,
+        interval = 0.1,
         lastRun = os.clock(),
         enabled = true,
         status = "idle",
@@ -2910,8 +2986,8 @@ local functionsToRun = {
     },
     {
         id = 6,
-        name = "PointBounds",
-        func = createPointBounds,
+        name = "GangZoneBounds",
+        func = createGangZoneBounds,
         interval = 1.5,
         lastRun = os.clock(),
         enabled = true,
@@ -3171,6 +3247,11 @@ local clientCommands = {
                 end
                 return
             end
+
+            if params == "inf" then
+                formattedAddChatMessage(string.format("USAGE: /%s [playerid/partofname]", cmd))
+                return
+            end
     
             local result, playerid, name = findPlayer(params, false)
             if not result then
@@ -3243,7 +3324,7 @@ local clientCommands = {
         id = 10,
         func = function(cmd)
             autobind.AutoVest.donor = toggleBind("DD Mode", autobind.AutoVest.donor)
-            timers.Vest.timer = autobind.AutoVest.donor and ddguardTime or guardTime
+            timers.Vest.timer = setDonorGuardTime(autobind.AutoVest.donor)
         end
     },
     vestall = {
@@ -3769,12 +3850,21 @@ local clientCommands = {
             formattedAddChatMessage("This only removes the blank messages after you have signed in to the server.", clr_YELLOW)
         end
     },
-    atm = {
+   --[[ atm = {
         cmd = "atm",
         desc = "Displays the ATM menu",
         id = 32,
         func = function(cmd)
             --menu.ATM.window[0] = not menu.ATM.window[0]
+        end
+    }]]
+    sun = {
+        cmd = "sun",
+        desc = "Toggles the sun",
+        id = 33,
+        func = function(cmd)
+            autobind.Settings.enableSun = toggleBind("Sun", autobind.Settings.enableSun)
+            toggleSun(autobind.Settings.enableSun)
         end
     }
 }
@@ -6190,10 +6280,6 @@ function sampev.onSendClientJoin()
     autobind.CurrentPlayer.welcomeMessage = false
     backup.enable = false
     statsCmdSent = false
-
-    if not gangZoneData then
-        gangZoneData = ffi.cast('struct stGangzonePool*', sampGetGangzonePoolPtr())
-    end
 end
 
 function sampev.onPlayerQuit(playerId, reason)
@@ -6344,8 +6430,6 @@ function sampev.onSetMapIcon(iconId, position, type, color, style)
         goto skipMapIcon
     end
 
-    print(iconId, position.x, position.y, type, color, style)
-
     table.insert(mapIcons, {
         iconId = iconId,
         position = position,
@@ -6419,7 +6503,7 @@ function sampev.onDisableRaceCheckpoint()
         goto skipDisableRaceCheckpoint
     end
 
-    print("onDisableRaceCheckpoint")
+    raceCheckpoints = {}
 
     ::skipDisableRaceCheckpoint::
 end
@@ -6675,10 +6759,17 @@ imgui.OnInitialize(function()
 
 	assert(doesFileExist(Files.trebucbd), string.format('[%s] Font "%s" doesn\'t exist!', shortName:upper(), Files.trebucbd))
 
-    imgui_funcs.loadFontIcons(true, 14.0, fa.min_range, fa.max_range, Files.fawesome5)
-    for _, font in pairs(fontData) do
-        font.font = imgui.GetIO().Fonts:AddFontFromFileTTF(Files.trebucbd, font.size)
-        imgui_funcs.loadFontIcons(true, font.size, fa.min_range, fa.max_range, Files.fawesome5)
+    if fa then
+        imgui_funcs.loadFontIcons(true, 14.0, fa.min_range, fa.max_range, Files.fawesome5)
+        for _, font in pairs(fontData) do
+            font.font = imgui.GetIO().Fonts:AddFontFromFileTTF(Files.trebucbd, font.size)
+            imgui_funcs.loadFontIcons(true, font.size, fa.min_range, fa.max_range, Files.fawesome5)
+        end
+    elseif not fa then
+        for _, font in pairs(fontData) do
+            font.font = imgui.GetIO().Fonts:AddFontFromFileTTF(Files.trebucbd, font.size)
+        end
+        debugMessage("Font Awesome not found, using default font.", true, true)
     end
 
     loadingInProgress = true
@@ -6829,13 +6920,20 @@ function getRandomMessage(messages)
     return randomMessage
 end
 
+local function updateButtonColor()
+    return (updateStatus == "new_version" or updateStatus == "beta_version" or updateStatus == "outdated") and imguiRGBA["GREEN"] or imguiRGBA["DARKGREY"]
+end
+
 local sideMenuButtons = {
     {   -- Logo Button
         id = 1,
-        icon = function() return fa.ICON_FA_CANNABIS end,
-        tooltip = function() 
-            return "Click me!"
-        end,
+        icon = getImGuiFontIcon("CANNABIS"),
+        tooltip = "Click me!",
+        color = imguiRGBA["ARESALT"],
+        hoveredColor = imguiRGBA["ARESALT2"],
+        activeColor = imguiRGBA["ARESALT3"],
+        textColor = imguiRGBA["GREEN"],
+        font = "x2large",
         action = function()
             local weedMessages = {
                 "Smoke weed every day!",
@@ -6851,67 +6949,43 @@ local sideMenuButtons = {
             }
             local randomMessage = getRandomMessage(weedMessages)
             mimtoasts.Show(randomMessage, 1, 8)
-        end,
-        color = function()
-            return imguiRGBA["ARESALT"]
-        end,
-        hoveredColor = function()
-            return imguiRGBA["ARESALT2"]
-        end,
-        activeColor = function()
-            return imguiRGBA["ARESALT3"]
-        end,
-        textColor = function()
-            return imguiRGBA["GREEN"]
-        end,
-        font = "x2large"
+        end
     },
     {   -- Save Button
         id = 2,
-        icon = function() return fa.ICON_FA_SAVE end,
-        tooltip = function() return 'Save configuration' end,
+        icon = getImGuiFontIcon("SAVE"),
+        tooltip = 'Save configuration',
+        color = imguiRGBA["DARKGREY"],
+        hoveredColor = imguiRGBA["ALTRED"],
+        activeColor = imguiRGBA["RED"],
+        textColor = imguiRGBA["WHITE"],
+        font = "medium",
         action = function()
             saveAllConfigs()
-        end,
-        color = function()
-            return imguiRGBA["DARKGREY"]
-        end,
-        hoveredColor = function()
-            return imguiRGBA["ALTRED"]
-        end,
-        activeColor = function()
-            return imguiRGBA["RED"]
-        end,
-        textColor = function()
-            return imguiRGBA["WHITE"]
-        end,
-        font = "medium"
+        end
     },
     {   -- Reload Button
         id = 3,
-        icon = function() return fa.ICON_FA_SYNC end,
-        tooltip = function() return 'Reload configuration' end,
+        icon = getImGuiFontIcon("SYNC"),
+        tooltip = 'Reload configuration',
+        color = imguiRGBA["DARKGREY"],
+        hoveredColor = imguiRGBA["ALTRED"],
+        activeColor = imguiRGBA["RED"],
+        textColor = imguiRGBA["WHITE"],
+        font = "medium",
         action = function()
             loadAllConfigs()
-        end,
-        color = function()
-            return imguiRGBA["DARKGREY"]
-        end,
-        hoveredColor = function()
-            return imguiRGBA["ALTRED"]
-        end,
-        activeColor = function()
-            return imguiRGBA["RED"]
-        end,
-        textColor = function()
-            return imguiRGBA["WHITE"]
-        end,
-        font = "medium"
+        end
     },
     {   -- Reset Button
         id = 4,
-        icon = function() return fa.ICON_FA_ERASER end,
-        tooltip = function() return 'Load default configuration' end,
+        icon = getImGuiFontIcon("ERASER"),
+        tooltip = 'Load default configuration',
+        color = imguiRGBA["DARKGREY"],
+        hoveredColor = imguiRGBA["ALTRED"],
+        activeColor = imguiRGBA["RED"],
+        textColor = imguiRGBA["WHITE"],
+        font = "medium",
         action = function()
             local ignoreKeys = {
                 {"Settings", "mode"},
@@ -6929,10 +7003,10 @@ local sideMenuButtons = {
 
             createFonts()
 
-            resetLockersKeyFunctions()
+            resetLockerKeyFunctions()
 
             for _, name in pairs(lockerVars) do
-                InitializeLockerKeyFunctions(name, lockers[name].name, lockers[name].command, autobind[name].maxKits)
+                setLockerKeyFunctions(name, lockers[name].name, lockers[name].command, autobind[name].maxKits)
             end
 
             vehicles.initialFetch = false
@@ -6962,109 +7036,70 @@ local sideMenuButtons = {
             end
 
             mimtoasts.Show("All configurations reset successfully!", 1, 8)
-        end,
-        color = function()
-            return imguiRGBA["DARKGREY"]
-        end,
-        hoveredColor = function()
-            return imguiRGBA["ALTRED"]
-        end,
-        activeColor = function()
-            return imguiRGBA["RED"]
-        end,
-        textColor = function()
-            return imguiRGBA["WHITE"]
-        end,
-        font = "medium"
+        end
     },
     {   -- Update Button
         id = 5,
-        icon = function() 
-            return updateStatusIcons[updateStatus](true) or "Update"
-        end,
-        tooltip = function() return 'Update Menu' end,
+        icon = updateStatusIcons[updateStatus](true) or "Update",
+        tooltip = 'Update Menu',
+        color = updateButtonColor(),
+        hoveredColor = imguiRGBA["ALTRED"],
+        activeColor = imguiRGBA["RED"],
+        textColor = imguiRGBA["WHITE"],
+        font = "small",
         action = function()
             menu.Confirm.update[0] = true
             menu.Confirm.window[0] = true
-        end,
-        color = function()
-            return (updateStatus == "new_version" or updateStatus == "beta_version" or updateStatus == "outdated") and imguiRGBA["GREEN"] or imguiRGBA["DARKGREY"]
-        end,
-        hoveredColor = function()
-            return imguiRGBA["ALTRED"]
-        end,
-        activeColor = function()
-            return imguiRGBA["RED"]
-        end,
-        textColor = function()
-            return imguiRGBA["WHITE"]
-        end,
-        font = "small"
+        end
     }
 }
 
 local topMenuButtons = {
     {
         id = 1,
-        icon = function()
-            return fa.ICON_FA_COGS .. " Autobind"
-        end,
+        icon = getImGuiFontIcon("COGS") .. " Autobind",
         tooltip = "Open Autobind",
         render = function() renderAutoBind() end
     },
     {
         id = 2,
-        icon = function()
-            return fa.ICON_FA_SHIELD_ALT .. " Bodyguard"
-        end,
+        icon = getImGuiFontIcon("SHIELD_ALT") .. " Bodyguard",
         tooltip = "Open Bodyguard",
-        render = function() renderGuard(autobind.Settings.mode) end
+        render = function() renderGuard() end
     },
     {
         id = 3,
-        icon = function()
-            return fa.ICON_FA_SEARCH_LOCATION .. " Autofind"
-        end,
+        icon = getImGuiFontIcon("SEARCH_LOCATION") .. " Autofind",
         tooltip = "Open Autofind",
         render = function() renderAutoFind() end
     },
     {
         id = 4,
-        icon = function()
-            return fa.ICON_FA_KEYBOARD .. " Keybinds"
-        end,
+        icon = getImGuiFontIcon("KEYBOARD") .. " Keybinds",
         tooltip = "Open Keybinds",
         render = function() renderKeybinds() end
     },
     {
         id = 5,
-        icon = function()
-            return fa.ICON_FA_USER_SHIELD .. " Factions"
-        end,
+        icon = getImGuiFontIcon("USER_SHIELD") .. " Factions",
         tooltip = "Open Factions",
         render = function() renderFactions() end
     },
     {
         id = 6,
-        icon = function()
-            return fa.ICON_FA_USER_COG .. " Families"
-        end,
+        icon = getImGuiFontIcon("USER_COG") .. " Families",
         tooltip = "Open Families",
         render = function() renderFamilies() end
     },
     {
         id = 7,
-        icon = function()
-            return fa.ICON_FA_STAR .. " Wanted"
-        end,
+        icon = getImGuiFontIcon("STAR") .. " Wanted",
         tooltip = "Open Wanted",
         render = function() renderWanted() end
     },
     {
         id = 8,
-        icon = function()
-            return fa.ICON_FA_CAR .. " VStorage"
-        end,
+        icon = getImGuiFontIcon("CAR") .. " VStorage",
         tooltip = "Open Vehicle Storage",
         render = function() renderVehicleStorage() end
     }
@@ -7178,7 +7213,6 @@ function convertGameCoordsToRotatedMapCoords(gameX, gameY, centerX, centerY)
     return mapX, mapY
 end
 
-local isFastMapOpen = false
 imgui.OnFrame(function() return hasConfigLoaded and menu.Initialized[0] end,
 function(self)
     if not isSampLoaded() or not isSampAvailable() then return end
@@ -7221,7 +7255,7 @@ function(self)
                 end
 
                 if key == "FastMap" then
-                    isFastMapOpen = false
+                    centerPlayerOnMap = false
                 end
             end
             menuData.previous[key] = false
@@ -7235,13 +7269,13 @@ function(self)
                 end
 
                 if key == "BlackMarket" then
-                    InitializeLockerKeyFunctions(key, lockers[key].name, lockers[key].command, autobind[key].maxKits)
+                    setLockerKeyFunctions(key, lockers[key].name, lockers[key].command, autobind[key].maxKits)
 
                     configs.saveConfigWithErrorHandling(Files[key:lower()], autobind[key])
                 end
 
                 if key == "FactionLocker" then
-                    InitializeLockerKeyFunctions(key, lockers[key].name, lockers[key].command, autobind[key].maxKits)
+                    setLockerKeyFunctions(key, lockers[key].name, lockers[key].command, autobind[key].maxKits)
 
                     configs.saveConfigWithErrorHandling(Files[key:lower()], autobind[key])
                 end
@@ -7267,7 +7301,7 @@ function(self)
                 end
 
                 if key == "FastMap" then
-                    isFastMapOpen = false
+                    centerPlayerOnMap = false
                 end
             end
 
@@ -7434,7 +7468,7 @@ function(self)
             if autobind[wantedKey].ShowRefresh then
                 local timeRemaining = autobind[wantedKey].Timer - (os.clock() - last_wanted)
                 if timeRemaining >= (autobind[wantedKey].Timer - 1) and timeRemaining <= autobind[wantedKey].Timer + 1 then
-                    local icon = string.format("{%06x}%s", autobind[wantedKey].RefreshColor, fa.ICON_FA_CHECK)
+                    local icon = string.format("{%06x}%s", autobind[wantedKey].RefreshColor, getImGuiFontIcon("CHECK"))
                     local iconSize = imgui_funcs.calcTextSize(icon)
                     local iconPosX = windowSize.x - iconSize.x - (borderSize * 0.25 - 2)
                     local iconPosY = borderSize * 0.25 + 2
@@ -7492,7 +7526,7 @@ function(self)
             imgui.SetCursorPosY(5)
             imgui.PushFont(fontData.xsmall.font)
             local textColor = menu[vsKey].dragging[0] and imguiRGBA["REALGREEN"] or imguiRGBA["REALRED"]
-            if imgui_funcs.CustomButton(fa.ICON_FA_MAP_PIN, imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], textColor, button_size_small2) then
+            if imgui_funcs.CustomButton(getImGuiFontIcon("MAP_PIN"), imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], textColor, button_size_small2) then
                 menu[vsKey].dragging[0] = not menu[vsKey].dragging[0]
             end
             imgui.PopFont()
@@ -7504,7 +7538,7 @@ function(self)
             imgui.SetCursorPosX(imgui.GetWindowWidth() - 40)
             imgui.SetCursorPosY(5)
             imgui.PushFont(fontData.xsmall.font)
-            if imgui_funcs.CustomButton(fa.ICON_FA_LOCK, imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["REALGREEN"], button_size_small2) then
+            if imgui_funcs.CustomButton(getImGuiFontIcon("LOCK"), imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["REALGREEN"], button_size_small2) then
                 sampSendChat("/pvlock")
             end
             imgui.PopFont()
@@ -7553,6 +7587,11 @@ function(self)
 
     ::skipVehicleStorage::
 
+    --[[
+    placeWaypoint(x, y, z)
+    removeWaypoint()
+    ]]
+
     local fastMapKey = "FastMap"
     if menu[fastMapKey].window[0] then
         imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, imgui.ImVec2(0, 0))
@@ -7560,7 +7599,7 @@ function(self)
         setupWindowDraggingAndSize(fastMapKey)
         if imgui.Begin(fastMapKey, menu[fastMapKey].window, menu[fastMapKey].flags) then
             if imgui.Button("Center on Player") then
-                isFastMapOpen = false
+                centerPlayerOnMap = false
             end
 
             if imgui.BeginChild("MapScrollRegion", imgui.ImVec2(0, 0), true, imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
@@ -7578,7 +7617,7 @@ function(self)
                         local ratioX = cursorPosX / (baseSize * 12 * mapZoom)
                         local ratioY = cursorPosY / (baseSize * 12 * mapZoom)
 
-                        local zoomDelta = wheel * 0.03
+                        local zoomDelta = wheel * 0.1
                         mapZoom = math.max(minZoom, math.min(maxZoom, mapZoom + zoomDelta))
                         
                         local newWidth = baseSize * 12 * mapZoom
@@ -7628,7 +7667,7 @@ function(self)
                     mapX, mapY = convertGameCoordsToImGuiMapCoords(playerX, playerY)
                 end
 
-                if not isFastMapOpen then
+                if not centerPlayerOnMap then
                     local windowWidth = imgui.GetWindowWidth()
                     local windowHeight = imgui.GetWindowHeight()
                     
@@ -7638,48 +7677,26 @@ function(self)
                     imgui.SetScrollX(scrollX)
                     imgui.SetScrollY(scrollY)
                     
-                    isFastMapOpen = true
+                    centerPlayerOnMap = true
                 end
 
                 local scrollX = imgui.GetScrollX()
                 local scrollY = imgui.GetScrollY()
                 
                 local windowPos = imgui.GetWindowPos()
-                local screenX = mapX - scrollX + windowPos.x
-                local screenY = mapY - scrollY + windowPos.y
+
+                local markerSizeSelf = 3.0 * mapZoom
+                local markerSizeOther = 4.0 * mapZoom
+                local mapIconSize = 5.0 * mapZoom
+                local markerSizeCars = 2.5 * mapZoom
+
+                local fastmapDrawList = imgui.GetWindowDrawList()
                 
-                local markerSize = 5 * mapZoom
-                imgui.GetWindowDrawList():AddCircleFilled(
-                    imgui.ImVec2(screenX, screenY),
-                    markerSize,
-                    imgui.GetColorU32Vec4(imgui.ImVec4(1, 0, 0, 1))
-                )
-
-                --[[local heading = getCharHeading(PLAYER_PED)
-                local headingRad = math.rad(heading)
-                local arrowLength = 10 * mapZoom
-                
-                local arrowEndX, arrowEndY
-                if isMapRotating then
-                    arrowEndX = screenX
-                    arrowEndY = screenY - arrowLength
-                else
-                    arrowEndX = screenX + math.sin(headingRad) * arrowLength
-                    arrowEndY = screenY - math.cos(headingRad) * arrowLength
-                end
-
-                imgui.GetWindowDrawList():AddLine(
-                    imgui.ImVec2(screenX, screenY),
-                    imgui.ImVec2(arrowEndX, arrowEndY),
-                    imgui.GetColorU32Vec4(imgui.ImVec4(1, 1, 0, 1)),
-                    2.0 * mapZoom
-                )]]
-
                 if gangZoneData then
                     local currentTime = os.clock()
                     local flashFactor = (math.sin(currentTime * math.pi * 2) + 1) / 2
                     
-                    for i = 0, 1023 do
+                    for i = 0, gangZoneCount do
                         if gangZoneData.iIsListed[i] ~= 0 and gangZoneData.pGangzone[i] ~= nil then
                             local pos = gangZoneData.pGangzone[i].fPosition
                             local mainColor = colors.convertColor(gangZoneData.pGangzone[i].dwColor, true, true)
@@ -7703,7 +7720,7 @@ function(self)
                             local screenX2 = x2 - scrollX + windowPos.x
                             local screenY2 = y2 - scrollY + windowPos.y
                             
-                            imgui.GetWindowDrawList():AddRectFilled(
+                            fastmapDrawList:AddRectFilled(
                                 imgui.ImVec2(screenX1, screenY1),
                                 imgui.ImVec2(screenX2, screenY2),
                                 imgui.GetColorU32Vec4(imgui.ImVec4(
@@ -7717,34 +7734,6 @@ function(self)
                     end
                 end
 
-                for _, data in ipairs(getVisiblePlayers(-1, "all")) do
-                    local playerX, playerY = convertGameCoordsToImGuiMapCoords(data.pos.x, data.pos.y)
-                    local playerScreenX = playerX - scrollX + windowPos.x
-                    local playerScreenY = playerY - scrollY + windowPos.y
-                    local playerColor = colors.convertColor(data.playerColor, true, true)
-
-                    imgui.GetWindowDrawList():AddCircleFilled(
-                        imgui.ImVec2(playerScreenX, playerScreenY),
-                        markerSize,
-                        imgui.GetColorU32Vec4(imgui.ImVec4(playerColor.r, playerColor.g, playerColor.b, playerColor.a))
-                    )
-                end
-
-                for _, vehicle in ipairs(getAllVehicles()) do
-                    if getDriverOfCar(vehicle) == -1 then
-                        local vehicleX, vehicleY = convertGameCoordsToImGuiMapCoords(getCarCoordinates(vehicle))
-                        local vehicleScreenX = vehicleX - scrollX + windowPos.x
-                        local vehicleScreenY = vehicleY - scrollY + windowPos.y
-                        local vehicleColor = colors.convertColor(clr_FADE5, true, false)
-
-                        imgui.GetWindowDrawList():AddCircleFilled(
-                            imgui.ImVec2(vehicleScreenX, vehicleScreenY),
-                            2.5 * mapZoom,
-                            imgui.GetColorU32Vec4(imgui.ImVec4(vehicleColor.r, vehicleColor.g, vehicleColor.b, 0.8))
-                        )
-                    end
-                end
-
                 local checkpoint = raceCheckpoints[#raceCheckpoints]
                 if checkpoint then
                     local checkpointX, checkpointY = convertGameCoordsToImGuiMapCoords(checkpoint.position.x, checkpoint.position.y)
@@ -7752,9 +7741,9 @@ function(self)
                     local checkpointScreenY = checkpointY - scrollY + windowPos.y
                     local checkpointColor = colors.convertColor(clr_FIND_COLOR, true, false)
 
-                    imgui.GetWindowDrawList():AddCircleFilled(
+                    fastmapDrawList:AddCircleFilled(
                         imgui.ImVec2(checkpointScreenX, checkpointScreenY),
-                        markerSize,
+                        markerSizeOther,
                         imgui.GetColorU32Vec4(imgui.ImVec4(checkpointColor.r, checkpointColor.g, checkpointColor.b, 1.0))
                     )
                 end
@@ -7766,10 +7755,10 @@ function(self)
                     local markerScreenY = markerY - scrollY + windowPos.y
 
                     if mapIconTextures[41] then
-                        imgui.GetWindowDrawList():AddImage(
+                        fastmapDrawList:AddImage(
                             mapIconTextures[41],
-                            imgui.ImVec2(markerScreenX - markerSize, markerScreenY - markerSize),
-                            imgui.ImVec2(markerScreenX + markerSize, markerScreenY + markerSize)
+                            imgui.ImVec2(markerScreenX - mapIconSize, markerScreenY - mapIconSize),
+                            imgui.ImVec2(markerScreenX + mapIconSize, markerScreenY + mapIconSize)
                         )
                     end
                 end
@@ -7780,13 +7769,52 @@ function(self)
                     local iconScreenY = iconY - scrollY + windowPos.y
 
                     if mapIconTextures[icon.type] then
-                        imgui.GetWindowDrawList():AddImage(
+                        fastmapDrawList:AddImage(
                             mapIconTextures[icon.type],
-                            imgui.ImVec2(iconScreenX - markerSize, iconScreenY - markerSize),
-                            imgui.ImVec2(iconScreenX + markerSize, iconScreenY + markerSize)
+                            imgui.ImVec2(iconScreenX - mapIconSize, iconScreenY - mapIconSize),
+                            imgui.ImVec2(iconScreenX + mapIconSize, iconScreenY + mapIconSize)
                         )
                     end
                 end
+
+                for _, vehicle in ipairs(getAllVehicles()) do
+                    if getDriverOfCar(vehicle) == -1 and doesVehicleExist(vehicle) then
+                        local vehicleX, vehicleY = convertGameCoordsToImGuiMapCoords(getCarCoordinates(vehicle))
+                        local vehicleScreenX = vehicleX - scrollX + windowPos.x
+                        local vehicleScreenY = vehicleY - scrollY + windowPos.y
+                        local vehicleColor = colors.convertColor(clr_DD, true, false)
+
+                        fastmapDrawList:AddCircleFilled(
+                            imgui.ImVec2(vehicleScreenX, vehicleScreenY),
+                            markerSizeCars,
+                            imgui.GetColorU32Vec4(imgui.ImVec4(vehicleColor.r, vehicleColor.g, vehicleColor.b, 0.8))
+                        )
+                    end
+                end
+
+                for _, data in ipairs(getVisiblePlayers(300.0, "all")) do
+                    local playerX, playerY = convertGameCoordsToImGuiMapCoords(data.pos.x, data.pos.y)
+                    local playerScreenX = playerX - scrollX + windowPos.x
+                    local playerScreenY = playerY - scrollY + windowPos.y
+                    local playerColor = colors.convertColor(data.playerColor, true, true)
+
+                    if playerColor.a > 0 then
+                        fastmapDrawList:AddCircleFilled(
+                            imgui.ImVec2(playerScreenX, playerScreenY),
+                            markerSizeOther,
+                            imgui.GetColorU32Vec4(imgui.ImVec4(playerColor.r, playerColor.g, playerColor.b, playerColor.a))
+                        )
+                    end
+                end
+
+                local screenX = mapX - scrollX + windowPos.x
+                local screenY = mapY - scrollY + windowPos.y
+                local selfColor = colors.convertColor(clr_RED, true, false)
+                fastmapDrawList:AddCircleFilled(
+                    imgui.ImVec2(screenX, screenY),
+                    markerSizeSelf,
+                    imgui.GetColorU32Vec4(imgui.ImVec4(selfColor.r, selfColor.g, selfColor.b, 0.9))
+                )
             end
             imgui.EndChild()
         end
@@ -7818,32 +7846,21 @@ function(self)
 end).HideCursor = true
 
 function renderMainSettings(label)
-    imgui.SetCursorPos(imgui.ImVec2(252, 9))
-    imgui.PushFont(fontData.medium.font)
-    imgui.BeginGroup()
-    imgui_funcs.TextColoredRGB(string.format("{%06x}({%06x}?{%06x})", clr_GREY, clr_GREEN, clr_GREY))
-    imgui.EndGroup()
-    imgui_funcs.CustomTooltip(string.format('%s', scriptDesc))
-    imgui.PopFont()
-
     imgui.SetCursorPosY(30)
     imgui.PushFont(fontData.medium.font)
     if imgui.BeginChild("##SideButtons", child_size1, false) then
         for i, button in ipairs(sideMenuButtons) do
-            imgui.SetCursorPosY(cursor_positions_y_buttons1[i])
-
-            -- Push custom font if specified
             if button.font then
+                imgui.SetCursorPosY(cursor_positions_y_buttons1[i])
                 imgui.PushFont(fontData[button.font].font)
-                if imgui_funcs.CustomButton(button.icon(), button.color(), button.hoveredColor(), button.activeColor(), button.textColor(), button_size_small) then
-                    button.action()
+                if imgui_funcs.CustomButton(button.icon, button.color, button.hoveredColor, button.activeColor, button.textColor, button_size_small) then
+                    local success, err = pcall(button.action)
+                    if not success then
+                        print("Error in side menu action function: " .. err)
+                    end
                 end
                 imgui.PopFont()
-            end
-
-            
-            if not isUpdateHovered then
-                imgui_funcs.CustomTooltip(button.tooltip())
+                imgui_funcs.CustomTooltip(button.tooltip)
             end
         end
     end
@@ -7877,7 +7894,7 @@ function renderMainSettings(label)
             local isActive = menu[label].pageId == button.id
             local color = isActive and imguiRGBA["RED"] or imguiRGBA["DARKGREY"]
             
-            if imgui_funcs.CustomButton(button.icon(), color, imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], buttonSize) then
+            if imgui_funcs.CustomButton(button.icon, color, imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], buttonSize) then
                 menu[label].pageId = button.id
             end
             
@@ -7901,7 +7918,10 @@ function renderMainSettings(label)
     if imgui.BeginChild("##PageRenders", child_size_pages, false) then
         for _, button in ipairs(topMenuButtons) do
             if button.id == menu[label].pageId and button.render then
-                button.render()
+                local success, err = pcall(button.render)
+                if not success then
+                    print("Error in render page function: " .. err)
+                end
                 break
             end
         end
@@ -7912,14 +7932,14 @@ function renderMainSettings(label)
     imgui.PushFont(fontData.medium.font)
     if imgui.BeginChild("##BottomSettings", child_size_bottom, false) then
         imgui.SetCursorPos(imgui.ImVec2(0, 2))
-        if imgui.Button(fa.ICON_FA_KEYBOARD .. " Charges [WIP]") then
+        if imgui.Button(getImGuiFontIcon("KEYBOARD") .. " Charges [WIP]") then
             menu.Charges.window[0] = not menu.Charges.window[0]
         end
         imgui_funcs.CustomTooltip("Opens charges settings.")
         imgui_funcs.CustomTooltip(string.format("You can also use {%06x}'/%s charges'{%06x} to open this menu.", clr_GREY, shortName, clr_WHITE))
 
         imgui.SameLine()
-        if imgui.Button(fa.ICON_FA_SHOPPING_CART .. " BMS") then
+        if imgui.Button(getImGuiFontIcon("SHOPPING_CART") .. " BMS") then
             menu.BlackMarket.window[0] = not menu.BlackMarket.window[0]
         end
         imgui_funcs.CustomTooltip("Opens black market settings.")
@@ -7927,7 +7947,7 @@ function renderMainSettings(label)
 
         if autobind[label].mode == "Faction" then
             imgui.SameLine()
-            if imgui.Button(fa.ICON_FA_SHOPPING_CART .. " Locker") then
+            if imgui.Button(getImGuiFontIcon("SHOPPING_CART") .. " Locker") then
                 menu.FactionLocker.window[0] = not menu.FactionLocker.window[0]
             end
             imgui_funcs.CustomTooltip("Opens faction locker settings.")
@@ -7958,7 +7978,7 @@ function renderSkins(label)
         if imgui.InputText('##skins_url', url, sizeof(url)) then
             autobind.AutoVest.skinsUrl = u8:decode(str(url))
         end
-        imgui_funcs.CustomTooltip(string.format('URL to fetch skins from, must be a JSON array of skin IDs,\n%s "%s"', fa.ICON_FA_LINK, autobind.AutoVest.skinsUrl))
+        imgui_funcs.CustomTooltip(string.format('URL to fetch skins from, must be a JSON array of skin IDs,\n%s "%s"', getImGuiFontIcon("LINK"), autobind.AutoVest.skinsUrl))
         imgui.SameLine()
         imgui.PopItemWidth()
         if imgui.Button("Fetch") then
@@ -8011,7 +8031,7 @@ function renderSkins(label)
         imgui_funcs.CustomTooltip("Select skins to use for your family")
 
         imgui.SameLine()
-        if imgui.Button(fa.ICON_FA_COPY) then
+        if imgui.Button(getImGuiFontIcon("COPY")) then
             setClipboardText(selectedSkinsText)
         end
         imgui_funcs.CustomTooltip("Copy selected skin IDs to clipboard")
@@ -8096,7 +8116,7 @@ end
             if imgui.InputText('##skins_url', url, sizeof(url)) then
                 autobind.AutoVest.skinsUrl = u8:decode(str(url))
             end
-            imgui_funcs.CustomTooltip(string.format('URL to fetch skins from, must be a JSON array of skin IDs,\n%s "%s"', fa.ICON_FA_LINK, autobind.AutoVest.skinsUrl))
+            imgui_funcs.CustomTooltip(string.format('URL to fetch skins from, must be a JSON array of skin IDs,\n%s "%s"', getImGuiFontIcon("LINK"), autobind.AutoVest.skinsUrl))
             imgui.SameLine()
             imgui.PopItemWidth()
             if imgui.Button("Fetch") then
@@ -8141,7 +8161,7 @@ function renderNames(label)
         if imgui.InputText('##names_url', url, sizeof(url)) then
             autobind.AutoVest.namesUrl = u8:decode(str(url))
         end
-        imgui_funcs.CustomTooltip(string.format('%s (%s)', fa.ICON_FA_LINK, autobind.AutoVest.namesUrl))
+        imgui_funcs.CustomTooltip(string.format('%s (%s)', getImGuiFontIcon("LINK"), autobind.AutoVest.namesUrl))
         imgui.SameLine()
         imgui.PopItemWidth()
         if imgui.Button("Fetch") then
@@ -8255,7 +8275,8 @@ function renderAutoBind()
     imgui.EndGroup()
 end
 
-function renderGuard(mode)
+function renderGuard()
+    local mode = autobind.Settings.mode
     if mode == "Family" then
         imgui.SetCursorPos(imgui.ImVec2(10, 10))
         imgui.BeginGroup()
@@ -8335,7 +8356,7 @@ function renderGuard(mode)
 
         if imgui.Checkbox(string.format("Diamond Donator (/%s)", clientCommands.ddmode.cmd), new.bool(autobind.AutoVest.donor)) then
             autobind.AutoVest.donor = not autobind.AutoVest.donor
-            timers.Vest.timer = autobind.AutoVest.donor and ddguardTime or guardTime
+            timers.Vest.timer = setDonorGuardTime(autobind.AutoVest.donor)
         end
         imgui_funcs.CustomTooltip("Enable for Diamond Donators. Uses /guardnear does not have armor/paused checks.")
 
@@ -8409,14 +8430,14 @@ function renderConfirm(label)
             local buttonWidth = (180 - imgui.GetStyle().ItemSpacing.x) / 2
             local buttonSize = imgui.ImVec2(buttonWidth, 30)
 
-            if imgui_funcs.CustomButton(fa.ICON_FA_CHECK .. '  Update', (updateStatus == "new_version" or updateStatus == "beta_version" or updateStatus == "outdated") and imguiRGBA["GREEN"] or imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], buttonSize) then
+            if imgui_funcs.CustomButton(getImGuiFontIcon("CHECK") .. '  Update', (updateStatus == "new_version" or updateStatus == "beta_version" or updateStatus == "outdated") and imguiRGBA["GREEN"] or imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], buttonSize) then
                 updateScript()
                 menu[label].update[0] = false
                 menu[label].window[0] = false
             end
             imgui_funcs.CustomTooltip(Urls.script(autobind.Settings.fetchBeta))
             imgui.SameLine()
-            if imgui_funcs.CustomButton(fa.ICON_FA_TIMES .. '  Cancel', imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], buttonSize) then
+            if imgui_funcs.CustomButton(getImGuiFontIcon("TIMES") .. '  Cancel', imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], buttonSize) then
                 menu[label].update[0] = false
                 menu[label].window[0] = false
 
@@ -8428,7 +8449,7 @@ function renderConfirm(label)
             imgui_funcs.CustomTooltip("Close the update menu.")
             imgui.SameLine()
             imgui.PushFont(fontData.medium.font)
-            if imgui_funcs.CustomButton(fa.ICON_FA_QUESTION_CIRCLE .. ' Changes', imguiRGBA["ARES"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], imgui.ImVec2(75, 30)) then
+            if imgui_funcs.CustomButton(getImGuiFontIcon("QUESTION_CIRCLE") .. ' Changes', imguiRGBA["ARES"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], imgui.ImVec2(75, 30)) then
                 if currentContent.commitURL then
                     os.execute('start ' .. currentContent.commitURL)
                 else
@@ -8438,18 +8459,18 @@ function renderConfirm(label)
             imgui_funcs.CustomTooltip(currentContent.commitURL or "Not fetched.")
 
             imgui.SetCursorPos(imgui.ImVec2(195, 0))
-            if imgui_funcs.CustomButton(fa.ICON_FA_SEARCH_LOCATION .. ' GitLab', imguiRGBA["ARES"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], imgui.ImVec2(65, 25)) then
+            if imgui_funcs.CustomButton(getImGuiFontIcon("SEARCH_LOCATION") .. ' GitLab', imguiRGBA["ARES"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], imgui.ImVec2(65, 25)) then
                 os.execute('start ' .. Urls.scriptGitHub)
             end
             imgui_funcs.CustomTooltip(Urls.scriptGitHub)
             
             imgui.SetCursorPos(imgui.ImVec2(250, 3))
-            if imgui.Button(fa.ICON_FA_COPY, imgui.ImVec2(18, 18)) then
+            if imgui.Button(getImGuiFontIcon("COPY"), imgui.ImVec2(18, 18)) then
                 setClipboardText(Urls.scriptGitHub)
             end
             
             imgui.SetCursorPos(imgui.ImVec2(145, 0))
-            if imgui_funcs.CustomButton(fa.ICON_FA_SYNC .. ' Beta', autobind.Settings.fetchBeta and imguiRGBA["GREEN"] or imguiRGBA["DARKGREY"], imguiRGBA["GREEN2"], autobind.Settings.fetchBeta and imguiRGBA["RED"] or imguiRGBA["GREEN"], imguiRGBA["WHITE"], imgui.ImVec2(45, 25)) then
+            if imgui_funcs.CustomButton(getImGuiFontIcon("SYNC") .. ' Beta', autobind.Settings.fetchBeta and imguiRGBA["GREEN"] or imguiRGBA["DARKGREY"], imguiRGBA["GREEN2"], autobind.Settings.fetchBeta and imguiRGBA["RED"] or imguiRGBA["GREEN"], imguiRGBA["WHITE"], imgui.ImVec2(45, 25)) then
                 autobind.Settings.fetchBeta = not autobind.Settings.fetchBeta
                 updateCheck()
             end
@@ -8728,7 +8749,7 @@ function renderWanted()
     if imgui.BeginCombo("Align", findPivotIndex(autobind.Wanted.Pivot)) then
         for i = 1, #pivotTypes do
             local pivot = pivotTypes[i]
-            if imgui.Selectable(pivot.name .. " " .. pivot.icon(), comparePivots(autobind.Wanted.Pivot, pivot.value)) then
+            if imgui.Selectable(pivot.name .. " " .. pivot.icon, comparePivots(autobind.Wanted.Pivot, pivot.value)) then
                 autobind.Wanted.Pivot = pivot.value
             end
         end
@@ -8961,7 +8982,7 @@ function renderVehicleStorage()
     if imgui.BeginCombo("Align##Vstorage", findPivotIndex(autobind.VehicleStorage.Pivot)) then
         for i = 1, #pivotTypes do
             local pivot = pivotTypes[i]
-            if imgui.Selectable(pivot.name .. " " .. pivot.icon(), comparePivots(autobind.VehicleStorage.Pivot, pivot.value)) then
+            if imgui.Selectable(pivot.name .. " " .. pivot.icon, comparePivots(autobind.VehicleStorage.Pivot, pivot.value)) then
                 autobind.VehicleStorage.Pivot = pivot.value
             end
         end
@@ -9148,7 +9169,7 @@ function renderLockerWindow(label, name)
     setupWindowDraggingAndSize(name)
 
     local pageId = menu[name].pageId
-    local totalPrice = calculateTotalPrice(autobind[name]["Kit" .. pageId], lockers[name].Items)
+    local totalPrice = calculateTotalKitPrice(autobind[name]["Kit" .. pageId], lockers[name].Items)
     local kits = {}
     for i = 1, autobind[name].maxKits do
         kits[i] = {key = name .. i, menu = autobind[name]["Kit" .. i]}
@@ -9173,9 +9194,9 @@ function renderLockerWindow(label, name)
                     imgui.SameLine(imgui.GetWindowWidth() - 96)
                     imgui.BeginGroup()
                     imgui.PushItemWidth(82)
-                    if imgui.BeginCombo("##" .. name .. "_preview", fa.ICON_FA_SHOPPING_CART .. " Kit " .. id) then
+                    if imgui.BeginCombo("##" .. name .. "_preview", getImGuiFontIcon("SHOPPING_CART") .. " Kit " .. id) then
                         for i = 1, autobind[name].maxKits do
-                            if imgui.Selectable(fa.ICON_FA_SHOPPING_CART .. " Kit " .. i .. (i == id and ' [x]' or ''), pageId == i) then
+                            if imgui.Selectable(getImGuiFontIcon("SHOPPING_CART") .. " Kit " .. i .. (i == id and ' [x]' or ''), pageId == i) then
                                 menu[name].pageId = i
                             end
                         end
@@ -9295,7 +9316,7 @@ function customTitleBar(key, title)
 
     -- Close button
     imgui.SetCursorPos(imgui.ImVec2(menu[key].size.x - 30, 0))
-    local closeButton = string.format("%s", fa.ICON_FA_WINDOW_CLOSE)
+    local closeButton = string.format("%s", getImGuiFontIcon("WINDOW_CLOSE"))
     if imgui_funcs.CustomButton(closeButton, imguiRGBA["ARES"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], imgui.ImVec2(30, 30)) then
         menu[key].window[0] = false
     end
@@ -9484,7 +9505,7 @@ end
 function findPivotIndex(pivot)
     for i, p in ipairs(pivotTypes) do
         if comparePivots(p.value, pivot) then
-            return p.name .. " " .. p.icon()
+            return p.name .. " " .. p.icon
         end
     end
     return "Unknown"
@@ -9631,7 +9652,7 @@ function keyEditor(title, index, description, callback)
         
         if isExistingKey then
             local key = keyBinds.Keys[i]
-            local buttonText = changeKey[index] and changeKey[index] == i and fa.ICON_FA_KEYBOARD or (key ~= 0 and correctKeyName(vk.id_to_name(key)) or fa.ICON_FA_KEYBOARD)
+            local buttonText = changeKey[index] and changeKey[index] == i and getImGuiFontIcon("KEYBOARD") or (key ~= 0 and correctKeyName(vk.id_to_name(key)) or getImGuiFontIcon("KEYBOARD"))
             local buttonSize = imgui_funcs.calcTextSize(buttonText) + padding
 
             -- Button to change key
@@ -9762,7 +9783,7 @@ function updateScript()
     autobind.Settings.updateInProgress = true
     autobind.Settings.lastVersion = scriptVersion
 
-    downloadFilesFromURL({{url = Urls.script(autobind.Settings.fetchBeta), path = Files.script, replace = true}}, false, function(success)
+    downloadFilesFromURL({{url = Urls.script(autobind.Settings.fetchBeta), path = Files.script, replace = true}}, true, function(success)
         if success then
             lua_thread.create(function()
                 formattedAddChatMessage("Update downloaded successfully! Validating correct version before you can reload.")
@@ -9882,7 +9903,7 @@ function formatWantedString(entry, allowPing, allowStars, fakePing)
     if entry.charges > 0 then
         local pingInfo = (allowPing and autobind.Wanted.Ping) and string.format(" (Ping: %d):", fakePing and 55 or sampGetPlayerPing(entry.id)) or ""
         local chargeColor = entry.charges == 6 and autobind.Wanted.MostWantedColor or clr_LIGHTGREY
-        local chargeInfo = (allowStars and autobind.Wanted.Stars) and string.rep(fa.ICON_FA_STAR, entry.charges) or string.format("%d outstanding %s.", entry.charges, entry.charges == 1 and "charge" or "charges")
+        local chargeInfo = (allowStars and autobind.Wanted.Stars) and string.rep(getImGuiFontIcon("STAR"), entry.charges) or string.format("%d outstanding %s.", entry.charges, entry.charges == 1 and "charge" or "charges")
     
         return string.format("%s (%d):%s {%06x}%s", 
             entry.name, 
@@ -10168,6 +10189,189 @@ function getKeybindKeys(bind)
     return table.concat(keys, " + ")
 end
 
+function handleCapture(mode)
+    if mode ~= "Family" and mode ~= "Faction" then
+        return
+    end
+
+    local currentTime = os.clock()
+    if currentTime - timers.Capture.sentTime <= timers.Capture.timeOut then
+        return
+    end
+
+    if checkMuted() or checkAdminDuty() then
+        return
+    end
+
+    if autobind[mode].point and mode == "Family" then
+        sampSendChat("/capture")
+        timers.Capture.sentTime = currentTime
+        if autobind[mode].disableAfterCapturing then
+            autobind[mode].point = false
+        end
+        return
+    end
+
+    if autobind[mode].turf and (mode == "Family" or mode == "Faction") then
+        sampSendChat("/capturf")
+        timers.Capture.sentTime = currentTime
+        if autobind[mode].disableAfterCapturing and mode == "Family" then
+            autobind[mode].turf = false
+        end
+        return
+    end
+end
+
+-- Check if the muted timer has been triggered
+function checkMuted()
+	if os.clock() - timers.Muted.last < timers.Muted.timer then
+		return true
+	end
+	return false
+end
+
+-- Check if you if the heal timer has expired or not
+function checkHeal()
+	if os.clock() - timers.Heal.last < timers.Heal.timer then
+		return true
+	end
+	return false
+end
+
+function setTimer(additionalTime, timer)
+	timer.last = os.clock() - (timer.timer - 0.2) + (additionalTime or 0)
+end
+
+function downloadFilesFromURL(urls, progress, callback)
+    local function onComplete(downloadsFinished)
+        callback(downloadsFinished)
+    end
+
+    local function onProgress(progressData, file)
+
+        if progressData then
+            debugMessage(string.format("ID: %s [File] Downloading '%s': %.2f%% - Total: %.2f - Downloaded: %.2f - Overall: %.2f", progressData.identifier, file.url, progressData.fileProgress, progressData.total, progressData.downloaded, progressData.overallProgress), true, true)
+        end
+
+        if file then
+            print(file.url, file.index, file.path, file.replace)
+        end
+
+    end
+
+    downloads:queueDownloads(urls, onComplete, progress and onProgress or nil)
+end
+
+function fetchJsonDataDirectlyFromURL(url, callback)
+    local function onComplete(decodedData)
+        if decodedData and next(decodedData) ~= nil then
+            callback(decodedData)
+        else
+            print("JSON format is empty or invalid URL:", url)
+        end
+    end
+
+    downloads:queueFetches({{url = url, callback = onComplete}})
+end
+
+function formattedAddChatMessage(message, color)
+    color = color or clr_WHITE
+    sampAddChatMessage(("[%s] {%06x}%s"):format(shortName:upper(), color, message), clr_ARES)
+end
+
+function calculateTotalKitPrice(kit, items)
+    local totalPrice = 0
+    for _, index in ipairs(kit) do
+        local item = items[index]
+        if item and item.price then
+            totalPrice = totalPrice + item.price
+        end
+    end
+    return totalPrice
+end
+
+function displayTimers()
+    local currentTime = os.clock()
+    for name, timer in pairs(timers) do
+        local timerInfo = ""
+        for fieldName, fieldValue in pairs(timer) do
+            if fieldName == 'last' then
+                if type(fieldValue) == "number" then
+                    local elapsedTime = currentTime - fieldValue
+                    timerInfo = timerInfo .. string.format("%s: {%06x}%s{%06x}, ", fieldName:upperFirst(), clr_GREY, formatTimeSeconds(elapsedTime), clr_WHITE)
+                elseif type(fieldValue) == "table" then
+                    local subTimerInfo = ""
+                    for bindName, bindTime in pairs(fieldValue) do
+                        if type(bindTime) == 'number' then
+                            local elapsedTime = currentTime - bindTime
+                            subTimerInfo = subTimerInfo .. string.format("%s: {%06x}%s{%06x}, ", bindName, clr_GREY, formatTimeSeconds(elapsedTime), clr_WHITE)
+                        end
+                    end
+                    if #subTimerInfo > 0 then
+                        subTimerInfo = subTimerInfo:sub(1, -3)
+                    end
+                    timerInfo = timerInfo .. string.format("%s: {%s}, ", fieldName:upperFirst(), subTimerInfo)
+                end
+            elseif fieldName == 'sentTime' then
+                if type(fieldValue) == "number" then
+                    local elapsedTime = currentTime - fieldValue
+                    timerInfo = timerInfo .. string.format("%s: {%06x}%s{%06x}, ", fieldName:upperFirst(), clr_GREY, formatTimeSeconds(elapsedTime), clr_WHITE)
+                end
+            elseif fieldName == 'timer' then
+                if type(fieldValue) == 'number' then
+                    if type(timer.last) == 'number' then
+                        local timeElapsed = currentTime - timer.last
+                        local timeLeft = fieldValue - timeElapsed
+                        timeLeft = math.max(timeLeft, 0)
+                        timerInfo = timerInfo .. string.format("TimeLeft: {%06x}%s{%06x}, ", clr_GREY, formatTimeSeconds(timeLeft), clr_WHITE)
+                    else
+                        timerInfo = timerInfo .. string.format("%s: {%06x}%s{%06x}, ", fieldName:upperFirst(), clr_GREY, formatTimeSeconds(fieldValue), clr_WHITE)
+                    end
+                end
+            else
+                if type(fieldValue) == 'number' then
+                    timerInfo = timerInfo .. string.format("%s: {%06x}%s{%06x}, ", fieldName:upperFirst(), clr_GREY, formatTimeSeconds(fieldValue), clr_WHITE)
+                end
+            end
+        end
+        if #timerInfo > 0 then
+            timerInfo = timerInfo:sub(1, -3)
+        end
+        formattedAddChatMessage(string.format("%s: %s.", name, timerInfo))
+    end
+end
+
+function imgui.AnimProgressBar(label, int, int2, duration, size, color, color2)
+	local function bringFloatTo(from, to, start_time, duration)
+		local timer = os.clock() - start_time
+		if timer >= 0.00 and timer <= duration then; local count = timer / (duration / int2); return from + (count * (to - from) / int2),timer,false
+		end; return (timer > duration) and to or from,timer,true
+	end
+    if int > int2 then imgui.TextColored(imgui.ImVec4(1,0,0,0.7),'error func imgui.AnimProgressBar(*),int > 100') return end
+    if IMGUI_ANIM_PROGRESS_BAR == nil then IMGUI_ANIM_PROGRESS_BAR = {} end
+    if IMGUI_ANIM_PROGRESS_BAR ~= nil and IMGUI_ANIM_PROGRESS_BAR[label] == nil then
+        IMGUI_ANIM_PROGRESS_BAR[label] = {int = (int or 0),clock = 0}
+    end
+    local mf = math.floor
+    local p = IMGUI_ANIM_PROGRESS_BAR[label];
+    if (p['int']) ~= (int) then
+        if p.clock == 0 then; p.clock = os.clock(); end
+        local d = {bringFloatTo(p.int,int,p.clock,(duration or 2.25))}
+        if d[1] > int  then
+            if ((d[1])-0.01) < (int) then; p.clock = 0; p.int = mf(d[1]-0.01); end
+        elseif d[1] < int then
+            if ((d[1])+0.01) > (int) then; p.clock = 0; p.int = mf(d[1]+0.01); end
+        end
+        p.int = d[1];
+    end
+	local clr = imgui.Col
+    imgui.PushStyleColor(clr.Text, imgui.ImVec4(0,0,0,0))
+    imgui.PushStyleColor(clr.FrameBg, color) -- background color progress bar
+    imgui.PushStyleColor(clr.PlotHistogram, color2) -- fill color progress bar
+    imgui.ProgressBar(p.int / int2,size or imgui.ImVec2(-1,15))
+    imgui.PopStyleColor(3)
+end
+
 function getVisiblePlayers(maxDist, type)
     local visiblePlayers = {}
     local myX, myY, myZ = getCharCoordinates(ped)
@@ -10221,80 +10425,9 @@ function getVisiblePlayers(maxDist, type)
     return visiblePlayers
 end
 
-function handleCapture(mode)
-    if mode ~= "Family" and mode ~= "Faction" then
-        return
-    end
-
-    local currentTime = os.clock()
-    if currentTime - timers.Capture.sentTime <= timers.Capture.timeOut then
-        return
-    end
-
-    if checkMuted() or checkAdminDuty() then
-        return
-    end
-
-    if autobind[mode].point and mode == "Family" then
-        sampSendChat("/capture")
-        timers.Capture.sentTime = currentTime
-        if autobind[mode].disableAfterCapturing then
-            autobind[mode].point = false
-        end
-        return
-    end
-
-    if autobind[mode].turf and (mode == "Family" or mode == "Faction") then
-        sampSendChat("/capturf")
-        timers.Capture.sentTime = currentTime
-        if autobind[mode].disableAfterCapturing and mode == "Family" then
-            autobind[mode].turf = false
-        end
-        return
-    end
-end
-
--- Check if admin duty is active
 function checkAdminDuty()
     local _, aduty = getSampfuncsGlobalVar("aduty")
     return aduty == 1
-end
-
--- Check if the muted timer has been triggered
-function checkMuted()
-	if os.clock() - timers.Muted.last < timers.Muted.timer then
-		return true
-	end
-	return false
-end
-
--- Check if you if the heal timer has expired or not
-function checkHeal()
-	if os.clock() - timers.Heal.last < timers.Heal.timer then
-		return true
-	end
-	return false
-end
-
-function setTimer(additionalTime, timer)
-	timer.last = os.clock() - (timer.timer - 0.2) + (additionalTime or 0)
-end
-
-function formattedAddChatMessage(message, color)
-    color = color or clr_WHITE
-    sampAddChatMessage(("[%s] {%06x}%s"):format(shortName:upper(), color, message), clr_ARES)
-end
-
-function removeHexBrackets(text)
-    return text:gsub("{%x+}", "")
-end
-
-function string:upperFirst()
-    return (self:gsub("^%l", string.upper))
-end
-
-function string:trim()
-    return self:match("^%s*(.-)%s*$")
 end
 
 function activeCheck(chat, dialog, scoreboard, console, pause)
@@ -10303,68 +10436,6 @@ function activeCheck(chat, dialog, scoreboard, console, pause)
 	       (not scoreboard or not sampIsScoreboardOpen()) and 
 	       (not console or not isSampfuncsConsoleActive()) and 
 	       (not pause or not isPauseMenuActive())
-end
-
-function toggleRadio(bool)
-	mem.write(0x4EB9A0, bool and 0x8BE98B55 or 0x8B0004C2, 4, false)
-end
-
-function table.listToSet(list)
-    local set = {}
-    for _, value in pairs(list) do
-        set[value] = true
-    end
-    return set
-end
-
-function table.setToList(set)
-    local list = {}
-    for key, value in pairs(set) do
-        if value then
-            table.insert(list, key)
-        end
-    end
-    return list
-end
-
-function table.contains(tbl, value)
-    for _, v in ipairs(tbl) do
-        if v == value then
-            return true
-        end
-    end
-    return false
-end
-
-function imgui.AnimProgressBar(label, int, int2, duration, size, color, color2)
-	local function bringFloatTo(from, to, start_time, duration)
-		local timer = os.clock() - start_time
-		if timer >= 0.00 and timer <= duration then; local count = timer / (duration / int2); return from + (count * (to - from) / int2),timer,false
-		end; return (timer > duration) and to or from,timer,true
-	end
-    if int > int2 then imgui.TextColored(imgui.ImVec4(1,0,0,0.7),'error func imgui.AnimProgressBar(*),int > 100') return end
-    if IMGUI_ANIM_PROGRESS_BAR == nil then IMGUI_ANIM_PROGRESS_BAR = {} end
-    if IMGUI_ANIM_PROGRESS_BAR ~= nil and IMGUI_ANIM_PROGRESS_BAR[label] == nil then
-        IMGUI_ANIM_PROGRESS_BAR[label] = {int = (int or 0),clock = 0}
-    end
-    local mf = math.floor
-    local p = IMGUI_ANIM_PROGRESS_BAR[label];
-    if (p['int']) ~= (int) then
-        if p.clock == 0 then; p.clock = os.clock(); end
-        local d = {bringFloatTo(p.int,int,p.clock,(duration or 2.25))}
-        if d[1] > int  then
-            if ((d[1])-0.01) < (int) then; p.clock = 0; p.int = mf(d[1]-0.01); end
-        elseif d[1] < int then
-            if ((d[1])+0.01) > (int) then; p.clock = 0; p.int = mf(d[1]+0.01); end
-        end
-        p.int = d[1];
-    end
-	local clr = imgui.Col
-    imgui.PushStyleColor(clr.Text, imgui.ImVec4(0,0,0,0))
-    imgui.PushStyleColor(clr.FrameBg, color) -- background color progress bar
-    imgui.PushStyleColor(clr.PlotHistogram, color2) -- fill color progress bar
-    imgui.ProgressBar(p.int / int2,size or imgui.ImVec2(-1,15))
-    imgui.PopStyleColor(3)
 end
 
 function isPlayerAiming(firstperson, thirdperson)
@@ -10423,57 +10494,6 @@ function sampGetPlayerIdByNickname(nick)
     return -1
 end
 
-function setTime(hour, minute)
-    local bs = raknetNewBitStream()
-    raknetBitStreamWriteInt8(bs, hour)
-    raknetBitStreamWriteInt8(bs, minute)
-    raknetEmulRpcReceiveBitStream(29, bs)
-    raknetDeleteBitStream(bs)
-end
-
-function setWeather(weatherId)
-    local bs = raknetNewBitStream()
-    raknetBitStreamWriteInt8(bs, weatherId)
-    raknetEmulRpcReceiveBitStream(152, bs)
-    raknetDeleteBitStream(bs)
-end
-
-function convertSpeed(speed, isMPHOrKMH)
-    return math.ceil(speed * (isMPHOrKMH and 2.98 or 4.80))
-end
-
-function downloadFilesFromURL(urls, progress, callback)
-    local function onComplete(downloadsFinished)
-        callback(downloadsFinished)
-    end
-
-    local function onProgress(progressData, file)
-        -- Individual file progress
-        if progressData.fileProgress ~= nil then
-            print(string.format("Downloading '%s': %.2f%% complete", file.url, progressData.fileProgress))
-        end
-
-        -- Overall progress
-        if progressData.overallProgress ~= nil then
-            print(string.format("Overall Progress: %.2f%% complete", progressData.overallProgress))
-        end
-    end
-
-    downloads:queueDownloads(urls, onComplete, progress and onProgress or nil)
-end
-
-function fetchJsonDataDirectlyFromURL(url, callback)
-    local function onComplete(decodedData)
-        if decodedData and next(decodedData) ~= nil then
-            callback(decodedData)
-        else
-            print("JSON format is empty or invalid URL:", url)
-        end
-    end
-
-    downloads:queueFetches({{url = url, callback = onComplete}})
-end
-
 function formatNumber(num)
     local isNegative = num < 0
     num = tostring(math.abs(num))
@@ -10481,17 +10501,6 @@ function formatNumber(num)
     local formatted = num:reverse():gsub("...","%0,",math.floor((#num-1)/3)):reverse()
 
     return isNegative and "-" .. formatted or formatted
-end
-
-function calculateTotalPrice(kit, items)
-    local totalPrice = 0
-    for _, index in ipairs(kit) do
-        local item = items[index]
-        if item and item.price then
-            totalPrice = totalPrice + item.price
-        end
-    end
-    return totalPrice
 end
 
 function convertDecimalToHours(decimalHours)
@@ -10556,57 +10565,6 @@ function formatTimeSeconds(seconds)
     return timeString
 end
 
-function displayTimers()
-    local currentTime = os.clock()
-    for name, timer in pairs(timers) do
-        local timerInfo = ""
-        for fieldName, fieldValue in pairs(timer) do
-            if fieldName == 'last' then
-                if type(fieldValue) == "number" then
-                    local elapsedTime = currentTime - fieldValue
-                    timerInfo = timerInfo .. string.format("%s: {%06x}%s{%06x}, ", fieldName:upperFirst(), clr_GREY, formatTimeSeconds(elapsedTime), clr_WHITE)
-                elseif type(fieldValue) == "table" then
-                    local subTimerInfo = ""
-                    for bindName, bindTime in pairs(fieldValue) do
-                        if type(bindTime) == 'number' then
-                            local elapsedTime = currentTime - bindTime
-                            subTimerInfo = subTimerInfo .. string.format("%s: {%06x}%s{%06x}, ", bindName, clr_GREY, formatTimeSeconds(elapsedTime), clr_WHITE)
-                        end
-                    end
-                    if #subTimerInfo > 0 then
-                        subTimerInfo = subTimerInfo:sub(1, -3)
-                    end
-                    timerInfo = timerInfo .. string.format("%s: {%s}, ", fieldName:upperFirst(), subTimerInfo)
-                end
-            elseif fieldName == 'sentTime' then
-                if type(fieldValue) == "number" then
-                    local elapsedTime = currentTime - fieldValue
-                    timerInfo = timerInfo .. string.format("%s: {%06x}%s{%06x}, ", fieldName:upperFirst(), clr_GREY, formatTimeSeconds(elapsedTime), clr_WHITE)
-                end
-            elseif fieldName == 'timer' then
-                if type(fieldValue) == 'number' then
-                    if type(timer.last) == 'number' then
-                        local timeElapsed = currentTime - timer.last
-                        local timeLeft = fieldValue - timeElapsed
-                        timeLeft = math.max(timeLeft, 0)
-                        timerInfo = timerInfo .. string.format("TimeLeft: {%06x}%s{%06x}, ", clr_GREY, formatTimeSeconds(timeLeft), clr_WHITE)
-                    else
-                        timerInfo = timerInfo .. string.format("%s: {%06x}%s{%06x}, ", fieldName:upperFirst(), clr_GREY, formatTimeSeconds(fieldValue), clr_WHITE)
-                    end
-                end
-            else
-                if type(fieldValue) == 'number' then
-                    timerInfo = timerInfo .. string.format("%s: {%06x}%s{%06x}, ", fieldName:upperFirst(), clr_GREY, formatTimeSeconds(fieldValue), clr_WHITE)
-                end
-            end
-        end
-        if #timerInfo > 0 then
-            timerInfo = timerInfo:sub(1, -3)
-        end
-        formattedAddChatMessage(string.format("%s: %s.", name, timerInfo))
-    end
-end
-
 function getDownKeys()
     local keyslist = nil
     local bool = false
@@ -10645,7 +10603,99 @@ end
 
 function autoReconnect()
     GameModeRestart()
-    sampSetGamestate(1)
+    --sampSetGamestate(1)
+end
+
+function removeHexBrackets(text)
+    return text:gsub("{%x+}", "")
+end
+
+function string:upperFirst()
+    return (self:gsub("^%l", string.upper))
+end
+
+function string:trim()
+    return self:match("^%s*(.-)%s*$")
+end
+
+function toggleRadio(bool)
+	mem.write(0x4EB9A0, bool and 0x8BE98B55 or 0x8B0004C2, 4, false)
+end
+
+function table.listToSet(list)
+    local set = {}
+    for _, value in pairs(list) do
+        set[value] = true
+    end
+    return set
+end
+
+function table.setToList(set)
+    local list = {}
+    for key, value in pairs(set) do
+        if value then
+            table.insert(list, key)
+        end
+    end
+    return list
+end
+
+function table.contains(tbl, value)
+    for _, v in ipairs(tbl) do
+        if v == value then
+            return true
+        end
+    end
+    return false
+end
+
+function setTime(hour, minute)
+    local bs = raknetNewBitStream()
+    raknetBitStreamWriteInt8(bs, hour)
+    raknetBitStreamWriteInt8(bs, minute)
+    raknetEmulRpcReceiveBitStream(29, bs)
+    raknetDeleteBitStream(bs)
+end
+
+function setWeather(weatherId)
+    local bs = raknetNewBitStream()
+    raknetBitStreamWriteInt8(bs, weatherId)
+    raknetEmulRpcReceiveBitStream(152, bs)
+    raknetDeleteBitStream(bs)
+end
+
+function toggleSun(bool)
+    if bool then
+        local oldProtect = mem.unprotect(0x53C136, 5)
+        mem.hex2bin("E865041C00", 0x53C136, 5)
+        mem.protect(0x53C136, 5, oldProtect)
+    else
+        mem.fill(0x53C136, 0x90, 5, true)
+    end
+end
+
+function reloadWeapon()
+	if not sampIsCursorActive() and isPlayerPlaying(h) then
+		writeMemory(getCharPointer(ped) + 1440 + readMemory(getCharPointer(ped) + 1816, 1, false) * 28 + 4, 4, 2, true)
+	end
+end
+
+function convertSpeed(speed, isMPHOrKMH)
+    return math.ceil(speed * (isMPHOrKMH and 2.98 or 4.80))
+end
+
+function getZoneName(x, y, z)
+	return getGxtText(getNameOfZone(x, y, z))
+end
+
+local subZones = {
+    GAN1 = 'Grove Street', GAN2 = "Apartments", IWD1 = 'Freeway', IWD2 = 'Drug Den', IWD3A = 'Gas Station', IWD3B = 'Maximus Club',
+    IWD4 = 'Ghetto Area', IWD5 = 'Pizza', LMEX1A = "South", LMEX1B = "North", ELS1A = "Crack Lab", ELS1B = "Pig Pen", ELS2 = "Apartments", 
+    ELS3A = "The Court", ELS3C = "Alleyway", ELS4 = "Carwash", ELCO1 = "Unity Station", ELCO2 = "Apartments", LIND1A = "West", LIND2A = "South", LIND2B = "South", LIND3 = "East"
+}
+
+function getSubZoneName(x, y, z)
+    return subZones[getNameOfInfoZone(x, y, z)] or nil
 end
 
 end) -- End of checkAndDownloadDependencies
