@@ -1,11 +1,53 @@
 local DownloadManager = {}
-DownloadManager._VERSION = '0.1.0'
+DownloadManager._VERSION = '1.0.0'
 DownloadManager.__index = DownloadManager
 
-local defaultMaxConcurrentDownloads = 10
+-- Default configuration
+local defaultConfig = {
+    maxConcurrentDownloads = 10,
+    timeout = 30, -- seconds
+    userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+    maxRetries = 3,
+    retryDelay = 1, -- seconds
+    maxRedirects = 5,
+    verifySSL = true
+}
 
+-- Required libraries
 local lanes = require('lanes')
 lanes.configure()
+
+-- Utility functions
+local function shallowCopy(orig)
+    local orig_type = type(orig)
+    local copy
+    if orig_type == 'table' then
+        copy = {}
+        for orig_key, orig_value in pairs(orig) do
+            copy[orig_key] = orig_value
+        end
+    else
+        copy = orig
+    end
+    return copy
+end
+
+local function mergeTables(t1, t2)
+    local result = shallowCopy(t1)
+    for k, v in pairs(t2 or {}) do
+        result[k] = v
+    end
+    return result
+end
+
+local function formatError(message, code, headers, ...)
+    return {
+        message = message,
+        code = code,
+        headers = headers,
+        ...
+    }
+end
 
 if not _G['lanes.download_manager'] then
     local linda = lanes.linda()
@@ -106,15 +148,22 @@ if not _G['lanes.download_manager'] then
                             total = progressData.total,
                         })
                     end
+                    return 1  -- Continue processing
                 else
                     -- No more data; close the file
                     outputFile:close()
+                    
+                    -- For files with known size, ensure we report the full download
+                    if progressData.total > 0 and progressData.downloaded < progressData.total then
+                        progressData.downloaded = progressData.total
+                    end
+                    
                     linda:send('completed_' .. identifier, {
                         downloaded = progressData.downloaded,
                         total = progressData.total,
                     })
+                    return nil  -- End the sink
                 end
-                return 1  -- Continue processing
             end
 
             -- Use the custom sink in the HTTP request
@@ -194,26 +243,38 @@ if not _G['lanes.download_manager'] then
     end
 end
 
-function DownloadManager:new(maxConcurrentDownloads)
-    local manager = {
+function DownloadManager:initialize(config)
+    -- Create a new DownloadManager instance with merged configuration
+    local manager = setmetatable({
+        -- Queues and state
         downloadQueue = {},
         fetchQueue = {},
         downloadsInProgress = {},
         fetchesInProgress = {},
         activeDownloads = 0,
         activeFetches = 0,
-        maxConcurrentDownloads = maxConcurrentDownloads or 5,
-        isDownloading = false,
-        isFetching = false,
+        
+        -- Configuration
+        config = mergeTables(defaultConfig, config or {}),
+        
+        -- Callbacks
         onCompleteCallback = nil,
         onProgressCallback = nil,
+        
+        -- State tracking
+        isDownloading = false,
+        isFetching = false,
+        hasCompleted = false,
         totalFiles = 0,
         completedFiles = 0,
-        lanesHttp = _G['lanes.download_manager'].linda,
-        hasCompleted = false,
+        
+        -- Batches
         pendingBatches = {},
         pendingFetchBatches = {},
-    }
+        
+        -- Lanes HTTP interface
+        lanesHttp = _G['lanes.download_manager'].linda
+    }, self)
     setmetatable(manager, self)
     return manager
 end
@@ -271,18 +332,19 @@ function DownloadManager:completeBatch()
 end
 
 function DownloadManager:processQueue()
-    while self.activeDownloads < self.maxConcurrentDownloads and #self.downloadQueue > 0 do
+    while self.activeDownloads < self.config.maxConcurrentDownloads and #self.downloadQueue > 0 do
         local file = table.remove(self.downloadQueue, 1)
-        self.activeDownloads = self.activeDownloads + 1
-        self:downloadFile(file)
+        if file then
+            self.activeDownloads = self.activeDownloads + 1
+            self:downloadFile(file)
+        end
     end
 end
 
 function DownloadManager:downloadFile(file)
     local identifier = file.index or tostring(file.url)
-    local linda = self.lanesHttp
 
-    linda:send('request', {
+    self.lanesHttp:send('request', {
         taskType = "download",
         url = file.url,
         filePath = file.path,
@@ -328,7 +390,7 @@ function DownloadManager:processNextFetchBatch()
 end
 
 function DownloadManager:processFetchQueue()
-    while self.activeFetches < self.maxConcurrentDownloads and #self.fetchQueue > 0 do
+    while self.activeFetches < self.config.maxConcurrentDownloads and #self.fetchQueue > 0 do
         local fetch = table.remove(self.fetchQueue, 1)
         self.activeFetches = self.activeFetches + 1
         self:fetchData(fetch, function(decodedData)
@@ -388,6 +450,17 @@ function DownloadManager:updateDownloads()
         local key, val = linda:receive(0, completedKey, errorKey, progressKey)
         if key and val then
             if key == completedKey then
+                -- Send a final 100% progress update before completing
+                if self.onProgressCallback and val.total > 0 then
+                    self.onProgressCallback({
+                        identifier = identifier,
+                        downloaded = val.total, -- Force to total for 100%
+                        total = val.total,
+                        fileProgress = 100, -- Explicitly set to 100%
+                        overallProgress = ((self.completedFiles + 1) / self.totalFiles) * 100,
+                    }, file)
+                end
+                
                 self.completedFiles = self.completedFiles + 1
                 self.activeDownloads = self.activeDownloads - 1
                 downloadsToRemove[identifier] = true
@@ -401,11 +474,16 @@ function DownloadManager:updateDownloads()
                 local fileProgress = 0
                 if val.total > 0 then
                     fileProgress = (val.downloaded / val.total) * 100
+                    -- Cap at 99% until actually complete
+                    if fileProgress > 99 and fileProgress < 100 then
+                        fileProgress = 99
+                    end
                 else
-                    fileProgress = 0
+                    -- For unknown total size, estimate progress
+                    fileProgress = val.downloaded > 0 and 50 or 0
                 end
 
-                local overallProgress = ((self.completedFiles + (val.downloaded / val.total)) / self.totalFiles) * 100
+                local overallProgress = ((self.completedFiles + (val.total > 0 and (val.downloaded / val.total) or 0.5)) / self.totalFiles) * 100
 
                 if self.onProgressCallback then
                     self.onProgressCallback({
@@ -459,6 +537,4 @@ function DownloadManager:updateDownloads()
     end
 end
 
-local downloadManager = DownloadManager:new(defaultMaxConcurrentDownloads)
-
-return downloadManager -- Return the table
+return DownloadManager
