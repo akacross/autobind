@@ -1,16 +1,17 @@
 script_name("autobind")
 script_description("Autobind is a collection of useful features and modifications")
-script_version("1.8.27b1")
+script_version("1.8.28")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
-
-local shortName = "ab"
+local resourceURL = "https://akacross.com/resource/"
 
 local scriptPath = thisScript().path
 local scriptName = thisScript().name
 local scriptVersion = thisScript().version
 local scriptDesc = thisScript().description
 local scriptUrl = thisScript().url
+local defaultBranch = "main"
+local shortName = "ab"
 
 local workingDir = getWorkingDirectory()
 
@@ -27,37 +28,81 @@ Paths.fonts = Paths.resource .. 'fonts\\'
 Paths.maps = Paths.resource .. 'sa_map\\'
 Paths.mapIcons = Paths.maps .. 'mapicons\\'
 
+for _, path in pairs({Paths.libraries, Paths.config, Paths.resource, Paths.settings, Paths.skins, Paths.fonts, Paths.maps, Paths.mapIcons}) do
+    createDirectory(path)
+end
+
 local Files = {
     script = Paths.settings .. scriptName .. '.lua',
+    branch = Paths.settings .. "branch.txt",
     fawesome5 = Paths.fonts .. 'fa-solid-900.ttf',
     trebucbd = Paths.windowsFonts .. 'trebucbd.ttf'
 }
 
-local resourceURL = "https://akacross.com/resource/"
+local currentBranches = {
+    main = defaultBranch,
+    beta = "beta",
+    alpha = "alpha",
+    dev = "dev"
+}
 
-local function getBranchUrl(bool)
-    return scriptUrl .. "-/raw/" .. (bool and "beta/" or "main/")
+local function setBranchFile(branch)
+    if not currentBranches[branch] then
+        return
+    end
+    io.open(Files.branch, "w"):write(branch):close()
 end
 
+local function getBranchFile()
+    local file = io.open(Files.branch, "r")
+    if file then
+        local content = file:read("*a")
+        file:close()
+        if content then
+            content = content:match("%w+")
+            if content and currentBranches[content] then
+                return currentBranches[content]
+            end
+        end
+    end
+    return currentBranches.main
+end
+
+if not doesFileExist(Files.branch) then
+    setBranchFile(defaultBranch)
+end
+
+local currentBranch = getBranchFile()
+local branchPrefix = string.format("%s-/raw/%s/", scriptUrl, currentBranch)
+
 local Urls = {
-    libraries = getBranchUrl(false) .. "lib/",
-    resource = getBranchUrl(false) .. "resource/",
-    script = function(bool)
-        return getBranchUrl(bool) .. scriptName .. ".lua"
-    end,
-    update = function(bool)
-        return getBranchUrl(bool) .. "update.json"
-    end,
+    libraries = function() return branchPrefix .. "lib/" end,
+    resource = function() return branchPrefix .. "resource/" end,
+    script = function() return branchPrefix .. scriptName .. ".lua" end,
+    update = function() return branchPrefix .. "update.json" end,
+    skins = function() return branchPrefix .. "skins.json" end,
+    names = function() return branchPrefix .. "names.json" end,
+    charges = function() return branchPrefix .. "charges.json" end,
+    changelog = function() return branchPrefix .. "changelog.json" end,
+    betatesters = function() return branchPrefix .. "betatesters.json" end,
     skinsPath = resourceURL .. "sa_skins/",
     mapsPath = resourceURL .. "sa_map/",
     mapIconsPath = resourceURL .. "sa_map/mapicons/",
-    skins = getBranchUrl(false) .. "skins.json",
-    names = getBranchUrl(false) .. "names.json",
-    charges = getBranchUrl(false) .. "charges.json",
-    changelog = getBranchUrl(false) .. "changelog.json",
-    betatesters = getBranchUrl(true) .. "betatesters.json",
     scriptGitHub = scriptUrl
 }
+
+local function setBranch(branch)
+    currentBranch = branch
+    branchPrefix = string.format("%s-/raw/%s/", scriptUrl, currentBranch)
+    setBranchFile(branch)
+end
+
+local function getBranchUrl(branch)
+    if currentBranches[branch] then
+        return string.format("%s-/raw/%s/", scriptUrl, branch)
+    end
+    return nil
+end
 
 local function safeRequire(moduleName)
     local ok, result = pcall(require, moduleName)
@@ -239,7 +284,7 @@ local function checkAndDownloadDependencies(callback)
                 if not doesFileExist(fullPath) then
                     filesMissing = true
                     table.insert(missingFiles, {
-                        url = Urls.libraries .. file,
+                        url = Urls.libraries() .. file,
                         path = fullPath
                     })
                 end
@@ -249,7 +294,7 @@ local function checkAndDownloadDependencies(callback)
             if not doesFileExist(fullPath) then
                 filesMissing = true
                 table.insert(missingFiles, {
-                    url = Urls.libraries .. dep.localFile,
+                    url = Urls.libraries() .. dep.localFile,
                     path = fullPath
                 })
             end
@@ -260,7 +305,7 @@ local function checkAndDownloadDependencies(callback)
             if not doesFileExist(fullPath) then
                 filesMissing = true
                 table.insert(missingFiles, {
-                    url = Urls.resource .. dep.resourceFile,
+                    url = Urls.resource() .. dep.resourceFile,
                     path = fullPath
                 })
             end
@@ -280,7 +325,7 @@ local function checkAndDownloadDependencies(callback)
                                 local fullPath = Paths.libraries .. file:gsub("/", "\\")
                                 filesMissing = true
                                 table.insert(missingFiles, {
-                                    url = Urls.libraries .. file,
+                                    url = Urls.libraries() .. file,
                                     path = fullPath
                                 })
                             end
@@ -288,7 +333,7 @@ local function checkAndDownloadDependencies(callback)
                             local fullPath = Paths.libraries .. dep.localFile:gsub("/", "\\")
                             filesMissing = true
                             table.insert(missingFiles, {
-                                url = Urls.libraries .. dep.localFile,
+                                url = Urls.libraries() .. dep.localFile,
                                 path = fullPath
                             })
                         end
@@ -711,8 +756,8 @@ local autobind_defaults = {
 		donor = false,
 		skins = {123},
 		names = {"Cross_Lynch", "Allen_Lynch"},
-		skinsUrl = Urls.skins,
-		namesUrl = Urls.names,
+		skinsUrl = Urls.skins(),
+		namesUrl = Urls.names(),
         namesUrls = {}
 	},
     Elements = {
@@ -1659,7 +1704,7 @@ local fetchOperations = {
     },
     --[[{
         name = "charges",
-        url = function() return Urls.charges end,
+        url = function() return Urls.charges() end,
         condition = function() return autobind.Settings.mode == "Faction" end,
         callback = function(decodedData)
             if decodedData then
@@ -1671,7 +1716,7 @@ local fetchOperations = {
     },]]
     {
         name = "betatesters",
-        url = function() return Urls.betatesters end,
+        url = function() return Urls.betatesters() end,
         condition = function() return true end,
         callback = function(decodedData)
             if decodedData then
@@ -1683,7 +1728,7 @@ local fetchOperations = {
     },
     {
         name = "changelog",
-        url = function() return Urls.changelog end,
+        url = function() return Urls.changelog() end,
         condition = function() return true end,
         callback = function(decodedData)
             if decodedData then
@@ -1841,15 +1886,9 @@ end
 function main()
 	if not isSampLoaded() or not isSampfuncsLoaded() then return end
 
-    for _, path in pairs({Paths.libraries, Paths.config, Paths.resource, Paths.settings, Paths.skins, Paths.fonts}) do
-        createDirectory(path)
-    end
-
-    while not isSampAvailable() do wait(500) end
-
     loadAllConfigs()
 
-    while not hasConfigLoaded do wait(500) end
+    while not isSampAvailable() or not hasConfigLoaded do wait(500) end
 
     registerAutobindCommands()
 
@@ -8435,7 +8474,7 @@ function renderConfirm(label)
                 menu[label].update[0] = false
                 menu[label].window[0] = false
             end
-            imgui_funcs.CustomTooltip(Urls.script(autobind.Settings.fetchBeta))
+            imgui_funcs.CustomTooltip(Urls.script())
             imgui.SameLine()
             if imgui_funcs.CustomButton(getImGuiFontIcon("TIMES") .. '  Cancel', imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], buttonSize) then
                 menu[label].update[0] = false
@@ -8472,6 +8511,7 @@ function renderConfirm(label)
             imgui.SetCursorPos(imgui.ImVec2(145, 0))
             if imgui_funcs.CustomButton(getImGuiFontIcon("SYNC") .. ' Beta', autobind.Settings.fetchBeta and imguiRGBA["GREEN"] or imguiRGBA["DARKGREY"], imguiRGBA["GREEN2"], autobind.Settings.fetchBeta and imguiRGBA["RED"] or imguiRGBA["GREEN"], imguiRGBA["WHITE"], imgui.ImVec2(45, 25)) then
                 autobind.Settings.fetchBeta = not autobind.Settings.fetchBeta
+                setBranch(autobind.Settings.fetchBeta and "beta" or "main")
                 updateCheck()
             end
             imgui_funcs.CustomTooltip("Turning this on will pull beta versions of autobind.")
@@ -9295,7 +9335,7 @@ function renderChangelogWindow(label)
             imgui.PopFont()
             imgui.EndGroup()
         else
-            imgui_funcs.TextColoredRGB(string.format("Changelog failed to fetch. {%06x}%s", clr_RED, Urls.changelog))
+            imgui_funcs.TextColoredRGB(string.format("Changelog failed to fetch. {%06x}%s", clr_RED, Urls.changelog()))
         end
         imgui.EndChild()
     end
@@ -9752,7 +9792,7 @@ function keyEditor(title, index, description, callback)
 end
 
 function updateCheck(callback)
-    fetchJsonDataDirectlyFromURL(Urls.update(autobind.Settings.fetchBeta), function(content)
+    fetchJsonDataDirectlyFromURL(Urls.update(), function(content)
         if content and content.version and content.lastversion then
             local compareNew = compareVersions(content.version, scriptVersion)
             local compareOld = compareVersions(content.lastversion, scriptVersion)
@@ -9783,7 +9823,7 @@ function updateScript()
     autobind.Settings.updateInProgress = true
     autobind.Settings.lastVersion = scriptVersion
 
-    downloadFilesFromURL({{url = Urls.script(autobind.Settings.fetchBeta), path = Files.script, replace = true}}, true, function(success)
+    downloadFilesFromURL({{url = Urls.script(), path = Files.script, replace = true}}, true, function(success)
         if success then
             lua_thread.create(function()
                 formattedAddChatMessage("Update downloaded successfully! Validating correct version before you can reload.")
