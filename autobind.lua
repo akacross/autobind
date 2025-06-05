@@ -1,6 +1,6 @@
 script_name("autobind")
 script_description("Autobind is a collection of useful features and modifications")
-script_version("1.8.28")
+script_version("1.8.28b1")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 local resourceURL = "https://akacross.com/resource/"
@@ -40,7 +40,7 @@ local Files = {
 }
 
 local currentBranches = {
-    main = defaultBranch,
+    main = "main",
     beta = "beta",
     alpha = "alpha",
     dev = "dev"
@@ -69,11 +69,22 @@ local function getBranchFile()
 end
 
 if not doesFileExist(Files.branch) then
-    setBranchFile(defaultBranch)
+    setBranchFile(currentBranches.main)
 end
 
-local currentBranch = getBranchFile()
-local branchPrefix = string.format("%s-/raw/%s/", scriptUrl, currentBranch)
+local function getBranchUrl(branch)
+    if currentBranches[branch] then
+        return string.format("%s-/raw/%s/", scriptUrl, branch)
+    end
+    return nil
+end
+
+local branchPrefix = getBranchUrl(getBranchFile())
+
+local function setBranch(branch)
+    branchPrefix = getBranchUrl(branch)
+    setBranchFile(branch)
+end
 
 local Urls = {
     libraries = function() return branchPrefix .. "lib/" end,
@@ -90,19 +101,6 @@ local Urls = {
     mapIconsPath = resourceURL .. "sa_map/mapicons/",
     scriptGitHub = scriptUrl
 }
-
-local function setBranch(branch)
-    currentBranch = branch
-    branchPrefix = string.format("%s-/raw/%s/", scriptUrl, currentBranch)
-    setBranchFile(branch)
-end
-
-local function getBranchUrl(branch)
-    if currentBranches[branch] then
-        return string.format("%s-/raw/%s/", scriptUrl, branch)
-    end
-    return nil
-end
 
 local function safeRequire(moduleName)
     local ok, result = pcall(require, moduleName)
@@ -198,7 +196,7 @@ local dependencies = {
     {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.0.0"},
     {required = true, name = "akacross.configs", var = "configs", localFile = "akacross/configs.lua", version = "0.1.0"},
     {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.2"},
-    {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.1.3"}
+    {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.1.4"}
 }
 
 function compareVersions(version1, version2)
@@ -429,205 +427,57 @@ local downloads = downloadManager:initialize({
     maxRetries = 3
 })
 
+function downloadFilesFromURL(urls, progress, callback)
+    local function onComplete(downloadsFinished)
+        callback(downloadsFinished)
+    end
+
+    local function onProgress(progressData, file)
+
+        if progressData then
+            debugMessage(string.format("ID: %s [File] Downloading '%s': %.2f%% - Total: %.2f - Downloaded: %.2f - Overall: %.2f", progressData.identifier, file.url, progressData.fileProgress, progressData.total, progressData.downloaded, progressData.overallProgress), true, true)
+        end
+
+        if file then
+            print(file.url, file.index, file.path, file.replace)
+        end
+
+    end
+
+    downloads:queueDownloads(urls, onComplete, progress and onProgress or nil)
+end
+
+function fetchJsonDataDirectlyFromURL(url, callback)
+    local function onComplete(decodedData)
+        if decodedData and next(decodedData) ~= nil then
+            callback(decodedData)
+        else
+            print("JSON format is empty or invalid URL:", url)
+        end
+    end
+
+    downloads:queueFetches({{url = url, callback = onComplete}})
+end
+
 function getImGuiFontIcon(icon)
     return fa and fa["ICON_FA_" .. icon] or "?"
 end
 
-local pivotTypes = {
-    {name = "Top-Left", value = {x = 0.0, y = 0.0}, icon = getImGuiFontIcon("ARROW_LEFT")},
-    {name = "Top-Center", value = {x = 0.5, y = 0.0}, icon = getImGuiFontIcon("ARROW_UP")},
-    {name = "Top-Right", value = {x = 1.0, y = 0.0}, icon = getImGuiFontIcon("ARROW_RIGHT")},
-    {name = "Center-Left", value = {x = 0.0, y = 0.5}, icon = getImGuiFontIcon("ARROW_LEFT")},
-    {name = "Center", value = {x = 0.5, y = 0.5}, icon = getImGuiFontIcon("SQUARE")},
-    {name = "Center-Right", value = {x = 1.0, y = 0.5}, icon = getImGuiFontIcon("ARROW_RIGHT")},
-    {name = "Bottom-Left", value = {x = 0.0, y = 1.0}, icon = getImGuiFontIcon("ARROW_LEFT")},
-    {name = "Bottom-Center", value = {x = 0.5, y = 1.0}, icon = getImGuiFontIcon("ARROW_DOWN")},
-    {name = "Bottom-Right", value = {x = 1.0, y = 1.0}, icon = getImGuiFontIcon("ARROW_RIGHT")}
-}
-
-local new, str, sizeof = imgui.new, ffi.string, ffi.sizeof
-local ped, h = playerPed, playerHandle
-
-local autoReboot = false
-
-local chargeList = nil
-local changelog = nil
-local betatesters = nil
-
-local isLoadingObjects = false
-local cursorActive = false
-local chatInputActive = false
-local isGameFocused = true
-local isPlayerAFK = false
-local isPlayerSpectating = false
-local isPlayerStoned = false
-local functionsLoop_Callback = false
-local resX, resY = getScreenResolution()
-
-local gangZoneData = nil
-local gangZoneCount = -1
-local gangZonePoolPtr = nil
-local radarTrace = nil
-local centerPlayerOnMap = false
-local turfAltColor = 0xAA3333AA
-
-local locationTypes = {}
-
-for _, turfName in ipairs({
-    "East Beach",
-    "Las Colinas",
-    "Playa del Seville",
-    "Los Flores",
-    "East Los Santos East",
-    "East Los Santos West",
-    "Jefferson",
-    "Glen Park",
-    "Ganton",
-    "North Willowfield",
-    "South Willowfield",
-    "Idlewood",
-    "El Corona",
-    "Little Mexico",
-    "Commerce",
-    "Pershing Square",
-    "Verdant Bluffs",
-    "LSI Airport",
-    "Ocean Docks",
-    "Downtown Los Santos",
-    "Mulholland Intersection",
-    "Temple",
-    "Mulholland",
-    "Market",
-    "Vinewood",
-    "Marina",
-    "Verona Beach",
-    "Richman",
-    "Rodeo",
-    "Santa Maria Beach",
-    "Dillimore",
-    "Blueberry",
-    "Montgomery",
-    "Palomino Creek"
-}) do
-    locationTypes[turfName] = "turf"
-    gangZoneCount = gangZoneCount + 1
+function formattedAddChatMessage(message, color)
+    color = color or clr_WHITE
+    sampAddChatMessage(("[%s] {%06x}%s"):format(shortName:upper(), color, message), clr_ARES)
 end
 
-for _, pointName in ipairs({
-    "Fossil Fuel Company",
-    "Materials Pickup 1",
-    "Drug Factory",
-    "Materials Factory 1",
-    "Drug House",
-    "Materials Pickup 2",
-    "Crack Lab",
-    "Materials Factory 2",
-    "Auto Export Company",
-    "Materials Pickup 3",
-    "Sprunk Factory",
-    "Materials Factory 3"
-}) do
-    locationTypes[pointName] = "point"
-    gangZoneCount = gangZoneCount + 1
+function calculateTotalKitPrice(kit, items)
+    local totalPrice = 0
+    for _, index in ipairs(kit) do
+        local item = items[index]
+        if item and item.price then
+            totalPrice = totalPrice + item.price
+        end
+    end
+    return totalPrice
 end
-
-local radioStations = {
-    [0] = {name = "Playback FM", desc = "Classic East Coast Hip Hop"},
-    [1] = {name = "K-Rose", desc = "Classic Country"},
-    [2] = {name = "K-DST", desc = "Classic Rock"},
-    [3] = {name = "Bounce FM", desc = "Funk, Disco"},
-    [4] = {name = "SF-UR", desc = "House"},
-    [5] = {name = "Radio Los Santos", desc = "West Coast Hip Hop, Gangsta Rap"},
-    [6] = {name = "Radio X", desc = "Alternative Rock, Grunge"},
-    [7] = {name = "CSR 103.9", desc = "New Jack Swing, Contemporary Soul"},
-    [8] = {name = "K-JAH West", desc = "Reggae, Dancehall"},
-    [9] = {name = "Master Sounds 98.3", desc = "Rare Groove, Classic Funk"},
-    [10] = {name = "WCTR", desc = "Talk Radio"},
-    [11] = {name = "User Track", desc = "Personal Audio Files"},
-    [12] = {name = "Radio Off", desc = "Turns off the radio"},
-    [24] = {name = "User Track", desc = "Personal Audio Files"},
-}
-
-function getRadioStationName(stationId)
-    return radioStations[stationId].name or "Unknown"
-end
-
-function getRadioStationDesc(stationId)
-    return radioStations[stationId].desc or "Unknown"
-end
-
-local timeNames = {
-    [0] = "Midnight",
-    [1] = "Early Morning",
-    [2] = "Early Morning",
-    [3] = "Early Morning",
-    [4] = "Early Morning",
-    [5] = "Early Morning",
-    [6] = "Dawn",
-    [7] = "Morning",
-    [8] = "Morning",
-    [9] = "Morning",
-    [10] = "Late Morning",
-    [11] = "Late Morning",
-    [12] = "Noon",
-    [13] = "Afternoon",
-    [14] = "Afternoon",
-    [15] = "Afternoon",
-    [16] = "Late Afternoon",
-    [17] = "Evening",
-    [18] = "Evening",
-    [19] = "Evening",
-    [20] = "Dusk",
-    [21] = "Night",
-    [22] = "Night",
-    [23] = "Late Night"
-}
-
-function getTimeName(hour)
-    return timeNames[hour] or "Invalid hour"
-end
-
-local weatherNames = {
-    [0] = "Extra Sunny",
-    [1] = "Sunny",
-    [2] = "Extra Sunny Smog",
-    [3] = "Sunny Smog",
-    [4] = "Cloudy",
-    [5] = "Sunny",
-    [6] = "Extra Sunny",
-    [7] = "Cloudy",
-    [8] = "Rainy",
-    [9] = "Foggy",
-    [10] = "Sunny",
-    [11] = "Extra Sunny",
-    [12] = "Cloudy",
-    [13] = "Extra Sunny",
-    [14] = "Sunny",
-    [15] = "Cloudy",
-    [16] = "Rainy",
-    [17] = "Extra Sunny",
-    [18] = "Sunny",
-    [19] = "Sandstorm",
-    [20] = "Underwater",
-    [21] = "Extracolours 1",
-    [22] = "Extracolours 2"
-}
-
-local function getWeatherName(weatherId)
-    return weatherNames[weatherId] or "Unknown"
-end
-
-local bikeIds = {[481] = true, [509] = true, [510] = true}
-local motoIds = {
-	[448] = true, [461] = true, [462] = true, [463] = true, [468] = true, [471] = true, 
-	[521] = true, [522] = true, [523] = true, [581] = true, [586] = true
-}
-
-local invalidAnimsSet = {
-    [1158] = true, [1159] = true, [1160] = true, [1161] = true, [1162] = true,
-    [1163] = true, [1164] = true, [1165] = true, [1166] = true, [1167] = true,
-    [1069] = true, [1070] = true, [746] = true
-}
 
 local clrRGBA = {} -- onServerMessage color table
 for name, color in pairs(colors.list()) do
@@ -689,6 +539,37 @@ for name, color in pairs(colors.list()) do
 
     imguiRGBA[name] = imgui.ImVec4(clrs.r, clrs.g, clrs.b, clrs.a)
 end
+
+local pivotTypes = {
+    {name = "Top-Left", value = {x = 0.0, y = 0.0}, icon = getImGuiFontIcon("ARROW_LEFT")},
+    {name = "Top-Center", value = {x = 0.5, y = 0.0}, icon = getImGuiFontIcon("ARROW_UP")},
+    {name = "Top-Right", value = {x = 1.0, y = 0.0}, icon = getImGuiFontIcon("ARROW_RIGHT")},
+    {name = "Center-Left", value = {x = 0.0, y = 0.5}, icon = getImGuiFontIcon("ARROW_LEFT")},
+    {name = "Center", value = {x = 0.5, y = 0.5}, icon = getImGuiFontIcon("SQUARE")},
+    {name = "Center-Right", value = {x = 1.0, y = 0.5}, icon = getImGuiFontIcon("ARROW_RIGHT")},
+    {name = "Bottom-Left", value = {x = 0.0, y = 1.0}, icon = getImGuiFontIcon("ARROW_LEFT")},
+    {name = "Bottom-Center", value = {x = 0.5, y = 1.0}, icon = getImGuiFontIcon("ARROW_DOWN")},
+    {name = "Bottom-Right", value = {x = 1.0, y = 1.0}, icon = getImGuiFontIcon("ARROW_RIGHT")}
+}
+
+local new, str, sizeof = imgui.new, ffi.string, ffi.sizeof
+local ped, h = playerPed, playerHandle
+
+local autoReboot = false
+
+local chargeList = nil
+local changelog = nil
+local betatesters = nil
+
+local isLoadingObjects = false
+local cursorActive = false
+local chatInputActive = false
+local isGameFocused = true
+local isPlayerAFK = false
+local isPlayerSpectating = false
+local isPlayerStoned = false
+local functionsLoop_Callback = false
+local resX, resY = getScreenResolution()
 
 local autobind_defaults = {
 	Settings = {
@@ -929,6 +810,173 @@ local autobind_defaults = {
     }
 }
 local autobind = configs.deepCopy(autobind_defaults)
+
+local gangZoneData = nil
+local gangZonePoolPtr = nil
+local radarTrace = nil
+local centerPlayerOnMap = false
+local turfAltColor = 0xAA3333AA
+
+local turfNames = {
+    [0] = "East Beach",
+    [1] = "Las Colinas",
+    [2] = "Playa del Seville",
+    [3] = "Los Flores",
+    [4] = "East Los Santos East",
+    [5] = "East Los Santos West",
+    [6] = "Jefferson",
+    [7] = "Glen Park",
+    [8] = "Ganton",
+    [9] = "North Willowfield",
+    [10] = "South Willowfield",
+    [11] = "Idlewood",
+    [12] = "El Corona",
+    [13] = "Little Mexico",
+    [14] = "Commerce",
+    [15] = "Pershing Square",
+    [16] = "Verdant Bluffs",
+    [17] = "LSI Airport",
+    [18] = "Ocean Docks",
+    [19] = "Downtown Los Santos",
+    [20] = "Mulholland Intersection",
+    [21] = "Temple",
+    [22] = "Mulholland",
+    [23] = "Market",
+    [24] = "Vinewood",
+    [25] = "Marina",
+    [26] = "Verona Beach",
+    [27] = "Richman",
+    [28] = "Rodeo",
+    [29] = "Santa Maria Beach",
+    [30] = "Dillimore",
+    [31] = "Blueberry",
+    [32] = "Montgomery",
+    [33] = "Palomino Creek"
+}
+
+local pointNames = {
+    [0] = "Fossil Fuel Company",
+    [1] = "Materials Pickup 1",
+    [2] = "Drug Factory",
+    [3] = "Materials Factory 1",
+    [4] = "Drug House",
+    [5] = "Materials Pickup 2",
+    [6] = "Crack Lab",
+    [7] = "Materials Factory 2",
+    [8] = "Auto Export Company",
+    [9] = "Materials Pickup 3",
+    [10] = "Sprunk Factory",
+    [11] = "Materials Factory 3"
+}
+
+local gangZoneCount = #turfNames + #pointNames
+
+local locationTypes = {}
+for id, name in ipairs(turfNames) do
+    locationTypes[name] = "turf"
+end
+
+for id, name in ipairs(pointNames) do
+    locationTypes[name] = "point"
+end
+
+local radioStations = {
+    [0] = {name = "Playback FM", desc = "Classic East Coast Hip Hop"},
+    [1] = {name = "K-Rose", desc = "Classic Country"},
+    [2] = {name = "K-DST", desc = "Classic Rock"},
+    [3] = {name = "Bounce FM", desc = "Funk, Disco"},
+    [4] = {name = "SF-UR", desc = "House"},
+    [5] = {name = "Radio Los Santos", desc = "West Coast Hip Hop, Gangsta Rap"},
+    [6] = {name = "Radio X", desc = "Alternative Rock, Grunge"},
+    [7] = {name = "CSR 103.9", desc = "New Jack Swing, Contemporary Soul"},
+    [8] = {name = "K-JAH West", desc = "Reggae, Dancehall"},
+    [9] = {name = "Master Sounds 98.3", desc = "Rare Groove, Classic Funk"},
+    [10] = {name = "WCTR", desc = "Talk Radio"},
+    [11] = {name = "User Track", desc = "Personal Audio Files"},
+    [12] = {name = "Radio Off", desc = "Turns off the radio"},
+    [24] = {name = "User Track", desc = "Personal Audio Files"},
+}
+
+function getRadioStationName(stationId)
+    return radioStations[stationId].name or "Unknown"
+end
+
+function getRadioStationDesc(stationId)
+    return radioStations[stationId].desc or "Unknown"
+end
+
+local timeNames = {
+    [0] = "Midnight",
+    [1] = "Early Morning",
+    [2] = "Early Morning",
+    [3] = "Early Morning",
+    [4] = "Early Morning",
+    [5] = "Early Morning",
+    [6] = "Dawn",
+    [7] = "Morning",
+    [8] = "Morning",
+    [9] = "Morning",
+    [10] = "Late Morning",
+    [11] = "Late Morning",
+    [12] = "Noon",
+    [13] = "Afternoon",
+    [14] = "Afternoon",
+    [15] = "Afternoon",
+    [16] = "Late Afternoon",
+    [17] = "Evening",
+    [18] = "Evening",
+    [19] = "Evening",
+    [20] = "Dusk",
+    [21] = "Night",
+    [22] = "Night",
+    [23] = "Late Night"
+}
+
+function getTimeName(hour)
+    return timeNames[hour] or "Invalid hour"
+end
+
+local weatherNames = {
+    [0] = "Extra Sunny",
+    [1] = "Sunny",
+    [2] = "Extra Sunny Smog",
+    [3] = "Sunny Smog",
+    [4] = "Cloudy",
+    [5] = "Sunny",
+    [6] = "Extra Sunny",
+    [7] = "Cloudy",
+    [8] = "Rainy",
+    [9] = "Foggy",
+    [10] = "Sunny",
+    [11] = "Extra Sunny",
+    [12] = "Cloudy",
+    [13] = "Extra Sunny",
+    [14] = "Sunny",
+    [15] = "Cloudy",
+    [16] = "Rainy",
+    [17] = "Extra Sunny",
+    [18] = "Sunny",
+    [19] = "Sandstorm",
+    [20] = "Underwater",
+    [21] = "Extracolours 1",
+    [22] = "Extracolours 2"
+}
+
+local function getWeatherName(weatherId)
+    return weatherNames[weatherId] or "Unknown"
+end
+
+local bikeIds = {[481] = true, [509] = true, [510] = true}
+local motoIds = {
+	[448] = true, [461] = true, [462] = true, [463] = true, [468] = true, [471] = true, 
+	[521] = true, [522] = true, [523] = true, [581] = true, [586] = true
+}
+
+local invalidAnimsSet = {
+    [1158] = true, [1159] = true, [1160] = true, [1161] = true, [1162] = true,
+    [1163] = true, [1164] = true, [1165] = true, [1166] = true, [1167] = true,
+    [1069] = true, [1070] = true, [746] = true
+}
 
 local hzrpHealth = 5000000
 
@@ -1590,7 +1638,6 @@ for _, section in pairs(sections) do
     Files[name] = Paths.settings .. name .. '.json'
 end
 
-local hasConfigLoaded = false
 function loadAllConfigs()
     for _, section in ipairs(sections) do
         local ignoreKeys = ignoreKeysMap[section] or {}
@@ -1602,7 +1649,6 @@ function loadAllConfigs()
     end
 
     mimtoasts.Show("All configurations loaded successfully!", 1, 8)
-    hasConfigLoaded = true
 end
 
 function saveAllConfigs()
@@ -1888,7 +1934,7 @@ function main()
 
     loadAllConfigs()
 
-    while not isSampAvailable() or not hasConfigLoaded do wait(500) end
+    while not isSampAvailable() do wait(500) end
 
     registerAutobindCommands()
 
@@ -2310,7 +2356,7 @@ function handleLocker(kitNumber, name, label, command)
         if #skippedItems > 0 then
             if #lockers[name].obtainedItems == 0 then
                 -- If no items were obtained and some were skipped
-                formattedAddChatMessage("You have skipped all items in this kit.", clr_YELLOW)
+                formattedAddChatMessage("You have skipped all items in kit #" .. kitNumber .. ".", clr_YELLOW)
             else
                 -- If some items were obtained but some were skipped
                 formattedAddChatMessage(string.format("Skipped items: {%06x}%s.", clr_WHITE, table.concat(skippedItems, ", ")), clr_REALRED)
@@ -2444,7 +2490,7 @@ local keyFunctions = {
         ::skipRequestBackup::
     end,
     Reconnect = function()
-        autoReconnect()
+        reconnectToServer()
     end,
     UsePot = function()
         if checkHeal() then
@@ -2511,10 +2557,11 @@ local keyFunctions = {
 }
 
 function setLockerKeyFunctions(name, label, command, maxKits)
-    for kitId = 1, maxKits do
+    for kitId = maxKits, 1, -1 do
         if keyFunctions[name .. kitId] == nil then
             keyFunctions[name .. kitId] = function()
                 handleLocker(kitId, name, label, command)
+                print(kitId)
             end
         end
     end
@@ -2532,7 +2579,19 @@ end
 
 function createKeybinds()
     local currentTime = os.clock()
+    -- Build a sortable array of keybinds
+    local sortedKeybinds = {}
     for key, value in pairs(autobind.Keybinds) do
+        table.insert(sortedKeybinds, {key = key, value = value})
+    end
+    -- Sort by number of keys (descending)
+    table.sort(sortedKeybinds, function(a, b)
+        return #a.value.Keys > #b.value.Keys
+    end)
+
+    for _, entry in ipairs(sortedKeybinds) do
+        local key = entry.key
+        local value = entry.value
         local bind = {
             keys = value.Keys,
             type = value.Type
@@ -2559,7 +2618,7 @@ function createKeybinds()
                     if key ~= "BikeBind" and key ~= "Reconnect" then
                         lastKeybindTime = currentTime
                     end
-                    break
+                    break  -- Stop after the first match
                 end
             end
         end
@@ -3560,7 +3619,7 @@ local clientCommands = {
         desc = "Reconnects you to the server",
         id = 18,
         func = function(cmd)
-            autoReconnect()
+            reconnectToServer()
         end
     },
     autoreconnect = {
@@ -3588,7 +3647,7 @@ local clientCommands = {
 
             sampSetLocalPlayerName(params)
             formattedAddChatMessage(string.format("Your name has been changed to {%06x}%s.", clr_GREY, params))
-            autoReconnect()
+            reconnectToServer()
         end
     },
     changemode = {
@@ -6041,10 +6100,6 @@ local messageHandlers = {
 }
 
 function sampev.onServerMessage(color, text)
-    if not hasConfigLoaded then
-        goto skipServerMessage
-    end
-
     for _, handler in ipairs(messageHandlers) do
         if color == handler.color or (color == handler.altColor and handler.altColor) then
             local captures = {text:match(handler.pattern)}
@@ -6062,10 +6117,6 @@ function sampev.onServerMessage(color, text)
 end
 
 --[[function sampev.onSendTakeDamage(senderID, damage, weapon, Bodypart)
-    if not hasConfigLoaded then
-        goto skipHealTimer
-    end
-
 	if damage < 1 then
         debugMessage("damage less than 1 skipping timer", true, true)
 		goto skipHealTimer
@@ -6149,10 +6200,6 @@ end
 
 -- Dynamically update the locations of the black market and faction locker
 function sampev.onCreate3DText(id, color, position, distance, testLOS, attachedPlayerId, attachedVehicleId, text)
-    if not hasConfigLoaded then
-        goto skipBlackMarket
-    end
-
     if text:match("Type /blackmarket to purchase items") or text:match("Type /dlocker to purchase items") then
         autobind.BlackMarket.Locations = autobind.BlackMarket.Locations or {}
         
@@ -6174,15 +6221,9 @@ function sampev.onCreate3DText(id, color, position, distance, testLOS, attachedP
             radius = 3.5
         }
     end
-
-    ::skipBlackMarket::
 end
 
 function sampev.onShowDialog(id, style, title, button1, button2, text)
-    if not hasConfigLoaded then
-        goto skipDialog
-    end
-
     if title:find("Horizon Roleplay Points") then
         debugMessage(text, false, true)
     end
@@ -6351,66 +6392,38 @@ function sampev.onPlayerQuit(playerId, reason)
 end
 
 function sampev.onConnectionRejected(reason)
-    if not hasConfigLoaded then
-        goto skipRejected
-    end
-
     if autobind.Settings.autoReconnect then
         formattedAddChatMessage("Connection rejected, attempting to reconnect...")
-        autoReconnect()
+        reconnectToServer()
         return false
     end
-
-    ::skipRejected::
 end
 
 function sampev.onConnectionClosed()
-    if not hasConfigLoaded then
-        goto skipClosed
-    end
-
     if autobind.Settings.autoReconnect then
         formattedAddChatMessage("Connection closed, attempting to reconnect...")
-        autoReconnect()
+        reconnectToServer()
         return false
     end
-
-    ::skipClosed::
 end
 
 function sampev.onConnectionBanned()
-    if not hasConfigLoaded then
-        goto skipBanned
-    end
-
     if autobind.Settings.autoReconnect then
         formattedAddChatMessage("Connection banned, attempting to reconnect...")
-        autoReconnect()
+        reconnectToServer()
         return false
     end
-
-    ::skipBanned::
 end
 
 function sampev.onConnectionLost()
-    if not hasConfigLoaded then
-        goto skipLost
-    end
-
     if autobind.Settings.autoReconnect then
         formattedAddChatMessage("Connection lost, attempting to reconnect...")
-        autoReconnect()
+        reconnectToServer()
         return false
     end
-
-    ::skipLost::
 end
 
 function sampev.onSetPlayerTime(hour, minute)
-    if not hasConfigLoaded then
-        goto skipTime
-    end
-
     if autobind.TimeAndWeather then
         autobind.TimeAndWeather.serverHour = hour
         autobind.TimeAndWeather.serverMinute = minute
@@ -6418,30 +6431,18 @@ function sampev.onSetPlayerTime(hour, minute)
             return {autobind.TimeAndWeather.hour, autobind.TimeAndWeather.minute}
         end
     end
-
-    ::skipTime::
 end
 
 function sampev.onSetWeather(weatherId)
-    if not hasConfigLoaded then
-        goto skipWeather
-    end
-
     if autobind.TimeAndWeather then
         autobind.TimeAndWeather.serverWeather = weatherId
         if autobind.TimeAndWeather.modifyWeather then
             return {autobind.TimeAndWeather.weather}
         end
     end
-
-    ::skipWeather::
 end
 
 function sampev.onPlayAudioStream(url, position, radius, usePosition)
-    if not hasConfigLoaded then
-        goto skipAudioStream
-    end
-
     if url:match("^https://hzgaming.net/horizonfm/radio.pls$") and not autobind.Settings.HZRadio then
         return false
     elseif url:match("^https://hzgaming.net/zhao/sounds%/%w+.mp3$") and not autobind.Settings.LoginMusic then
@@ -6450,8 +6451,6 @@ function sampev.onPlayAudioStream(url, position, radius, usePosition)
     elseif isCharInAnyCar(ped) and not autobind.Settings.AllowPlayerRadio then
         return false
     end
-
-    ::skipAudioStream::
 end
 
 function sampev.onShowTextDraw(id, data)
@@ -6465,10 +6464,6 @@ function sampev.onShowTextDraw(id, data)
 end
 
 function sampev.onSetMapIcon(iconId, position, type, color, style)
-    if not hasConfigLoaded then
-        goto skipMapIcon
-    end
-
     table.insert(mapIcons, {
         iconId = iconId,
         position = position,
@@ -6477,53 +6472,29 @@ function sampev.onSetMapIcon(iconId, position, type, color, style)
         style = style,
         time = os.time()
     })
-
-    ::skipMapIcon::
 end
 
 function sampev.onRemoveMapIcon(iconId)
-    if not hasConfigLoaded then
-        goto skipRemoveMapIcon
-    end
-
     for i, icon in ipairs(mapIcons) do
         if icon.iconId == iconId then
             table.remove(mapIcons, i)
             break
         end
     end
-
-    ::skipRemoveMapIcon::
 end
 
 function sampev.onSendMapMarker(position)
-    if not hasConfigLoaded then
-        goto skipMapMarker
-    end
-    
     table.insert(mapMarkers, {
         position = position,
         time = os.time()
     })
-    
-    ::skipMapMarker::
 end
 
 function sampev.onSetCheckpoint(position, radius)
-    if not hasConfigLoaded then
-        goto skipCheckpoint
-    end
-    
     print(position.x, position.y, position.z, radius)
-
-    ::skipCheckpoint::
 end
 
 function sampev.onSetRaceCheckpoint(type, position, nextPosition, size)
-    if not hasConfigLoaded then
-        goto skipRaceCheckpoint
-    end
-    
     if autofind.enable then
         table.insert(raceCheckpoints, {
             type = type,
@@ -6533,18 +6504,10 @@ function sampev.onSetRaceCheckpoint(type, position, nextPosition, size)
             time = os.time()
         })
     end
-
-    ::skipRaceCheckpoint::
 end
 
 function sampev.onDisableRaceCheckpoint()
-    if not hasConfigLoaded then
-        goto skipDisableRaceCheckpoint
-    end
-
     raceCheckpoints = {}
-
-    ::skipDisableRaceCheckpoint::
 end
 
 local elements = {
@@ -6764,10 +6727,6 @@ local function dragElements()
 end
 
 function onD3DPresent()
-    if not hasConfigLoaded then
-        goto skipOnD3DPresent
-    end
-
     if not autobind.Settings.sprintBind then
         goto skipSprintBind
     end
@@ -7252,7 +7211,7 @@ function convertGameCoordsToRotatedMapCoords(gameX, gameY, centerX, centerY)
     return mapX, mapY
 end
 
-imgui.OnFrame(function() return hasConfigLoaded and menu.Initialized[0] end,
+imgui.OnFrame(function() return menu.Initialized[0] end,
 function(self)
     if not isSampLoaded() or not isSampAvailable() then return end
 
@@ -10042,7 +10001,7 @@ end
 function checkWantedList(updateType, playerName, playerId)
     local currentTime = os.clock()
     for entryId, entry in ipairs(autobind.Wanted.List) do
-        if not sampIsPlayerConnected(entry.id) and updateType ~= "disconnected" then
+        if not sampIsPlayerConnected(entry.id) and updateType ~= "disconnected" and entry.active then
             debugMessage(string.format("checkWantedList: %s (%d) is not connected, changing update type to disconnected (%s)", entry.name, entry.id, updateType), false, true)
             updateType = "disconnected"
         end
@@ -10052,13 +10011,8 @@ function checkWantedList(updateType, playerName, playerId)
                 entry.active = false
                 entry.lawyer = false
                 entry.disconnected = false
-                if updateType == "processed" then
-                    entry.processed = true
-                    entry.cleared = false
-                elseif updateType == "cleared" then
-                    entry.processed = false
-                    entry.cleared = true
-                end
+                entry.processed = updateType == "processed"
+                entry.cleared = updateType == "cleared"
                 entry.charges = 0
                 entry.timestamp = currentTime
                 entry.markedDeactivated = true
@@ -10222,7 +10176,6 @@ function getKeybindKeys(bind)
             local correctedKeyName = correctKeyName(keyName)
             table.insert(keys, correctedKeyName)
         else
-            -- Handle the case where id_to_name might fail
             table.insert(keys, "Unknown Key")
         end
     end
@@ -10262,7 +10215,6 @@ function handleCapture(mode)
     end
 end
 
--- Check if the muted timer has been triggered
 function checkMuted()
 	if os.clock() - timers.Muted.last < timers.Muted.timer then
 		return true
@@ -10270,7 +10222,6 @@ function checkMuted()
 	return false
 end
 
--- Check if you if the heal timer has expired or not
 function checkHeal()
 	if os.clock() - timers.Heal.last < timers.Heal.timer then
 		return true
@@ -10280,136 +10231,6 @@ end
 
 function setTimer(additionalTime, timer)
 	timer.last = os.clock() - (timer.timer - 0.2) + (additionalTime or 0)
-end
-
-function downloadFilesFromURL(urls, progress, callback)
-    local function onComplete(downloadsFinished)
-        callback(downloadsFinished)
-    end
-
-    local function onProgress(progressData, file)
-
-        if progressData then
-            debugMessage(string.format("ID: %s [File] Downloading '%s': %.2f%% - Total: %.2f - Downloaded: %.2f - Overall: %.2f", progressData.identifier, file.url, progressData.fileProgress, progressData.total, progressData.downloaded, progressData.overallProgress), true, true)
-        end
-
-        if file then
-            print(file.url, file.index, file.path, file.replace)
-        end
-
-    end
-
-    downloads:queueDownloads(urls, onComplete, progress and onProgress or nil)
-end
-
-function fetchJsonDataDirectlyFromURL(url, callback)
-    local function onComplete(decodedData)
-        if decodedData and next(decodedData) ~= nil then
-            callback(decodedData)
-        else
-            print("JSON format is empty or invalid URL:", url)
-        end
-    end
-
-    downloads:queueFetches({{url = url, callback = onComplete}})
-end
-
-function formattedAddChatMessage(message, color)
-    color = color or clr_WHITE
-    sampAddChatMessage(("[%s] {%06x}%s"):format(shortName:upper(), color, message), clr_ARES)
-end
-
-function calculateTotalKitPrice(kit, items)
-    local totalPrice = 0
-    for _, index in ipairs(kit) do
-        local item = items[index]
-        if item and item.price then
-            totalPrice = totalPrice + item.price
-        end
-    end
-    return totalPrice
-end
-
-function displayTimers()
-    local currentTime = os.clock()
-    for name, timer in pairs(timers) do
-        local timerInfo = ""
-        for fieldName, fieldValue in pairs(timer) do
-            if fieldName == 'last' then
-                if type(fieldValue) == "number" then
-                    local elapsedTime = currentTime - fieldValue
-                    timerInfo = timerInfo .. string.format("%s: {%06x}%s{%06x}, ", fieldName:upperFirst(), clr_GREY, formatTimeSeconds(elapsedTime), clr_WHITE)
-                elseif type(fieldValue) == "table" then
-                    local subTimerInfo = ""
-                    for bindName, bindTime in pairs(fieldValue) do
-                        if type(bindTime) == 'number' then
-                            local elapsedTime = currentTime - bindTime
-                            subTimerInfo = subTimerInfo .. string.format("%s: {%06x}%s{%06x}, ", bindName, clr_GREY, formatTimeSeconds(elapsedTime), clr_WHITE)
-                        end
-                    end
-                    if #subTimerInfo > 0 then
-                        subTimerInfo = subTimerInfo:sub(1, -3)
-                    end
-                    timerInfo = timerInfo .. string.format("%s: {%s}, ", fieldName:upperFirst(), subTimerInfo)
-                end
-            elseif fieldName == 'sentTime' then
-                if type(fieldValue) == "number" then
-                    local elapsedTime = currentTime - fieldValue
-                    timerInfo = timerInfo .. string.format("%s: {%06x}%s{%06x}, ", fieldName:upperFirst(), clr_GREY, formatTimeSeconds(elapsedTime), clr_WHITE)
-                end
-            elseif fieldName == 'timer' then
-                if type(fieldValue) == 'number' then
-                    if type(timer.last) == 'number' then
-                        local timeElapsed = currentTime - timer.last
-                        local timeLeft = fieldValue - timeElapsed
-                        timeLeft = math.max(timeLeft, 0)
-                        timerInfo = timerInfo .. string.format("TimeLeft: {%06x}%s{%06x}, ", clr_GREY, formatTimeSeconds(timeLeft), clr_WHITE)
-                    else
-                        timerInfo = timerInfo .. string.format("%s: {%06x}%s{%06x}, ", fieldName:upperFirst(), clr_GREY, formatTimeSeconds(fieldValue), clr_WHITE)
-                    end
-                end
-            else
-                if type(fieldValue) == 'number' then
-                    timerInfo = timerInfo .. string.format("%s: {%06x}%s{%06x}, ", fieldName:upperFirst(), clr_GREY, formatTimeSeconds(fieldValue), clr_WHITE)
-                end
-            end
-        end
-        if #timerInfo > 0 then
-            timerInfo = timerInfo:sub(1, -3)
-        end
-        formattedAddChatMessage(string.format("%s: %s.", name, timerInfo))
-    end
-end
-
-function imgui.AnimProgressBar(label, int, int2, duration, size, color, color2)
-	local function bringFloatTo(from, to, start_time, duration)
-		local timer = os.clock() - start_time
-		if timer >= 0.00 and timer <= duration then; local count = timer / (duration / int2); return from + (count * (to - from) / int2),timer,false
-		end; return (timer > duration) and to or from,timer,true
-	end
-    if int > int2 then imgui.TextColored(imgui.ImVec4(1,0,0,0.7),'error func imgui.AnimProgressBar(*),int > 100') return end
-    if IMGUI_ANIM_PROGRESS_BAR == nil then IMGUI_ANIM_PROGRESS_BAR = {} end
-    if IMGUI_ANIM_PROGRESS_BAR ~= nil and IMGUI_ANIM_PROGRESS_BAR[label] == nil then
-        IMGUI_ANIM_PROGRESS_BAR[label] = {int = (int or 0),clock = 0}
-    end
-    local mf = math.floor
-    local p = IMGUI_ANIM_PROGRESS_BAR[label];
-    if (p['int']) ~= (int) then
-        if p.clock == 0 then; p.clock = os.clock(); end
-        local d = {bringFloatTo(p.int,int,p.clock,(duration or 2.25))}
-        if d[1] > int  then
-            if ((d[1])-0.01) < (int) then; p.clock = 0; p.int = mf(d[1]-0.01); end
-        elseif d[1] < int then
-            if ((d[1])+0.01) > (int) then; p.clock = 0; p.int = mf(d[1]+0.01); end
-        end
-        p.int = d[1];
-    end
-	local clr = imgui.Col
-    imgui.PushStyleColor(clr.Text, imgui.ImVec4(0,0,0,0))
-    imgui.PushStyleColor(clr.FrameBg, color) -- background color progress bar
-    imgui.PushStyleColor(clr.PlotHistogram, color2) -- fill color progress bar
-    imgui.ProgressBar(p.int / int2,size or imgui.ImVec2(-1,15))
-    imgui.PopStyleColor(3)
 end
 
 function getVisiblePlayers(maxDist, type)
@@ -10468,79 +10289,6 @@ end
 function checkAdminDuty()
     local _, aduty = getSampfuncsGlobalVar("aduty")
     return aduty == 1
-end
-
-function activeCheck(chat, dialog, scoreboard, console, pause)
-	return (not chat or not sampIsChatInputActive()) and 
-	       (not dialog or not sampIsDialogActive()) and 
-	       (not scoreboard or not sampIsScoreboardOpen()) and 
-	       (not console or not isSampfuncsConsoleActive()) and 
-	       (not pause or not isPauseMenuActive())
-end
-
-function isPlayerAiming(firstperson, thirdperson)
-    local camModes = {
-		FirstPerson = {[7] = true, [8] = true, [16] = true, [34] = true, [39] = true, [40] = true, [41] = true, [42] = true, [45] = true, [46] = true, [51] = true, [52] = true},
-		ThirdPerson = {[5] = true, [53] = true, [55] = true, [65] = true}
-	}
-
-    local camId = mem.read(0xB6F1A8, 2, false)
-    if firstperson and camModes.FirstPerson[camId] then
-        return true, "FirstPerson"
-    elseif thirdperson and camModes.ThirdPerson[camId] then
-        return true, "ThirdPerson"
-    end
-
-    return false
-end
-
-function findPlayer(target, includeLocalPlayer)
-    if not target then return false end
-
-    local result, playerId = sampGetPlayerIdByCharHandle(ped)
-    if not result then
-        return false
-    end
-
-    local targetId = tonumber(target)
-    if targetId and (sampIsPlayerConnected(targetId) or (includeLocalPlayer and playerId == targetId)) then
-        return true, targetId, sampGetPlayerNickname(targetId)
-    end
-
-    -- Escape special characters in the target string
-    local escapedTarget = target:gsub("([^%w])", "%%%1")
-
-    for i = 0, sampGetMaxPlayerId(false) do
-        if sampIsPlayerConnected(i) or (includeLocalPlayer and playerId == i) then
-            local name = sampGetPlayerNickname(i)
-            if name:lower():find("^" .. escapedTarget:lower()) then
-                return true, i, name
-            end
-        end
-    end
-
-    return false
-end
-
-function sampGetPlayerIdByNickname(nick)
-	nick = tostring(nick)
-	local _, myid = sampGetPlayerIdByCharHandle(ped)
-	if nick == sampGetPlayerNickname(myid) then return myid end
-	for i = 0, sampGetMaxPlayerId(false) do
-		if sampIsPlayerConnected(i) and sampGetPlayerNickname(i) == nick then
-			return i
-		end
-	end
-    return -1
-end
-
-function formatNumber(num)
-    local isNegative = num < 0
-    num = tostring(math.abs(num))
-
-    local formatted = num:reverse():gsub("...","%0,",math.floor((#num-1)/3)):reverse()
-
-    return isNegative and "-" .. formatted or formatted
 end
 
 function convertDecimalToHours(decimalHours)
@@ -10605,6 +10353,214 @@ function formatTimeSeconds(seconds)
     return timeString
 end
 
+function displayTimers()
+    local currentTime = os.clock()
+    for name, timer in pairs(timers) do
+        local timerInfo = ""
+        for fieldName, fieldValue in pairs(timer) do
+            if fieldName == 'last' then
+                if type(fieldValue) == "number" then
+                    local elapsedTime = currentTime - fieldValue
+                    timerInfo = timerInfo .. string.format("%s: {%06x}%s{%06x}, ", fieldName:upperFirst(), clr_GREY, formatTimeSeconds(elapsedTime), clr_WHITE)
+                elseif type(fieldValue) == "table" then
+                    local subTimerInfo = ""
+                    for bindName, bindTime in pairs(fieldValue) do
+                        if type(bindTime) == 'number' then
+                            local elapsedTime = currentTime - bindTime
+                            subTimerInfo = subTimerInfo .. string.format("%s: {%06x}%s{%06x}, ", bindName, clr_GREY, formatTimeSeconds(elapsedTime), clr_WHITE)
+                        end
+                    end
+                    if #subTimerInfo > 0 then
+                        subTimerInfo = subTimerInfo:sub(1, -3)
+                    end
+                    timerInfo = timerInfo .. string.format("%s: {%s}, ", fieldName:upperFirst(), subTimerInfo)
+                end
+            elseif fieldName == 'sentTime' then
+                if type(fieldValue) == "number" then
+                    local elapsedTime = currentTime - fieldValue
+                    timerInfo = timerInfo .. string.format("%s: {%06x}%s{%06x}, ", fieldName:upperFirst(), clr_GREY, formatTimeSeconds(elapsedTime), clr_WHITE)
+                end
+            elseif fieldName == 'timer' then
+                if type(fieldValue) == 'number' then
+                    if type(timer.last) == 'number' then
+                        local timeElapsed = currentTime - timer.last
+                        local timeLeft = fieldValue - timeElapsed
+                        timeLeft = math.max(timeLeft, 0)
+                        timerInfo = timerInfo .. string.format("TimeLeft: {%06x}%s{%06x}, ", clr_GREY, formatTimeSeconds(timeLeft), clr_WHITE)
+                    else
+                        timerInfo = timerInfo .. string.format("%s: {%06x}%s{%06x}, ", fieldName:upperFirst(), clr_GREY, formatTimeSeconds(fieldValue), clr_WHITE)
+                    end
+                end
+            else
+                if type(fieldValue) == 'number' then
+                    timerInfo = timerInfo .. string.format("%s: {%06x}%s{%06x}, ", fieldName:upperFirst(), clr_GREY, formatTimeSeconds(fieldValue), clr_WHITE)
+                end
+            end
+        end
+        if #timerInfo > 0 then
+            timerInfo = timerInfo:sub(1, -3)
+        end
+        formattedAddChatMessage(string.format("%s: %s.", name, timerInfo))
+    end
+end
+
+function setTime(hour, minute)
+    local bs = raknetNewBitStream()
+    raknetBitStreamWriteInt8(bs, hour)
+    raknetBitStreamWriteInt8(bs, minute)
+    raknetEmulRpcReceiveBitStream(29, bs)
+    raknetDeleteBitStream(bs)
+end
+
+function setWeather(weatherId)
+    local bs = raknetNewBitStream()
+    raknetBitStreamWriteInt8(bs, weatherId)
+    raknetEmulRpcReceiveBitStream(152, bs)
+    raknetDeleteBitStream(bs)
+end
+
+function gameModeRestart()
+    local bs = raknetNewBitStream()
+    raknetEmulRpcReceiveBitStream(40, bs)
+    raknetDeleteBitStream(bs)
+end
+
+function reconnectToServer()
+    if sampGetGamestate() == 3 then
+        gameModeRestart()
+    end
+    sampSetGamestate(1)
+end
+
+function table.listToSet(list)
+    local set = {}
+    for _, value in pairs(list) do
+        set[value] = true
+    end
+    return set
+end
+
+function table.setToList(set)
+    local list = {}
+    for key, value in pairs(set) do
+        if value then
+            table.insert(list, key)
+        end
+    end
+    return list
+end
+
+function table.contains(tbl, value)
+    for _, v in ipairs(tbl) do
+        if v == value then
+            return true
+        end
+    end
+    return false
+end
+
+function isPlayerAiming(firstperson, thirdperson)
+    local camModes = {
+		FirstPerson = {[7] = true, [8] = true, [16] = true, [34] = true, [39] = true, [40] = true, [41] = true, [42] = true, [45] = true, [46] = true, [51] = true, [52] = true},
+		ThirdPerson = {[5] = true, [53] = true, [55] = true, [65] = true}
+	}
+
+    local camId = mem.read(0xB6F1A8, 2, false)
+    if firstperson and camModes.FirstPerson[camId] then
+        return true, "FirstPerson"
+    elseif thirdperson and camModes.ThirdPerson[camId] then
+        return true, "ThirdPerson"
+    end
+
+    return false
+end
+
+function toggleRadio(bool)
+	mem.write(0x4EB9A0, bool and 0x8BE98B55 or 0x8B0004C2, 4, false)
+end
+
+function toggleSun(bool)
+    if bool then
+        local oldProtect = mem.unprotect(0x53C136, 5)
+        mem.hex2bin("E865041C00", 0x53C136, 5)
+        mem.protect(0x53C136, 5, oldProtect)
+    else
+        mem.fill(0x53C136, 0x90, 5, true)
+    end
+end
+
+function reloadWeapon()
+	if not sampIsCursorActive() and isPlayerPlaying(h) then
+		writeMemory(getCharPointer(ped) + 1440 + readMemory(getCharPointer(ped) + 1816, 1, false) * 28 + 4, 4, 2, true)
+	end
+end
+
+function findPlayer(target, includeLocalPlayer)
+    if not target then return false end
+
+    local result, playerId = sampGetPlayerIdByCharHandle(ped)
+    if not result then
+        return false
+    end
+
+    local targetId = tonumber(target)
+    if targetId and (sampIsPlayerConnected(targetId) or (includeLocalPlayer and playerId == targetId)) then
+        return true, targetId, sampGetPlayerNickname(targetId)
+    end
+
+    -- Escape special characters in the target string
+    local escapedTarget = target:gsub("([^%w])", "%%%1")
+
+    for i = 0, sampGetMaxPlayerId(false) do
+        if sampIsPlayerConnected(i) or (includeLocalPlayer and playerId == i) then
+            local name = sampGetPlayerNickname(i)
+            if name:lower():find("^" .. escapedTarget:lower()) then
+                return true, i, name
+            end
+        end
+    end
+
+    return false
+end
+
+function sampGetPlayerIdByNickname(nick)
+	nick = tostring(nick)
+	local _, myid = sampGetPlayerIdByCharHandle(ped)
+	if nick == sampGetPlayerNickname(myid) then return myid end
+	for i = 0, sampGetMaxPlayerId(false) do
+		if sampIsPlayerConnected(i) and sampGetPlayerNickname(i) == nick then
+			return i
+		end
+	end
+    return -1
+end
+
+local subZones = {
+    GAN1 = 'Grove Street', GAN2 = "Apartments", IWD1 = 'Freeway', IWD2 = 'Drug Den', IWD3A = 'Gas Station', IWD3B = 'Maximus Club',
+    IWD4 = 'Ghetto Area', IWD5 = 'Pizza', LMEX1A = "South", LMEX1B = "North", ELS1A = "Crack Lab", ELS1B = "Pig Pen", ELS2 = "Apartments", 
+    ELS3A = "The Court", ELS3C = "Alleyway", ELS4 = "Carwash", ELCO1 = "Unity Station", ELCO2 = "Apartments", LIND1A = "West", LIND2A = "South", LIND2B = "South", LIND3 = "East"
+}
+
+function getZoneName(x, y, z)
+	return getGxtText(getNameOfZone(x, y, z))
+end
+
+function getSubZoneName(x, y, z)
+    return subZones[getNameOfInfoZone(x, y, z)] or nil
+end
+
+function removeHexBrackets(text)
+    return text:gsub("{%x+}", "")
+end
+
+function string:upperFirst()
+    return (self:gsub("^%l", string.upper))
+end
+
+function string:trim()
+    return self:match("^%s*(.-)%s*$")
+end
+
 function getDownKeys()
     local keyslist = nil
     local bool = false
@@ -10635,107 +10591,25 @@ function keycheck(bind)
     return r
 end
 
-function GameModeRestart()
-    local bs = raknetNewBitStream()
-    raknetEmulRpcReceiveBitStream(40, bs)
-    raknetDeleteBitStream(bs)
+function activeCheck(chat, dialog, scoreboard, console, pause)
+	return (not chat or not sampIsChatInputActive()) and 
+	       (not dialog or not sampIsDialogActive()) and 
+	       (not scoreboard or not sampIsScoreboardOpen()) and 
+	       (not console or not isSampfuncsConsoleActive()) and 
+	       (not pause or not isPauseMenuActive())
 end
 
-function autoReconnect()
-    GameModeRestart()
-    --sampSetGamestate(1)
-end
+function formatNumber(num)
+    local isNegative = num < 0
+    num = tostring(math.abs(num))
 
-function removeHexBrackets(text)
-    return text:gsub("{%x+}", "")
-end
+    local formatted = num:reverse():gsub("...","%0,",math.floor((#num-1)/3)):reverse()
 
-function string:upperFirst()
-    return (self:gsub("^%l", string.upper))
-end
-
-function string:trim()
-    return self:match("^%s*(.-)%s*$")
-end
-
-function toggleRadio(bool)
-	mem.write(0x4EB9A0, bool and 0x8BE98B55 or 0x8B0004C2, 4, false)
-end
-
-function table.listToSet(list)
-    local set = {}
-    for _, value in pairs(list) do
-        set[value] = true
-    end
-    return set
-end
-
-function table.setToList(set)
-    local list = {}
-    for key, value in pairs(set) do
-        if value then
-            table.insert(list, key)
-        end
-    end
-    return list
-end
-
-function table.contains(tbl, value)
-    for _, v in ipairs(tbl) do
-        if v == value then
-            return true
-        end
-    end
-    return false
-end
-
-function setTime(hour, minute)
-    local bs = raknetNewBitStream()
-    raknetBitStreamWriteInt8(bs, hour)
-    raknetBitStreamWriteInt8(bs, minute)
-    raknetEmulRpcReceiveBitStream(29, bs)
-    raknetDeleteBitStream(bs)
-end
-
-function setWeather(weatherId)
-    local bs = raknetNewBitStream()
-    raknetBitStreamWriteInt8(bs, weatherId)
-    raknetEmulRpcReceiveBitStream(152, bs)
-    raknetDeleteBitStream(bs)
-end
-
-function toggleSun(bool)
-    if bool then
-        local oldProtect = mem.unprotect(0x53C136, 5)
-        mem.hex2bin("E865041C00", 0x53C136, 5)
-        mem.protect(0x53C136, 5, oldProtect)
-    else
-        mem.fill(0x53C136, 0x90, 5, true)
-    end
-end
-
-function reloadWeapon()
-	if not sampIsCursorActive() and isPlayerPlaying(h) then
-		writeMemory(getCharPointer(ped) + 1440 + readMemory(getCharPointer(ped) + 1816, 1, false) * 28 + 4, 4, 2, true)
-	end
+    return isNegative and "-" .. formatted or formatted
 end
 
 function convertSpeed(speed, isMPHOrKMH)
     return math.ceil(speed * (isMPHOrKMH and 2.98 or 4.80))
-end
-
-function getZoneName(x, y, z)
-	return getGxtText(getNameOfZone(x, y, z))
-end
-
-local subZones = {
-    GAN1 = 'Grove Street', GAN2 = "Apartments", IWD1 = 'Freeway', IWD2 = 'Drug Den', IWD3A = 'Gas Station', IWD3B = 'Maximus Club',
-    IWD4 = 'Ghetto Area', IWD5 = 'Pizza', LMEX1A = "South", LMEX1B = "North", ELS1A = "Crack Lab", ELS1B = "Pig Pen", ELS2 = "Apartments", 
-    ELS3A = "The Court", ELS3C = "Alleyway", ELS4 = "Carwash", ELCO1 = "Unity Station", ELCO2 = "Apartments", LIND1A = "West", LIND2A = "South", LIND2B = "South", LIND3 = "East"
-}
-
-function getSubZoneName(x, y, z)
-    return subZones[getNameOfInfoZone(x, y, z)] or nil
 end
 
 end) -- End of checkAndDownloadDependencies
