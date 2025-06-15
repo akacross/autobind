@@ -1,6 +1,6 @@
 script_name("autobind")
 script_description("Autobind is a collection of useful features and modifications")
-script_version("1.8.28b1")
+script_version("1.8.28b2")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 local resourceURL = "https://akacross.com/resource/"
@@ -459,25 +459,55 @@ function fetchJsonDataDirectlyFromURL(url, callback)
     downloads:queueFetches({{url = url, callback = onComplete}})
 end
 
+local skinsUrls = {}
+for i = 0, 311 do
+    table.insert(skinsUrls, {
+        url = string.format("%sSkin_%d.png", Urls.skinsPath, i),
+        path = string.format("%sSkin_%d.png", Paths.skins, i),
+        replace = false,
+        index = i
+    })
+end
+
+local mapUrls = {}
+for i = 0, 143 do
+    table.insert(mapUrls, {
+        url = string.format("%smap_%d.png", Urls.mapsPath, i),
+        path = string.format("%smap_%d.png", Paths.maps, i),
+        replace = false,
+        index = i
+    })
+end
+
+local mapIconUrls = {}
+for i = 2, 63 do
+    table.insert(mapIconUrls, {
+        url = string.format("%sradar_%d.png", Urls.mapIconsPath, i),
+        path = string.format("%sradar_%d.png", Paths.mapIcons, i),
+        replace = false,
+        index = i
+    })
+end
+
+table.sort(skinsUrls, function(a, b) return tonumber(a.index) < tonumber(b.index) end)
+table.sort(mapUrls, function(a, b) return tonumber(a.index) < tonumber(b.index) end)
+table.sort(mapIconUrls, function(a, b) return tonumber(a.index) < tonumber(b.index) end)
+
 function getImGuiFontIcon(icon)
     return fa and fa["ICON_FA_" .. icon] or "?"
 end
 
-function formattedAddChatMessage(message, color)
-    color = color or clr_WHITE
-    sampAddChatMessage(("[%s] {%06x}%s"):format(shortName:upper(), color, message), clr_ARES)
-end
-
-function calculateTotalKitPrice(kit, items)
-    local totalPrice = 0
-    for _, index in ipairs(kit) do
-        local item = items[index]
-        if item and item.price then
-            totalPrice = totalPrice + item.price
-        end
-    end
-    return totalPrice
-end
+local pivotTypes = {
+    {name = "Top-Left", value = {x = 0.0, y = 0.0}, icon = getImGuiFontIcon("ARROW_LEFT")},
+    {name = "Top-Center", value = {x = 0.5, y = 0.0}, icon = getImGuiFontIcon("ARROW_UP")},
+    {name = "Top-Right", value = {x = 1.0, y = 0.0}, icon = getImGuiFontIcon("ARROW_RIGHT")},
+    {name = "Center-Left", value = {x = 0.0, y = 0.5}, icon = getImGuiFontIcon("ARROW_LEFT")},
+    {name = "Center", value = {x = 0.5, y = 0.5}, icon = getImGuiFontIcon("SQUARE")},
+    {name = "Center-Right", value = {x = 1.0, y = 0.5}, icon = getImGuiFontIcon("ARROW_RIGHT")},
+    {name = "Bottom-Left", value = {x = 0.0, y = 1.0}, icon = getImGuiFontIcon("ARROW_LEFT")},
+    {name = "Bottom-Center", value = {x = 0.5, y = 1.0}, icon = getImGuiFontIcon("ARROW_DOWN")},
+    {name = "Bottom-Right", value = {x = 1.0, y = 1.0}, icon = getImGuiFontIcon("ARROW_RIGHT")}
+}
 
 local clrRGBA = {} -- onServerMessage color table
 for name, color in pairs(colors.list()) do
@@ -509,7 +539,7 @@ for name, color in pairs(colors.list()) do
     clrRGBA[name] = colors.joinARGB(clrs.r, clrs.g, clrs.b, clrs.a, false)
 end
 
-local imguiRGBA = {}
+local imguiRGBA = {} -- imgui color table
 for name, color in pairs(colors.list()) do
     local clrs = colors.convertColor(color, true, true, false)
 
@@ -540,35 +570,24 @@ for name, color in pairs(colors.list()) do
     imguiRGBA[name] = imgui.ImVec4(clrs.r, clrs.g, clrs.b, clrs.a)
 end
 
-local pivotTypes = {
-    {name = "Top-Left", value = {x = 0.0, y = 0.0}, icon = getImGuiFontIcon("ARROW_LEFT")},
-    {name = "Top-Center", value = {x = 0.5, y = 0.0}, icon = getImGuiFontIcon("ARROW_UP")},
-    {name = "Top-Right", value = {x = 1.0, y = 0.0}, icon = getImGuiFontIcon("ARROW_RIGHT")},
-    {name = "Center-Left", value = {x = 0.0, y = 0.5}, icon = getImGuiFontIcon("ARROW_LEFT")},
-    {name = "Center", value = {x = 0.5, y = 0.5}, icon = getImGuiFontIcon("SQUARE")},
-    {name = "Center-Right", value = {x = 1.0, y = 0.5}, icon = getImGuiFontIcon("ARROW_RIGHT")},
-    {name = "Bottom-Left", value = {x = 0.0, y = 1.0}, icon = getImGuiFontIcon("ARROW_LEFT")},
-    {name = "Bottom-Center", value = {x = 0.5, y = 1.0}, icon = getImGuiFontIcon("ARROW_DOWN")},
-    {name = "Bottom-Right", value = {x = 1.0, y = 1.0}, icon = getImGuiFontIcon("ARROW_RIGHT")}
-}
-
 local new, str, sizeof = imgui.new, ffi.string, ffi.sizeof
 local ped, h = playerPed, playerHandle
 
-local autoReboot = false
-
-local chargeList = nil
-local changelog = nil
-local betatesters = nil
-
+local hzrpHealth = 5000000
 local isLoadingObjects = false
 local cursorActive = false
 local chatInputActive = false
 local isGameFocused = true
 local isPlayerAFK = false
-local isPlayerSpectating = false
 local isPlayerStoned = false
+local isPlayerSpectating = false
+local PausedLength = 0
+
+local chargeList = nil
+local changelog = nil
+local betatesters = nil
 local functionsLoop_Callback = false
+local autoReboot_Script = false
 local resX, resY = getScreenResolution()
 
 local autobind_defaults = {
@@ -811,73 +830,32 @@ local autobind_defaults = {
 }
 local autobind = configs.deepCopy(autobind_defaults)
 
-local gangZoneData = nil
-local gangZonePoolPtr = nil
-local radarTrace = nil
-local centerPlayerOnMap = false
-local turfAltColor = 0xAA3333AA
-
-local turfNames = {
-    [0] = "East Beach",
-    [1] = "Las Colinas",
-    [2] = "Playa del Seville",
-    [3] = "Los Flores",
-    [4] = "East Los Santos East",
-    [5] = "East Los Santos West",
-    [6] = "Jefferson",
-    [7] = "Glen Park",
-    [8] = "Ganton",
-    [9] = "North Willowfield",
-    [10] = "South Willowfield",
-    [11] = "Idlewood",
-    [12] = "El Corona",
-    [13] = "Little Mexico",
-    [14] = "Commerce",
-    [15] = "Pershing Square",
-    [16] = "Verdant Bluffs",
-    [17] = "LSI Airport",
-    [18] = "Ocean Docks",
-    [19] = "Downtown Los Santos",
-    [20] = "Mulholland Intersection",
-    [21] = "Temple",
-    [22] = "Mulholland",
-    [23] = "Market",
-    [24] = "Vinewood",
-    [25] = "Marina",
-    [26] = "Verona Beach",
-    [27] = "Richman",
-    [28] = "Rodeo",
-    [29] = "Santa Maria Beach",
-    [30] = "Dillimore",
-    [31] = "Blueberry",
-    [32] = "Montgomery",
-    [33] = "Palomino Creek"
-}
-
-local pointNames = {
-    [0] = "Fossil Fuel Company",
-    [1] = "Materials Pickup 1",
-    [2] = "Drug Factory",
-    [3] = "Materials Factory 1",
-    [4] = "Drug House",
-    [5] = "Materials Pickup 2",
-    [6] = "Crack Lab",
-    [7] = "Materials Factory 2",
-    [8] = "Auto Export Company",
-    [9] = "Materials Pickup 3",
-    [10] = "Sprunk Factory",
-    [11] = "Materials Factory 3"
-}
-
-local gangZoneCount = #turfNames + #pointNames
-
-local locationTypes = {}
-for id, name in ipairs(turfNames) do
-    locationTypes[name] = "turf"
+function formattedAddChatMessage(message, color)
+    color = color or clr_WHITE
+    sampAddChatMessage(("[%s] {%06x}%s"):format(shortName:upper(), color, message), clr_ARES)
 end
 
-for id, name in ipairs(pointNames) do
-    locationTypes[name] = "point"
+function debugMessage(message, showChat, showPrint)
+    if autobind.Settings.enableDebugMessages then
+        if showChat then
+            sampAddChatMessage(string.format("[AB] {%06x}%s", clr_WHITE, message), clr_GREEN)
+        end
+
+        if showPrint then
+            print(message)
+        end
+    end
+end
+
+function calculateTotalKitPrice(kit, items)
+    local totalPrice = 0
+    for _, index in ipairs(kit) do
+        local item = items[index]
+        if item and item.price then
+            totalPrice = totalPrice + item.price
+        end
+    end
+    return totalPrice
 end
 
 local radioStations = {
@@ -978,96 +956,7 @@ local invalidAnimsSet = {
     [1069] = true, [1070] = true, [746] = true
 }
 
-local hzrpHealth = 5000000
-
-function setDonorGuardTime(bool)
-    return bool and 6.0 or 12.0
-end
-
-local timers = {
-	Vest = {timer = setDonorGuardTime(false), last = 0, sentTime = 0, timeOut = 5.0},
-	Accept = {timer = 0.5, last = 0},
-	Heal = {timer = 13.0, last = 0},
-    Pot = {timer = 6.5, last = 0},
-    Crack = {timer = 6.5, last = 0},
-	Find = {timer = 20.0, last = 0, sentTime = 0, timeOut = 5.0},
-	Muted = {timer = 13.0, last = 0},
-	Binds = {timer = 0.1, last = {}},
-    Capture = {timer = 1.5, last = 0, sentTime = 0, timeOut = 5.0},
-    Sprunk = {timer = 0.2, last = 0},
-    Point = {timer = 180.0, last = 0},
-    AFK = {timer = 90.0, last = 0, sentTime = 0, timeOut = 5.0},
-    Pause = {timer = 2.5, last = 0}
-}
-local timersDefaults = configs.deepCopy(timers)
-
-local lastKeybindTime = 0
-local keyBindDelay = 1.5
-
-local PausedLength = 0
-
-local accepter = {
-	enable = false,
-	received = false,
-	playerName = "",
-	playerId = -1,
-    distance = 0,
-    price = 0,
-    thread = nil
-}
-local accepterDefaults = configs.deepCopy(accepter)
-
-local bodyguard = {
-    enable = true,
-	received = false,
-	playerName = "",
-	playerId = -1,
-    price = 0
-}
-local bodyguardDefaults = configs.deepCopy(bodyguard)
-
-local autofind ={
-	enable = false,
-    received = false,
-	playerName = "",
-	playerId = -1,
-    counter = 0,
-    location = ""
-}
-local autofindDefaults = configs.deepCopy(autofind)
-
-local backup = {
-    enable = false,
-    playerName = "",
-    playerId = -1,
-    location = ""
-}
-local backupDefaults = configs.deepCopy(backup)
-
-local farmer = {
-    farming = false,
-    harvesting = false,
-    harvestingCount = 0
-}
-local farmerDefaults = configs.deepCopy(farmer)
-
-local wanted = {
-    wantedTypes = {"disconnected", "lawyer", "processed", "cleared"},
-    lawyer = true,
-    received = false,
-}
-local wantedDefaults = configs.deepCopy(wanted)
-
-local wantedRefreshCount = 0
-local last_wanted = 0
-
-local autoCapture = false
-local usingSprunk = false
-local currentRadio = 0
-local factionChargeReporter = nil
-local factionArrestReporter = nil
-
-local dialogs = {
+local dialogIds = {
     abCommand = {
         help = 22122,
         cmds = 22123,
@@ -1089,13 +978,15 @@ local dialogs = {
     }
 }
 
-local vehicles = {
-    populating = false,
-    spawning = false,
-    currentIndex = -1,
-    initialFetch = false
+local extraBadges = {
+    [clr_WHITE] = "No Badge",
+    [clr_TEAM_MED_COLOR] = "LSFMD",
+    [clr_TEAM_NEWS_COLOR] = "SANEWS",
+    [clr_DD] = "DD",
+    [clr_YELLOW] = "PB",
+    [clr_TWRED] = "MW",
+    [clr_ORANGE] = "Prisoner"
 }
-local vehiclesDefaults = configs.deepCopy(vehicles)
 
 local statusVehicleColors = {
     Stored = imguiRGBA["REALRED"],
@@ -1106,16 +997,66 @@ local statusVehicleColors = {
     Impounded = imguiRGBA["GREEN"]
 }
 
-local namesList = {}
-
-local family = {
-    pointColor = 0x8C0000FF,
-    pointAltColor = 0x8C000080,
-    skins = {},
-    enteredPoint = false,
-    preventHealTimer = false
+local turfNames = {
+    [0] = "East Beach",
+    [1] = "Las Colinas",
+    [2] = "Playa del Seville",
+    [3] = "Los Flores",
+    [4] = "East Los Santos East",
+    [5] = "East Los Santos West",
+    [6] = "Jefferson",
+    [7] = "Glen Park",
+    [8] = "Ganton",
+    [9] = "North Willowfield",
+    [10] = "South Willowfield",
+    [11] = "Idlewood",
+    [12] = "El Corona",
+    [13] = "Little Mexico",
+    [14] = "Commerce",
+    [15] = "Pershing Square",
+    [16] = "Verdant Bluffs",
+    [17] = "LSI Airport",
+    [18] = "Ocean Docks",
+    [19] = "Downtown Los Santos",
+    [20] = "Mulholland Intersection",
+    [21] = "Temple",
+    [22] = "Mulholland",
+    [23] = "Market",
+    [24] = "Vinewood",
+    [25] = "Marina",
+    [26] = "Verona Beach",
+    [27] = "Richman",
+    [28] = "Rodeo",
+    [29] = "Santa Maria Beach",
+    [30] = "Dillimore",
+    [31] = "Blueberry",
+    [32] = "Montgomery",
+    [33] = "Palomino Creek"
 }
-local familyDefaults = configs.deepCopy(family)
+
+local pointNames = {
+    [0] = "Fossil Fuel Company",
+    [1] = "Materials Pickup 1",
+    [2] = "Drug Factory",
+    [3] = "Materials Factory 1",
+    [4] = "Drug House",
+    [5] = "Materials Pickup 2",
+    [6] = "Crack Lab",
+    [7] = "Materials Factory 2",
+    [8] = "Auto Export Company",
+    [9] = "Materials Pickup 3",
+    [10] = "Sprunk Factory",
+    [11] = "Materials Factory 3"
+}
+
+local locationTypes = {}
+for id, name in pairs(turfNames) do
+    locationTypes[name] = "turf"
+end
+
+for id, name in pairs(pointNames) do
+    locationTypes[name] = "point"
+end
 
 local factionData = {
     LSPD = {
@@ -1200,24 +1141,7 @@ local factionData = {
     }
 }
 
-local factions = {
-    colors = {},
-    skins = {},
-    names = {},
-    ranks = {},
-    badges = {},
-    active = {}
-}
-
-local extraBadges = {
-    [clr_WHITE] = "No Badge",
-    [clr_TEAM_MED_COLOR] = "LSFMD",
-    [clr_TEAM_NEWS_COLOR] = "SANEWS",
-    [clr_DD] = "DD",
-    [clr_YELLOW] = "PB",
-    [clr_TWRED] = "MW",
-    [clr_ORANGE] = "Prisoner"
-}
+local factions = {colors = {}, skins = {}, names = {}, ranks = {}, badges = {}, active = {}, enteredTurf = false}
 
 for name, faction in pairs(factionData) do
     if faction.enabled then
@@ -1235,8 +1159,116 @@ for name, faction in pairs(factionData) do
     end
 end
 
+local gangZoneCount = #turfNames + #pointNames
+local gangZoneData = nil
+local gangZonePoolPtr = nil
+local radarTrace = nil
+local centerPlayerOnMap = false
+local turfAltColor = 0xAA3333AA
+
+local autoCapture = false
+local usingSprunk = false
+local currentRadio = 0
+local factionChargeReporter = nil
+local factionArrestReporter = nil
+
+function setDonorGuardTime(bool)
+    return bool and 6.0 or 12.0
+end
+
+local timers = {
+	Vest = {timer = setDonorGuardTime(false), last = 0, sentTime = 0, timeOut = 5.0},
+	Accept = {timer = 0.5, last = 0},
+	Heal = {timer = 13.0, last = 0},
+    Pot = {timer = 6.5, last = 0},
+    Crack = {timer = 6.5, last = 0},
+	Find = {timer = 20.0, last = 0, sentTime = 0, timeOut = 5.0},
+	Muted = {timer = 13.0, last = 0},
+	Binds = {timer = 0.1, last = {}},
+    Capture = {timer = 1.5, last = 0, sentTime = 0, timeOut = 5.0},
+    Sprunk = {timer = 0.2, last = 0},
+    Point = {timer = 180.0, last = 0},
+    AFK = {timer = 90.0, last = 0, sentTime = 0, timeOut = 5.0},
+    Pause = {timer = 2.5, last = 0}
+}
+local timersDefaults = configs.deepCopy(timers)
+
+local accepter = {
+	enable = false,
+	received = false,
+	playerName = "",
+	playerId = -1,
+    distance = 0,
+    price = 0,
+    thread = nil
+}
+local accepterDefaults = configs.deepCopy(accepter)
+
+local bodyguard = {
+    enable = true,
+	received = false,
+	playerName = "",
+	playerId = -1,
+    price = 0,
+    namesList = {}
+}
+local bodyguardDefaults = configs.deepCopy(bodyguard)
+
+local autofind ={
+	enable = false,
+    received = false,
+	playerName = "",
+	playerId = -1,
+    counter = 0,
+    location = ""
+}
+local autofindDefaults = configs.deepCopy(autofind)
+
+local backup = {
+    enable = false,
+    playerName = "",
+    playerId = -1,
+    location = ""
+}
+local backupDefaults = configs.deepCopy(backup)
+
+local farmer = {
+    farming = false,
+    harvesting = false,
+    harvestingCount = 0
+}
+local farmerDefaults = configs.deepCopy(farmer)
+
+local wanted = {
+    wantedTypes = {"disconnected", "lawyer", "processed", "cleared"},
+    lawyer = true,
+    listReceived = false,
+    lastUpdate = 0,
+    lastKeybindTime = 0,
+    keyBindDelay = 1.5
+}
+local wantedDefaults = configs.deepCopy(wanted)
+
+local vehicles = {
+    populating = false,
+    spawning = false,
+    currentIndex = -1,
+    initialFetch = false
+}
+local vehiclesDefaults = configs.deepCopy(vehicles)
+
+local family = {
+    pointColor = 0x8C0000FF,
+    pointAltColor = 0x8C000080,
+    skins = {},
+    enteredPoint = false,
+    enteredTurf = false,
+    preventHealTimer = false
+}
+local familyDefaults = configs.deepCopy(family)
+
+local maxLockerKits = 6
 local lockers = {
-    maxKits = 6,
     BlackMarket = {
         name = "Black Market",
         command = "/bm",
@@ -1318,13 +1350,6 @@ local lockers = {
     }
 }
 local lockersDefaults = configs.deepCopy(lockers)
-
-local lockerVars = {}
-for var, locker in pairs(lockers) do
-    if var ~= "maxKits" then
-        lockerVars[locker.name] = var
-    end
-end
 
 local myFonts = {}
 local dragState = {}
@@ -1480,7 +1505,7 @@ local menu = {
         window = new.bool(true),
     },
     FastMap = {
-        flags = imgui.WindowFlags.NoDecoration + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoScrollWithMouse,
+        flags = imgui.WindowFlags.NoDecoration + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoScrollWithMouse + imgui.WindowFlags.NoScrollbar,
         title = function() 
             return titleBar("Fast Map")
         end,
@@ -1543,52 +1568,26 @@ local mapIconTextures = {}
 
 local baseSize = 256
 local mapZoom = 2.0
+local targetZoom = mapZoom
 local minZoom = 0.525
 local maxZoom = 3.0
+
+-- Smooth zoom anchor variables
+local zooming = false
+local zoomAnchorWorldX, zoomAnchorWorldY = nil, nil
+local zoomAnchorCursorX, zoomAnchorCursorY = nil, nil
+
+function lerp(a, b, t)
+    return a + (b - a) * t
+end
 local raceCheckpoints = {}
 local mapMarkers = {}
 local mapIcons = {}
 local isMapRotating = false
 
-local targetZoom = mapZoom
-
 local isDragging = false
 local lastMouseX = 0
 local lastMouseY = 0
-
-local skinsUrls = {}
-for i = 0, 311 do
-    table.insert(skinsUrls, {
-        url = string.format("%sSkin_%d.png", Urls.skinsPath, i),
-        path = string.format("%sSkin_%d.png", Paths.skins, i),
-        replace = false,
-        index = i
-    })
-end
-
-local mapUrls = {}
-for i = 0, 143 do
-    table.insert(mapUrls, {
-        url = string.format("%smap_%d.png", Urls.mapsPath, i),
-        path = string.format("%smap_%d.png", Paths.maps, i),
-        replace = false,
-        index = i
-    })
-end
-
-local mapIconUrls = {}
-for i = 2, 63 do
-    table.insert(mapIconUrls, {
-        url = string.format("%sradar_%d.png", Urls.mapIconsPath, i),
-        path = string.format("%sradar_%d.png", Paths.mapIcons, i),
-        replace = false,
-        index = i
-    })
-end
-
-table.sort(skinsUrls, function(a, b) return tonumber(a.index) < tonumber(b.index) end)
-table.sort(mapUrls, function(a, b) return tonumber(a.index) < tonumber(b.index) end)
-table.sort(mapIconUrls, function(a, b) return tonumber(a.index) < tonumber(b.index) end)
 
 local changeKey = {}
 local keyEditors = {
@@ -1620,7 +1619,7 @@ local ignoreKeysMap = {
     Charges = {"List"}
 }
 
-for kitId = 1, lockers.maxKits do
+for kitId = 1, maxLockerKits do
     table.insert(ignoreKeysMap.Keybinds, "BlackMarket" .. kitId)
     table.insert(ignoreKeysMap.BlackMarket, "Kit" .. kitId)
     table.insert(ignoreKeysMap.Keybinds, "FactionLocker" .. kitId)
@@ -1660,6 +1659,55 @@ function saveAllConfigs()
     end
 
     mimtoasts.Show("All configurations saved successfully!", 1, 8)
+end
+
+function downloadSkinFiles()
+    downloadFilesFromURL(skinsUrls, true, function(result)
+        if result then
+            formattedAddChatMessage("All skins files were downloaded successfully!")
+            autobind.Settings.notifySkins = false
+
+            skinTextureIndex = 0
+            loadingInProgress = true
+        else
+            if not autobind.Settings.notifySkins then
+                formattedAddChatMessage("No skins files were needed to be downloaded.")
+                autobind.Settings.notifySkins = true
+            end
+        end
+    end)
+end
+
+function downloadMapFiles()
+    downloadFilesFromURL(mapUrls, true, function(result)
+        if result then
+            formattedAddChatMessage("All map tiles were downloaded successfully!")
+            autobind.Settings.notifyMaps = false
+
+            mapTextureIndex = 0
+            loadingInProgress = true
+        else
+            if not autobind.Settings.notifyMaps then
+                formattedAddChatMessage("No maps tiles were needed to be downloaded.")
+                autobind.Settings.notifyMaps = true
+            end
+        end
+    end)
+
+    downloadFilesFromURL(mapIconUrls, true, function(result)
+        if result then
+            formattedAddChatMessage("All map icons were downloaded successfully!")
+            autobind.Settings.notifyMapIcons = false
+
+            mapIconTextureIndex = 2
+            loadingInProgress = true
+        else
+            if not autobind.Settings.notifyMapIcons then
+                formattedAddChatMessage("No map icons were needed to be downloaded.")
+                autobind.Settings.notifyMapIcons = true
+            end
+        end
+    end)
 end
 
 -- C Definitions
@@ -1739,13 +1787,13 @@ local fetchOperations = {
         callback = function(decodedData)
             if decodedData then
                 autobind.AutoVest.names = decodedData
-                namesList = table.listToSet(autobind.AutoVest.names)
+                bodyguard.namesList = table.listToSet(autobind.AutoVest.names)
                 return true
             end
             return false
         end,
         fallback = function()
-            namesList = table.listToSet(autobind.AutoVest.names)
+            bodyguard.namesList = table.listToSet(autobind.AutoVest.names)
         end
     },
     --[[{
@@ -1908,14 +1956,15 @@ local initFunctions = {
     end,
     function()
         debugMessage("Initizaling Locker Key Functions", true, true)
-        for _, name in pairs(lockerVars) do
-            setLockerKeyFunctions(name, lockers[name].name, lockers[name].command, autobind[name].maxKits)
+        for name, value in pairs(lockers) do
+            setLockerKeyFunctions(name, value.name, value.command, autobind[name].maxKits)
         end
     end
 }
- 
+
+local initThread = nil
 function initializeFunctions()
-    lua_thread.create(function()
+    initThread = lua_thread.create(function()
         for index, func in ipairs(initFunctions) do
             local success, errorMsg = pcall(func)
             if not success then
@@ -1926,6 +1975,8 @@ function initializeFunctions()
 
         formattedAddChatMessage(("%s has initialized! {%06x}Type /%s or /ab help."):format(scriptVersion, clr_GREY, shortName))
         mimtoasts.Show(("%s has initialized!"):format(scriptVersion), 0, 8)
+        initThread:terminate()
+        initThread = nil
     end)
 end
 
@@ -1989,7 +2040,7 @@ function main()
             end
         end]]
 
-        for _, name in pairs(lockerVars) do
+        for name, value in pairs(lockers) do
             resetLockerProcessing(name, autobind[name].Locations)
         end
 
@@ -2034,7 +2085,7 @@ local modeTypes = {
 }
 
 function vestModeConditions(playerData)
-    if (autobind.AutoVest.everyone) or (autobind.AutoVest.useNames and namesList[playerData.playerName]) or (modeTypes[autobind.Settings.mode](playerData)) then
+    if (autobind.AutoVest.everyone) or (autobind.AutoVest.useNames and bodyguard.namesList[playerData.playerName]) or (modeTypes[autobind.Settings.mode](playerData)) then
         return true
     end
     return false
@@ -2210,20 +2261,26 @@ function resetLocker(name)
     lockers[name].obtainedItems = {}
 end
 
+local waittime = 1000
+local timer_resetLockerProcessing = 0
 function resetLockerProcessing(name, locations)
-    if lockers[name].isProcessing and not isPlayerInLocation(locations) then
+    if lockers[name].isProcessing and not isPlayerInLocation(locations) and timer_resetLockerProcessing < os.clock() then
         lockers[name].isProcessing = false
         formattedAddChatMessage(string.format("You left the %s area while getting items. You can retrieve items again.", lockers[name].name:lower()))
 
         if lockers[name].thread then
             lockers[name].thread:terminate()
+            lockers[name].thread = nil
         end
 
-        lua_thread.create(function()
-            wait(1000)
+        timer_resetLockerProcessing = os.clock()
+    elseif lockers[name].isProcessing and not isPlayerInLocation(locations) and timer_resetLockerProcessing < os.clock() then
+        if timer_resetLockerProcessing < os.clock() + waittime then
             lockers[name].isBindActive = false
-        end)
+            return true
+        end
     end
+    return false
 end
 
 function handleLocker(kitNumber, name, label, command)
@@ -2561,14 +2618,13 @@ function setLockerKeyFunctions(name, label, command, maxKits)
         if keyFunctions[name .. kitId] == nil then
             keyFunctions[name .. kitId] = function()
                 handleLocker(kitId, name, label, command)
-                print(kitId)
             end
         end
     end
 end
 
 function resetLockerKeyFunctions()
-    for kitId = 1, lockers.maxKits do
+    for kitId = 1, maxLockerKits do
         keyFunctions["BlackMarket" .. kitId] = nil
         keyFunctions["FactionLocker" .. kitId] = nil
     end
@@ -2616,7 +2672,7 @@ function createKeybinds()
 
                     timers.Binds.last[key] = currentTime
                     if key ~= "BikeBind" and key ~= "Reconnect" then
-                        lastKeybindTime = currentTime
+                        wanted.lastKeybindTime = currentTime
                     end
                     break  -- Stop after the first match
                 end
@@ -2647,6 +2703,8 @@ function createAutoCapture()
     ::skipAutoCapture::
 end
 
+local currentGangZone = -1
+
 function createGangZoneBounds()
     if autobind.Settings.mode == "Civilian" then
         goto skipGangZoneBounds
@@ -2668,22 +2726,43 @@ function createGangZoneBounds()
             
             if x >= min1 and x <= max1 and y >= min2 and y <= max2 then
                 if color == family.pointColor and coloralt == family.pointAltColor then
-                    debugMessage("Entered point", true, true)
-                    family.enteredPoint = true
-                    break
+                    if not family.enteredPoint then
+                        debugMessage("Entered point", true, true)
+                        family.enteredPoint = true
+                        currentGangZone = i
+                        break
+                    end
                 else
-                    --[[if coloralt == turfAltColor then
-                        debugMessage(string.format("Entered fashing turf %d", i), true, true)
-                    else
-                        debugMessage(string.format("Entered turf %d", i), true, true)
-                    end]]
+                    if not factions.enteredTurf then
+                        if coloralt == turfAltColor then
+                            debugMessage(string.format("Entered fashing turf %d", i), true, true)
+                        else
+                            debugMessage(string.format("Entered turf %d", i), true, true)
+                        end
+                        factions.enteredTurf = true
+                        currentGangZone = i
+                        break
+                    end
                 end
             else
-                if family.enteredPoint then
-                    debugMessage("Left point starting timer", true, true)
-                    timers.Point.last = os.clock()
-                    family.preventHealTimer = true
-                    family.enteredPoint = false
+                if color == family.pointColor and coloralt == family.pointAltColor and currentGangZone == i then
+                    if family.enteredPoint then
+                        debugMessage("Left point starting timer", true, true)
+                        family.enteredPoint = false
+                        currentGangZone = -1
+                        break
+                    end
+                else
+                    if factions.enteredTurf and currentGangZone == i then
+                        if coloralt == turfAltColor then
+                            debugMessage(string.format("Left fashing turf %d", i), true, true)
+                        else
+                            debugMessage(string.format("Left turf %d", i), true, true)
+                        end
+                        factions.enteredTurf = false
+                        currentGangZone = -1
+                        break
+                    end
                 end
             end
         end
@@ -2856,7 +2935,7 @@ end
 -- Define a table with dialog configurations
 local dialogConfigs = {
     {
-        id = dialogs.farmer.id,
+        id = dialogIds.farmer.id,
         onButton1 = function()
             if isCharInAnyCar(ped) or isCharSittingInAnyCar(ped) then
                 formattedAddChatMessage("You cannot close this dialog while in a vehicle.")
@@ -2872,7 +2951,7 @@ local dialogConfigs = {
         end
     },
     {
-        id = dialogs.farmer.id2,
+        id = dialogIds.farmer.id2,
         onButton1 = function()
             farmer.farming = false
             farmer.harvesting = false
@@ -2885,7 +2964,7 @@ local dialogConfigs = {
         end
     },
     {
-        id = dialogs.radio.id,
+        id = dialogIds.radio.id,
         onButton1 = function(list)
             if list ~= 12 then
                 formattedAddChatMessage(("You have selected radio station %d: %s - %s."):format(list, getRadioStationName(list), getRadioStationDesc(list)))
@@ -2916,7 +2995,7 @@ local dialogConfigs = {
         end
     },
     {
-        id = dialogs.weather.id,
+        id = dialogIds.weather.id,
         onButton1 = function(list)
             autobind.TimeAndWeather.weather = list
             if list >= 22 then
@@ -2971,7 +3050,7 @@ function createWantedCommand()
             mimtoasts.Show(string.format("Wanted list cleared. (You were paused for %s)", formatTimeSeconds(PausedLength)), 0, 8)
             PausedLength = 0
             clearWantedList()
-            last_wanted = currentTime - autobind.Wanted.Timer + 1
+            wanted.lastUpdate = currentTime - autobind.Wanted.Timer + 1
         end
     end
 
@@ -2979,7 +3058,7 @@ function createWantedCommand()
         goto skipWantedCommand
     end
 
-    if autobind.Wanted.Enabled and autobind.Wanted.Timer <= currentTime - last_wanted then
+    if autobind.Wanted.Enabled and autobind.Wanted.Timer <= currentTime - wanted.lastUpdate then
         if sampGetGamestate() ~= 3 then
             goto skipWantedTimer
         end
@@ -3005,13 +3084,12 @@ function createWantedCommand()
             goto skipWantedTimer
         end
 
-        if currentTime - lastKeybindTime < keyBindDelay then
+        if currentTime - wanted.lastKeybindTime < wanted.keyBindDelay then
             goto skipWantedTimer
         end
 
         sampSendChat("/wanted")
-        last_wanted = currentTime
-        wantedRefreshCount = wantedRefreshCount + 1
+        wanted.lastUpdate = currentTime
 
         ::skipWantedTimer::
     end
@@ -3478,7 +3556,6 @@ local clientCommands = {
                 return
             end
 
-            -- If no params are provided, just display usage and open /vst dialog
             if not params or params == "" then
                 if autobind.VehicleStorage.menu and (not autobind.VehicleStorage.chatInputText and not autobind.VehicleStorage.chatInput) then
                     menu.VehicleStorage.window[0] = not menu.VehicleStorage.window[0]
@@ -3488,22 +3565,20 @@ local clientCommands = {
                 formattedAddChatMessage(string.format("USAGE: /%s [slot id/partial vehicle name]", cmd))
                 return
             end
-    
-            local playerName = getCurrentPlayingPlayer()
-            if not playerName then
+
+            local playerName, playerId = updateCurrentPlayer(false)
+            if not playerName or not playerId then
                 formattedAddChatMessage("Current playing player not found!")
                 return
             end
     
-            -- Ensure the table exists
             autobind.VehicleStorage.Vehicles[playerName] = autobind.VehicleStorage.Vehicles[playerName] or {}
             local vehsForPlayer = autobind.VehicleStorage.Vehicles[playerName]
     
-            -- If no vehicles have been stored/fetched yet, re-populate
             if #vehsForPlayer == 0 then
                 formattedAddChatMessage("Your vehicles are not yet populated! Spawning selected vehicle if valid...")
                 vehicles.spawning = true
-                -- The user might have typed a slot ID or name; we still attempt to spawn an index if it's numeric
+
                 local possibleIndex = tonumber(params)
                 vehicles.currentIndex = (possibleIndex and possibleIndex > 0) and (possibleIndex - 1) or -1
                 sampSendChat("/vst")
@@ -3513,16 +3588,13 @@ local clientCommands = {
             if params ~= "inf" then
                 local parsedIndex = tonumber(params)
                 if parsedIndex then
-                    -- Validate input range
                     if parsedIndex < 1 or parsedIndex > 20 then
                         formattedAddChatMessage("Please pick a number between 1 and 20!")
                         return
                     end
         
-                    -- Convert user-friendly index to the internal (server) index
                     local serverIndex = parsedIndex - 1
         
-                    -- Check if that index is in the player's storage
                     local foundNumeric = false
                     for _, vehicleData in ipairs(vehsForPlayer) do
                         if vehicleData.id == serverIndex then
@@ -3712,7 +3784,7 @@ local clientCommands = {
                 end
 
                 local title = string.format("{%06x}%s{%06x} - Weather List", clr_ARES, shortName:upper(), clr_WHITE)
-                sampShowDialog(dialogs.weather.id, title, messages, "Select", "Close", 2)
+                sampShowDialog(dialogIds.weather.id, title, messages, "Select", "Close", 2)
             else
                 local weatherId = tonumber(params)
                 if weatherId and weatherId >= 0 and weatherId <= 50 then
@@ -3840,7 +3912,7 @@ local clientCommands = {
                 end
 
                 local title = string.format("{%06x}%s{%06x} - Radio List", clr_ARES, shortName:upper(), clr_WHITE)
-                sampShowDialog(dialogs.radio.id, title, messages, "Select", "Close", 2)
+                sampShowDialog(dialogIds.radio.id, title, messages, "Select", "Close", 2)
             else
                 local channel = tonumber(params)
                 if channel and channel >= 0 and channel <= 11 then
@@ -4004,7 +4076,7 @@ local autobindCommands = {
             end
 
             sampShowDialog(
-                dialogs.abCommand.help, 
+                dialogIds.abCommand.help, 
                 string.format("{%06x}%s{%06x} - Command Descriptions", clr_ARES, shortName:upper(), clr_WHITE),
                 dialogContent,
                 "Close", 
@@ -4069,7 +4141,7 @@ local autobindCommands = {
             end
 
             sampShowDialog(
-                dialogs.abCommand.cmds, 
+                dialogIds.abCommand.cmds, 
                 string.format("{%06x}%s{%06x} - Command Descriptions", clr_ARES, shortName:upper(), clr_WHITE), 
                 commandList, 
                 "Close", 
@@ -4120,7 +4192,7 @@ local autobindCommands = {
         end
 
         sampShowDialog(
-            dialogs.abCommand.showkeys, 
+            dialogIds.abCommand.showkeys, 
             string.format("{%06x}%s{%06x} - Show Keybinds", clr_ARES, shortName:upper(), clr_WHITE), 
             keybindsList, 
             "Close", 
@@ -4388,7 +4460,7 @@ local autobindCommands = {
         end
 
         sampShowDialog(
-            dialogs.abCommand.betatesters, 
+            dialogIds.abCommand.betatesters, 
             string.format("{%06x}%s{%06x} - Beta Testers", clr_ARES, shortName:upper(), clr_WHITE), 
             testers, 
             "Close", 
@@ -4488,12 +4560,11 @@ local messageHandlers = {
         color = clrRGBA["NEWS"],
         action = function(name)
             if name then
-                -- Set current player name and id
-                autobind.CurrentPlayer.name = name:gsub("%s+", "_")
-                autobind.CurrentPlayer.id = sampGetPlayerIdByNickname(autobind.CurrentPlayer.name)
-                debugMessage(string.format("%s %d", name:gsub("%s+", "_"), sampGetPlayerIdByNickname(autobind.CurrentPlayer.name)), true, true)
+                local playerName, playerId = updateCurrentPlayer(true)
+                if not playerName or not playerId then
+                    return
+                end
 
-                -- Reset vehicle storage status
                 lua_thread.create(function()
                     wait(0)
                     debugMessage("Starting initializeVehicleStorage", true, true)
@@ -5464,7 +5535,7 @@ local messageHandlers = {
             if autobind.Settings.autoFarm then
                 farmer.farming = true
             else
-                sampShowDialog(dialogs.farmer.id2, string.format("{%06x}%s{%06x} - Auto Farming", clr_ARES, shortName:upper(), clr_WHITE), "Do you want to enable auto farming?\nThis will automatically type /farm and /harvest for you.", "Close", "Enable", 0)
+                sampShowDialog(dialogIds.farmer.id2, string.format("{%06x}%s{%06x} - Auto Farming", clr_ARES, shortName:upper(), clr_WHITE), "Do you want to enable auto farming?\nThis will automatically type /farm and /harvest for you.", "Close", "Enable", 0)
             end
         end
     },
@@ -5523,7 +5594,7 @@ local messageHandlers = {
                     farmer.harvestingCount = 8
 
                     -- Close the dialog
-                    if sampGetCurrentDialogId() == dialogs.farmer.id then
+                    if sampGetCurrentDialogId() == dialogIds.farmer.id then
                         sampCloseCurrentDialogWithButton(1)
                     end
                 end)
@@ -5702,6 +5773,11 @@ local messageHandlers = {
         pattern = "^__________WANTED LIST__________$",
         color = clrRGBA["ORANGE"],
         action = function()
+            if not wanted.listReceived then
+                debugMessage("Wanted list received", true, true)
+                wanted.listReceived = true
+            end
+
             checkWantedList("update", nil, nil)
 
             if not autobind.Wanted.Enabled then
@@ -5739,11 +5815,6 @@ local messageHandlers = {
             if not autobind.Wanted.Enabled then
                 return
             end
-
-            if wantedRefreshCount >= 10 then
-                wantedRefreshCount = 0
-                configs.saveConfigWithErrorHandling(Files.wanted, autobind.Wanted)
-            end
             return false
         end
     },
@@ -5767,7 +5838,7 @@ local messageHandlers = {
         pattern = "^Your first aid kit has been stopped, because you were damaged by another player%.$",
         color = clrRGBA["WHITE"],
         action = function()
-            print("First aid kit stopped")
+            debugMessage("First aid kit stopped", true, true)
             setTimer(timers.Heal.timer, timers.Heal)
         end
     },
@@ -5775,7 +5846,11 @@ local messageHandlers = {
         pattern = "^HQ:%s*A barricade has been deployed by%s*(.-)%s*at%s*(.-)%s*%(Cade:%s*(%d+)%)%.$",
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(name, location, cade)
-            if getCurrentPlayingPlayer() == name:gsub(" ", "_") then
+            local playerName, playerId = updateCurrentPlayer(false)
+            if not playerName or not playerId then
+                return
+            end
+            if playerName == name:gsub(" ", "_") then
                 sampAddChatMessage(string.format("HQ: A cade has been deployed by %s at %s (Cade: %s)", name, location, cade), clr_TEAM_BLUE_COLOR)
                 sampAddChatMessage("You can remove a cade by typing /destroycade.", clr_YELLOW)
                 return false
@@ -5803,7 +5878,12 @@ local messageHandlers = {
         pattern = "^HQ:%s*A barricade has been destroyed by%s*(.-)%s*at%s*(.-)%.$",
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(name, location)
-            if getCurrentPlayingPlayer() == name:gsub(" ", "_") then
+            local playerName, playerId = updateCurrentPlayer(false)
+            if not playerName or not playerId then
+                return
+            end
+
+            if playerName == name:gsub(" ", "_") then
                 sampAddChatMessage(string.format("HQ: A cade has been destroyed by %s at %s", name, location), clr_TEAM_BLUE_COLOR)
                 return false
             end
@@ -5829,7 +5909,12 @@ local messageHandlers = {
         pattern = "^HQ:%s*A spike has been%s*(.-)%s*by%s*(.-)%s*at%s*(.-)%.$",
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(type, name, location)
-            if getCurrentPlayingPlayer() == name:gsub(" ", "_") then
+            local playerName, playerId = updateCurrentPlayer(false)
+            if not playerName or not playerId then
+                return
+            end
+
+            if playerName == name:gsub(" ", "_") then
                 sampAddChatMessage(string.format("HQ: A spike has been %s by %s at %s", type, name, location), clr_TEAM_BLUE_COLOR)
                 if type == "deployed" then
                     sampAddChatMessage("You can remove a spike by typing /destroyspike.", clr_YELLOW)
@@ -5862,7 +5947,12 @@ local messageHandlers = {
         color = clrRGBA["DEPTRADIO"],
         altColor = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(type, name)
-            if getCurrentPlayingPlayer() == name:gsub(" ", "_") then
+            local playerName, playerId = updateCurrentPlayer(false)
+            if not playerName or not playerId then
+                return
+            end
+
+            if playerName == name:gsub(" ", "_") then
                 return
             end
 
@@ -6182,7 +6272,7 @@ function sampev.onSendCommand(command)
 
     if command:match("^/wanted$") then
         local currentTime = os.clock()
-        if currentTime - lastKeybindTime < keyBindDelay then
+        if currentTime - wanted.lastKeybindTime < wanted.keyBindDelay then
             debugMessage("preventing wanted command, keybind delay", true, true)
             return false
         end
@@ -6198,7 +6288,6 @@ function sampev.onTogglePlayerSpectating(state)
     isPlayerSpectating = state
 end
 
--- Dynamically update the locations of the black market and faction locker
 function sampev.onCreate3DText(id, color, position, distance, testLOS, attachedPlayerId, attachedVehicleId, text)
     if text:match("Type /blackmarket to purchase items") or text:match("Type /dlocker to purchase items") then
         autobind.BlackMarket.Locations = autobind.BlackMarket.Locations or {}
@@ -6234,8 +6323,8 @@ function sampev.onShowDialog(id, style, title, button1, button2, text)
 
     if title:find("Vehicle storage") and style == 2 then
         if not vehicles.initialFetch then
-            local playerName = getCurrentPlayingPlayer()
-            if not playerName then
+            local playerName, playerId = updateCurrentPlayer(false)
+            if not playerName or not playerId then
                 formattedAddChatMessage("Current playing player not found!")
                 return
             end
@@ -6491,7 +6580,7 @@ function sampev.onSendMapMarker(position)
 end
 
 function sampev.onSetCheckpoint(position, radius)
-    print(position.x, position.y, position.z, radius)
+    --print(position.x, position.y, position.z, radius)
 end
 
 function sampev.onSetRaceCheckpoint(type, position, nextPosition, size)
@@ -6526,7 +6615,7 @@ local elements = {
         end,
         isVisible = function()
             return (bodyguard.playerName and bodyguard.playerName ~= "" and bodyguard.playerId and bodyguard.playerId ~= -1) or menu.Settings.window[0]
-        end,
+        end
     },
     OfferedFrom = {
         enable = function() return autobind.Elements.offeredFrom.enable end,
@@ -6542,7 +6631,7 @@ local elements = {
         end,
         isVisible = function()
             return (accepter.playerName and accepter.playerName ~= "" and accepter.playerId and accepter.playerId ~= -1) or menu.Settings.window[0]
-        end,
+        end
     },
     PedsCount = {
         enable = function() return autobind.Elements.PedsCount.enable end,
@@ -6558,7 +6647,7 @@ local elements = {
         end,
         isVisible = function()
             return true
-        end,
+        end
     },
     AutoFind = {
         enable = function() return autobind.Elements.AutoFind.enable end,
@@ -6576,7 +6665,7 @@ local elements = {
         end,
         isVisible = function()
             return (autofind.playerName and autofind.playerName ~= "" and autofind.playerId and autofind.playerId ~= -1 and autobind.Settings.autoFind) or menu.Settings.window[0]
-        end,
+        end
     },
     LastBackup = {
         enable = function() return autobind.Elements.LastBackup.enable end,
@@ -6592,7 +6681,7 @@ local elements = {
         end,
         isVisible = function()
             return (backup.playerName and backup.playerName ~= "" and backup.playerId and backup.playerId ~= -1) or menu.Settings.window[0]
-        end,
+        end
     },
     FactionBadge = {
         enable = function() return autobind.Elements.FactionBadge.enable end,
@@ -6613,7 +6702,7 @@ local elements = {
         end,
         isVisible = function()
             return true
-        end,
+        end
     }
 }
 
@@ -7003,8 +7092,8 @@ local sideMenuButtons = {
 
             resetLockerKeyFunctions()
 
-            for _, name in pairs(lockerVars) do
-                setLockerKeyFunctions(name, lockers[name].name, lockers[name].command, autobind[name].maxKits)
+            for name, value in pairs(lockers) do
+                setLockerKeyFunctions(name, value.name, value.command, autobind[name].maxKits)
             end
 
             vehicles.initialFetch = false
@@ -7026,11 +7115,11 @@ local sideMenuButtons = {
                 fetchJsonDataDirectlyFromURL(autobind.AutoVest.namesUrl, function(decodedData)
                     if decodedData then
                         autobind.AutoVest.names = decodedData
-                        namesList = table.listToSet(autobind.AutoVest.names)
+                        bodyguard.namesList = table.listToSet(autobind.AutoVest.names)
                     end
                 end)
             else
-                namesList = table.listToSet(autobind.AutoVest.names)
+                bodyguard.namesList = table.listToSet(autobind.AutoVest.names)
             end
 
             mimtoasts.Show("All configurations reset successfully!", 1, 8)
@@ -7241,7 +7330,7 @@ function(self)
                 end
 
                 if key == "Names" then
-                    autobind.AutoVest.names = table.setToList(namesList)
+                    autobind.AutoVest.names = table.setToList(bodyguard.namesList)
                 end
 
                 if key == "Skins" then
@@ -7283,7 +7372,7 @@ function(self)
                 end
 
                 if key == "Names" then
-                    autobind.AutoVest.names = table.setToList(namesList)
+                    autobind.AutoVest.names = table.setToList(bodyguard.namesList)
                 end
 
                 if key == "Skins" then
@@ -7392,10 +7481,10 @@ function(self)
         imgui.PopStyleVar(2)
     end
 
-    for label, name in pairs(lockerVars) do
+    for name, value in pairs(lockers) do
         if menu[name].window[0] then
             imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, imgui.ImVec2(0, 0))
-            renderLockerWindow(label, name)
+            renderLockerWindow(name, value.name)
             imgui.PopStyleVar(1)
         end
     end
@@ -7408,7 +7497,7 @@ function(self)
     end
 
     local wantedKey = "Wanted"
-    if menu[wantedKey].window[0] and autobind[wantedKey].Enabled and wanted.lawyer and activeCheck(false, false, true, false, true) and sampGetChatDisplayMode() > 0 and not isKeyDown(VK_F10) then
+    if menu[wantedKey].window[0] and autobind[wantedKey].Enabled and wanted.lawyer and activeCheck(false, false, true, false, true) and sampGetChatDisplayMode() > 0 and not isKeyDown(VK_F10) and wanted.listReceived then
         imgui.PushFont(fontData.font)
         local textLines = {}
         if autobind[wantedKey].List and #autobind[wantedKey].List > 0 then
@@ -7464,7 +7553,7 @@ function(self)
             end
 
             if autobind[wantedKey].ShowRefresh then
-                local timeRemaining = autobind[wantedKey].Timer - (os.clock() - last_wanted)
+                local timeRemaining = autobind[wantedKey].Timer - (os.clock() - wanted.lastUpdate)
                 if timeRemaining >= (autobind[wantedKey].Timer - 1) and timeRemaining <= autobind[wantedKey].Timer + 1 then
                     local icon = string.format("{%06x}%s", autobind[wantedKey].RefreshColor, getImGuiFontIcon("CHECK"))
                     local iconSize = imgui_funcs.calcTextSize(icon)
@@ -7501,8 +7590,8 @@ function(self)
 
         local vehText = {vehicle = {[0] = "Vehicle:"}, location = {[0] = "Location:"}, status = {[0] = "Status:"}, id = {[0] = "ID:"}}
 
-        local playerName = getCurrentPlayingPlayer()
-        if not playerName then
+        local playerName, playerId = updateCurrentPlayer(false)
+        if not playerName or not playerId then
             formattedAddChatMessage("Current playing player not found!")
             menu[vsKey].window[0] = false
             goto skipVehicleStorage
@@ -7600,7 +7689,7 @@ function(self)
                 centerPlayerOnMap = false
             end
 
-            if imgui.BeginChild("MapScrollRegion", imgui.ImVec2(0, 0), true, imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
+            if imgui.BeginChild("MapScrollRegion", imgui.ImVec2(menu[fastMapKey].size.x, menu[fastMapKey].size.y - 20), true, imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
                 if imgui.IsWindowHovered() then
                     local wheel = imgui.GetIO().MouseWheel
                     if wheel ~= 0 then
@@ -7608,21 +7697,33 @@ function(self)
                         local windowPos = imgui.GetWindowPos()
                         local scrollX = imgui.GetScrollX()
                         local scrollY = imgui.GetScrollY()
-                        
+                    
                         local cursorPosX = mousePos.x - windowPos.x + scrollX
                         local cursorPosY = mousePos.y - windowPos.y + scrollY
-                        
-                        local ratioX = cursorPosX / (baseSize * 12 * mapZoom)
-                        local ratioY = cursorPosY / (baseSize * 12 * mapZoom)
-
+                    
+                        -- Anchor world position under cursor and cursor offset (use current mapZoom!)
+                        zoomAnchorWorldX = cursorPosX / (baseSize * 12 * mapZoom)
+                        zoomAnchorWorldY = cursorPosY / (baseSize * 12 * mapZoom)
+                        zoomAnchorCursorX = mousePos.x - windowPos.x
+                        zoomAnchorCursorY = mousePos.y - windowPos.y
+                        zooming = true
+                    
                         local zoomDelta = wheel * 0.1
-                        mapZoom = math.max(minZoom, math.min(maxZoom, mapZoom + zoomDelta))
-                        
+                        targetZoom = math.max(minZoom, math.min(maxZoom, targetZoom + zoomDelta))
+                    end
+
+                    -- Smooth zoom and scroll animation
+                    if zooming then
+                        mapZoom = lerp(mapZoom, targetZoom, 0.5)
                         local newWidth = baseSize * 12 * mapZoom
-                        local newHeight = baseSize * 12 * mapZoom
-                        
-                        imgui.SetScrollX((ratioX * newWidth) - (mousePos.x - windowPos.x))
-                        imgui.SetScrollY((ratioY * newHeight) - (mousePos.y - windowPos.y))
+                        local newScrollX = (zoomAnchorWorldX * newWidth) - zoomAnchorCursorX
+                        local newScrollY = (zoomAnchorWorldY * newWidth) - zoomAnchorCursorY
+                        imgui.SetScrollX(newScrollX)
+                        imgui.SetScrollY(newScrollY)
+                        if math.abs(mapZoom - targetZoom) < 0.001 then
+                            mapZoom = targetZoom
+                            zooming = false
+                        end
                     end
             
                     if imgui.IsMouseDown(0) then
@@ -8168,7 +8269,7 @@ function renderNames(label)
                     autobind.AutoVest.names = decodedData
 
                     -- Convert list to set
-                    namesList = table.listToSet(autobind.AutoVest.names)
+                    bodyguard.namesList = table.listToSet(autobind.AutoVest.names)
                 end
             end)
         end
@@ -8185,7 +8286,7 @@ function renderNames(label)
         local itemCount = 0
 
         local sortedNames = {}
-        for name, _ in pairs(namesList) do
+        for name, _ in pairs(bodyguard.namesList) do
             table.insert(sortedNames, name)
         end
 
@@ -8196,14 +8297,14 @@ function renderNames(label)
             imgui.PushItemWidth(138)  -- Adjust the width of the input field
             local nick = new.char[128](name)
             if imgui.InputText('##Nickname'..name, nick, sizeof(nick), imgui.InputTextFlags.EnterReturnsTrue) then
-                namesList[name] = nil
-                namesList[u8:decode(str(nick))] = true
+                bodyguard.namesList[name] = nil
+                bodyguard.namesList[u8:decode(str(nick))] = true
             end
             imgui.PopItemWidth()
             imgui.SameLine()
             imgui.SetCursorPosX(imgui.GetCursorPosX() - 7)
             if imgui.Button("x##"..name) then
-                namesList[name] = nil
+                bodyguard.namesList[name] = nil
             end
                 
             itemCount = itemCount + 1
@@ -8218,13 +8319,13 @@ function renderNames(label)
             local counter = 1
 
             -- Check if the name already exists and append a number if necessary
-            while namesList[newName] do
+            while bodyguard.namesList[newName] do
                 newName = baseName .. tostring(counter)
                 counter = counter + 1
             end
 
             -- Add the new name to the set
-            namesList[newName] = true
+            bodyguard.namesList[newName] = true
         end
 
         imgui.PopFont()
@@ -8277,13 +8378,97 @@ function renderGuard()
     local mode = autobind.Settings.mode
     if mode == "Family" then
         imgui.SetCursorPos(imgui.ImVec2(10, 10))
+
         imgui.BeginGroup()
         imgui.PushFont(fontData.medium.font)
-        
-        imgui.Text("Guard Families:")
+
+        if imgui.Checkbox(string.format("Guard %s", autobind.AutoVest.guardFeatures and "Enabled" or "Disabled"), new.bool(autobind.AutoVest.guardFeatures)) then
+            autobind.AutoVest.guardFeatures = not autobind.AutoVest.guardFeatures
+        end
+        imgui_funcs.CustomTooltip("When this is disabled all features related to sending guard requests will be disabled.")
+        imgui.SameLine()
+        if imgui.Checkbox(string.format("Accept %s", autobind.AutoVest.acceptFeatures and "Enabled" or "Disabled"), new.bool(autobind.AutoVest.acceptFeatures)) then
+            autobind.AutoVest.acceptFeatures = not autobind.AutoVest.acceptFeatures
+        end
+        imgui_funcs.CustomTooltip("When this is disabled all features related to accepting vest requests will be disabled.")
+        imgui.EndGroup()
+
+        imgui.Text(string.format("Current Mode: %s", mode))
+        imgui_funcs.CustomTooltip(string.format("Mode is automatically detected but you can use /%s to switch the current mode.", clientCommands.changemode.cmd))
+        --[[imgui.SameLine()
+           
+        imgui.BeginGroup()
+        local factionColors = {}
+        for color, factionName in pairs(factions.badges) do
+            table.insert(factionColors, string.format("{%06x}%s", color, factionName))
+        end
+        imgui_funcs.TextColoredRGB(string.format("(%s{FFFFFF})", table.concat(factionColors, "{FFFFFF}, ")))
+        imgui.EndGroup()
+        imgui_funcs.CustomTooltip(string.format("Colors you are currently guarding [%s].", mode))]]
+
         imgui.Indent()
-        imgui.Text("Hello")
+
+        if imgui.Button("Skin List") then
+            menu.Skins.window[0] = not menu.Skins.window[0]
+        end
+        imgui.SameLine()
+        if imgui.Checkbox("Use Skins", new.bool(autobind.AutoVest.useSkins)) then
+            autobind.AutoVest.useSkins = not autobind.AutoVest.useSkins
+        end
+        imgui_funcs.CustomTooltip("Checks if the player has the skins listed below, otherwise it relies on color.")
+        imgui.SameLine() 
+        if imgui.Button("Name List") then
+            menu.Names.window[0] = not menu.Names.window[0]
+        end
+        imgui.SameLine()
+        imgui.BeginGroup()
+        if imgui.Checkbox("Use Names", new.bool(autobind.AutoVest.useNames)) then
+            autobind.AutoVest.useNames = not autobind.AutoVest.useNames
+        end
+        imgui_funcs.CustomTooltip("Checks if the player has the names listed below, otherwise it relies on skins.")
+        imgui.SameLine()
+        imgui.SetCursorPos(imgui.ImVec2(imgui.GetCursorPosX() - 7, imgui.GetCursorPosY() - 1))
+        imgui.Text("(?)")
+        imgui_funcs.CustomTooltip("Names are prioritized over colors and skins.")
+        imgui.EndGroup()
+        if imgui.Checkbox(string.format("Auto Send Guard (/%s)", clientCommands.autoguard.cmd), new.bool(autobind.AutoVest.autoGuard)) then
+            autobind.AutoVest.autoGuard = not autobind.AutoVest.autoGuard
+        end
+        imgui_funcs.CustomTooltip("Auto Send Guard will automatically send a guard request to the nearest player.")
+
+        imgui.SameLine()
+        
+        if imgui.Checkbox(string.format("Auto Accept Vest (/%s)", clientCommands.autovest.cmd), new.bool(accepter.enable)) then
+            accepter.enable = not accepter.enable
+        end
+        imgui_funcs.CustomTooltip("Accept Vest will automatically accept vest requests.")
+
+        if imgui.Checkbox(string.format("Diamond Donator (/%s)", clientCommands.ddmode.cmd), new.bool(autobind.AutoVest.donor)) then
+            autobind.AutoVest.donor = not autobind.AutoVest.donor
+            timers.Vest.timer = setDonorGuardTime(autobind.AutoVest.donor)
+        end
+        imgui_funcs.CustomTooltip("Enable for Diamond Donators. Uses /guardnear does not have armor/paused checks.")
+
+        imgui.SameLine()
+
+        if imgui.Checkbox(string.format("Allow Everyone (/%s)", clientCommands.vestall.cmd), new.bool(autobind.AutoVest.everyone)) then
+            autobind.AutoVest.everyone = not autobind.AutoVest.everyone
+        end
+        imgui_funcs.CustomTooltip("With this enabled, the vest will be applied to everyone on the server.")
+
         imgui.Unindent()
+
+        imgui.NewLine()
+
+        imgui.Text("Offered To:")
+        imgui.Indent()
+        createFontMenuElement("OfferedTo", "Vest To", autobind.Elements.offeredTo, false)
+        imgui.Unindent()
+        imgui.Text("Offered From:")
+        imgui.Indent()
+        createFontMenuElement("OfferedFrom", "Vest From", autobind.Elements.offeredFrom, false)
+        imgui.Unindent()
+
         imgui.PopFont()
         imgui.EndGroup()
     elseif mode == "Faction" then
@@ -8301,16 +8486,17 @@ function renderGuard()
             autobind.AutoVest.acceptFeatures = not autobind.AutoVest.acceptFeatures
         end
         imgui_funcs.CustomTooltip("When this is disabled all features related to accepting vest requests will be disabled.")
+        imgui.EndGroup()
 
         imgui.Text(string.format("Current Mode: %s", mode))
         imgui_funcs.CustomTooltip(string.format("Mode is automatically detected but you can use /%s to switch the current mode.", clientCommands.changemode.cmd))
         imgui.SameLine()
-            
+           
+        imgui.BeginGroup()
         local factionColors = {}
         for color, factionName in pairs(factions.badges) do
             table.insert(factionColors, string.format("{%06x}%s", color, factionName))
         end
-        imgui.BeginGroup()
         imgui_funcs.TextColoredRGB(string.format("(%s{FFFFFF})", table.concat(factionColors, "{FFFFFF}, ")))
         imgui.EndGroup()
         imgui_funcs.CustomTooltip("Colors you are currently guarding [Factions].")
@@ -8439,7 +8625,7 @@ function renderConfirm(label)
                 menu[label].update[0] = false
                 menu[label].window[0] = false
 
-                if autoReboot then
+                if autoReboot_Script then
                     script.load(workingDir .. "\\AutoReboot.lua")
                 end
             end
@@ -8616,18 +8802,10 @@ function renderFamilies()
 
     imgui.Text("Families:")
     imgui.Indent()
-    imgui.Text("Hello")
-    imgui.Unindent()
+    local mode = autobind.Settings.mode or "Family"
 
-    imgui.PopFont()
-    imgui.EndGroup()
-end
+    createRow(string.format('Auto Cap (/%s)', clientCommands.autocap.cmd), 'Auto Capture will automatically type /capturf every 1.5 seconds.', autoCapture, toggleAutoCapture, true)
 
---[[
-
-createRow(string.format('Auto Cap (/%s)', clientCommands.autocap.cmd), 'Auto Capture will automatically type /capturf every 1.5 seconds.', autoCapture, toggleAutoCapture, true)
-
-    local mode = autobind.Settings.mode
     createRow(string.format('Capturf at Signcheck (/%s)', clientCommands.capcheck.cmd), 'Capture (Turfs) will automatically type /capturf at signcheck time.', autobind[mode].turf, function()
         autobind[mode].turf = toggleBind("Capture (Turfs)", autobind[mode].turf)
         if mode == "Family" then
@@ -8648,7 +8826,12 @@ createRow(string.format('Auto Cap (/%s)', clientCommands.autocap.cmd), 'Auto Cap
         end, false)
     end
 
-]]
+
+    imgui.Unindent()
+
+    imgui.PopFont()
+    imgui.EndGroup()
+end
 
 function renderWanted()
     imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, imgui.ImVec2(8, 4))
@@ -9164,7 +9347,7 @@ function renderChargeMenu()
     imgui.PopFont()
 end
 
-function renderLockerWindow(label, name)
+function renderLockerWindow(name, label)
     setupWindowDraggingAndSize(name)
 
     local pageId = menu[name].pageId
@@ -9205,7 +9388,7 @@ function renderLockerWindow(label, name)
 
                     -- Create new kit
                     if imgui.Button("Add New Kit", imgui.ImVec2(82, 20)) then
-                        if autobind[name].maxKits < lockers.maxKits then
+                        if autobind[name].maxKits < maxLockerKits then
                             autobind[name].maxKits = autobind[name].maxKits + 1
                             autobind[name]["Kit" .. autobind[name].maxKits] = {1, 2, 10, 11}
 
@@ -9809,7 +9992,7 @@ function updateScript()
                     file:close()
 
                     if content then
-                        if autoReboot then
+                        if autoReboot_Script then
                             script.load(workingDir .. "\\AutoReboot.lua")
                         end
 
@@ -9824,55 +10007,6 @@ function updateScript()
         else
             formattedAddChatMessage("Update download failed! Please try again later.")
             autobind.Settings.updateInProgress = false
-        end
-    end)
-end
-
-function downloadSkinFiles()
-    downloadFilesFromURL(skinsUrls, true, function(result)
-        if result then
-            formattedAddChatMessage("All skins files were downloaded successfully!")
-            autobind.Settings.notifySkins = false
-
-            skinTextureIndex = 0
-            loadingInProgress = true
-        else
-            if not autobind.Settings.notifySkins then
-                formattedAddChatMessage("No skins files were needed to be downloaded.")
-                autobind.Settings.notifySkins = true
-            end
-        end
-    end)
-end
-
-function downloadMapFiles()
-    downloadFilesFromURL(mapUrls, true, function(result)
-        if result then
-            formattedAddChatMessage("All map tiles were downloaded successfully!")
-            autobind.Settings.notifyMaps = false
-
-            mapTextureIndex = 0
-            loadingInProgress = true
-        else
-            if not autobind.Settings.notifyMaps then
-                formattedAddChatMessage("No maps tiles were needed to be downloaded.")
-                autobind.Settings.notifyMaps = true
-            end
-        end
-    end)
-
-    downloadFilesFromURL(mapIconUrls, true, function(result)
-        if result then
-            formattedAddChatMessage("All map icons were downloaded successfully!")
-            autobind.Settings.notifyMapIcons = false
-
-            mapIconTextureIndex = 2
-            loadingInProgress = true
-        else
-            if not autobind.Settings.notifyMapIcons then
-                formattedAddChatMessage("No map icons were needed to be downloaded.")
-                autobind.Settings.notifyMapIcons = true
-            end
         end
     end)
 end
@@ -9894,7 +10028,7 @@ end
 
 function createFarmerDialog()
     local dialogText = "You have arrived at your designated farming spot.\nAuto-Typing /harvest to harvest some crops.\n\nWarning: Pressing disable will turn off auto farming."
-    sampShowDialog(dialogs.farmer.id, ("{%06x}%s{%06x} - Auto Farming"):format(clr_ARES, shortName:upper(), clr_WHITE), dialogText, "Close", "Disable", 0)
+    sampShowDialog(dialogIds.farmer.id, ("{%06x}%s{%06x} - Auto Farming"):format(clr_ARES, shortName:upper(), clr_WHITE), dialogText, "Close", "Disable", 0)
 end
 
 function formatWantedString(entry, allowPing, allowStars, fakePing)
@@ -9938,119 +10072,128 @@ function getEntryExpiryTime(entry)
     return 0.1
 end
 
-function correctKeyName(keyName)
-	return keyName:gsub("Left ", ""):gsub("Right ", ""):gsub("Context ", ""):gsub("Numpad", "Num")
-end
-
 function clearWantedList()
     if autobind.Wanted.List and #autobind.Wanted.List > 0 then
         autobind.Wanted.List = {}
     end
 end
 
+-- Helper function to create a new wanted entry
+local function createWantedEntry(name, id, charges, currentTime)
+    return {
+        name = name,
+        id = id,
+        charges = charges or 0,
+        timestamp = currentTime or os.clock(),
+        active = true,
+        lawyer = false,
+        disconnected = false,
+        processed = false,
+        cleared = false,
+        markedDeactivated = false,
+        updated = true
+    }
+end
+
+-- Helper function to update entry fields
+local function updateEntry(entry, updates)
+    for k, v in pairs(updates) do
+        entry[k] = v
+    end
+    return entry
+end
+
+-- Helper function to reset entry state
+local function resetEntry(entry, currentTime)
+    return updateEntry(entry, {
+        active = false,
+        lawyer = false,
+        disconnected = false,
+        processed = false,
+        cleared = false,
+        charges = 0,
+        timestamp = currentTime or os.clock(),
+        markedDeactivated = true,
+        updated = false
+    })
+end
+
 function updateWantedList(updateId, updateType, playerName, playerId, playerCharges)
     local currentTime = os.clock()
     local found = false
-    for entryId, entry in ipairs(autobind.Wanted.List) do
+    
+    for _, entry in ipairs(autobind.Wanted.List) do
         if entry.name == playerName then
             entry.id = playerId
-            if updateType == "add" then
-                if entry.charges < 6 then
-                    entry.charges = entry.charges + 1
-                end
-            elseif updateType == "set" then
-                if entry.charges ~= playerCharges then
-                    entry.charges = playerCharges
-                end
+            
+            if updateType == "add" and entry.charges < 6 then
+                entry.charges = entry.charges + 1
+            elseif updateType == "set" and entry.charges ~= playerCharges then
+                entry.charges = playerCharges
             end
-            entry.timestamp = currentTime
-            entry.active = true
-            entry.lawyer = false
-            entry.disconnected = false
-            entry.processed = false
-            entry.cleared = false
-            entry.markedDeactivated = false
-            entry.updated = true
+            
+            updateEntry(entry, {
+                timestamp = currentTime,
+                active = true,
+                lawyer = false,
+                disconnected = false,
+                processed = false,
+                cleared = false,
+                markedDeactivated = false,
+                updated = true
+            })
+            
             found = true
             break
         end
     end
+    
     if not found then
-        table.insert(autobind.Wanted.List, {
-            name = playerName,
-            id = playerId,
-            charges = playerCharges,
-            timestamp = currentTime,
-            active = true,
-            lawyer = false,
-            disconnected = false,
-            processed = false,
-            cleared = false,
-            markedDeactivated = false,
-            updated = true
-        })
-
+        local newEntry = createWantedEntry(playerName, playerId, playerCharges, currentTime)
+        table.insert(autobind.Wanted.List, newEntry)
+        
         table.sort(autobind.Wanted.List, function(a, b)
             return a.id > b.id
         end)
-
-        debugMessage(string.format("updateWantedList: ID: %s, Type: %s, Name: %s, ID: %s, Charges: %s, Found: %s", updateId, updateType, playerName, playerId, playerCharges, found), false, true)
     end
+    debugMessage(string.format("updateWantedList: ID: %s, Type: %s, Name: %s, ID: %s, Charges: %s, Found: %s", 
+        updateId, updateType, playerName, playerId, playerCharges, found), false, true)
 end
 
 function checkWantedList(updateType, playerName, playerId)
     local currentTime = os.clock()
-    for entryId, entry in ipairs(autobind.Wanted.List) do
-        if not sampIsPlayerConnected(entry.id) and updateType ~= "disconnected" and entry.active then
-            debugMessage(string.format("checkWantedList: %s (%d) is not connected, changing update type to disconnected (%s)", entry.name, entry.id, updateType), false, true)
-            updateType = "disconnected"
-        end
+    
+    for _, entry in ipairs(autobind.Wanted.List) do
+        --[[if not sampIsPlayerConnected(entry.id) and updateType ~= "disconnected" then
+            debugMessage(string.format("checkWantedList: %s (%d) is not connected, changing update type to disconnected (%s)", 
+                entry.name, entry.id, updateType), false, true)
+            checkWantedList("disconnected", entry.name, entry.id)
+        end]]
 
         if updateType == "cleared" or updateType == "processed" then
             if entry.name == playerName then
-                entry.active = false
-                entry.lawyer = false
-                entry.disconnected = false
-                entry.processed = updateType == "processed"
-                entry.cleared = updateType == "cleared"
-                entry.charges = 0
-                entry.timestamp = currentTime
-                entry.markedDeactivated = true
-                entry.updated = false
+                resetEntry(entry, currentTime)
+                entry.processed = (updateType == "processed")
+                entry.cleared = (updateType == "cleared")
                 debugMessage(string.format("checkWantedList: Type: %s, Name: %s", updateType, playerName), false, true)
                 break
             end
-        elseif updateType == "disconnected" then
-            if entry.id == playerId then
-                if entry.active and not entry.markedDeactivated then
-                    entry.active = false
-                    entry.lawyer = false
-                    entry.disconnected = true
-                    entry.processed = false
-                    entry.cleared = false
-                    entry.charges = 0
-                    entry.timestamp = currentTime
-                    entry.markedDeactivated = true
-                    entry.updated = false
-                    debugMessage(string.format("checkWantedList: Type: %s, ID: %s", updateType, playerId), false, true)
-                    break
-                end
+        elseif updateType == "disconnected" or not sampIsPlayerConnected(entry.id) then
+            if (entry.id == playerId or updateType == "update") and entry.active and not entry.markedDeactivated then
+                resetEntry(entry, currentTime)
+                entry.disconnected = true
+                debugMessage(string.format("checkWantedList: Type: %s, ID: %s", updateType, playerId), false, true)
+                break
             end
         elseif updateType == "update" then
             if not entry.updated then
                 if entry.active and not entry.markedDeactivated then
-                    entry.active = false
-                    if not entry.processed and not entry.cleared and not entry.disconnected then
-                        entry.lawyer = true
-                    end
-                    entry.charges = 0
-                    entry.timestamp = currentTime
-                    entry.markedDeactivated = true
+                    entry = resetEntry(entry, currentTime)
+                    entry.lawyer = not (entry.processed or entry.cleared or entry.disconnected)
                 elseif entry.active and entry.markedDeactivated then
                     entry.active = false
                 end
             end
-
             if entry.active then
                 entry.updated = false
             end
@@ -10066,8 +10209,8 @@ local function fetchVehicleStorage()
 end
 
 function initializeVehicleStorage()
-    local playerName = getCurrentPlayingPlayer()
-    if not playerName then
+    local playerName, playerId = updateCurrentPlayer(false)
+    if not playerName or not playerId then
         formattedAddChatMessage("Current playing player not found!")
         return
     end
@@ -10089,8 +10232,8 @@ function initializeVehicleStorage()
 end
 
 function resetVehicleStorage()
-    local playerName = getCurrentPlayingPlayer()
-    if not playerName then
+    local playerName, playerId = updateCurrentPlayer(false)
+    if not playerName or not playerId then
         formattedAddChatMessage("Current playing player not found!")
         return
     end
@@ -10100,7 +10243,12 @@ function resetVehicleStorage()
 end
 
 function updateVehicleStorage(status, vehName)
-    local playerName = autobind.CurrentPlayer.name
+    local playerName, playerId = updateCurrentPlayer(false)
+    if not playerName or not playerId then
+        formattedAddChatMessage("Current playing player not found!")
+        return
+    end
+
     if vehicles.currentIndex ~= -1 then
         if playerName and playerName ~= "" then
             local currentIndex = vehicles.currentIndex + 1
@@ -10134,29 +10282,27 @@ function findVehiclesByName(vehList, partialName)
     return results
 end
 
-function getCurrentPlayingPlayer()
-    local playerName = autobind.CurrentPlayer.name
-    if not playerName or playerName == "" then
-        local _, playerId = sampGetPlayerIdByCharHandle(ped)
-        if not playerId then
-            return nil
+function updateCurrentPlayer(force)
+    if force or (autobind.CurrentPlayer.name == "" or autobind.CurrentPlayer.id == -1) then
+        local result, playerId = sampGetPlayerIdByCharHandle(ped)
+        if not result then
+            return nil, nil
         end
-        playerName = sampGetPlayerNickname(playerId)
+        local nickname = sampGetPlayerNickname(playerId)
+        if nickname == "" then
+            return nil, nil
+        end
+        autobind.CurrentPlayer.name = nickname
+        autobind.CurrentPlayer.id = playerId
+        debugMessage(string.format("Current player updated: %s (%d)", nickname, playerId), true, true)
+        return nickname, playerId
+    else
+        return autobind.CurrentPlayer.name, autobind.CurrentPlayer.id
     end
-
-    return playerName
 end
 
-function debugMessage(message, showChat, showPrint)
-    if autobind.Settings.enableDebugMessages then
-        if showChat then
-            sampAddChatMessage(string.format("[AB] {%06x}%s", clr_WHITE, message), clr_GREEN)
-        end
-
-        if showPrint then
-            print(message)
-        end
-    end
+function correctKeyName(keyName)
+	return keyName:gsub("Left ", ""):gsub("Right ", ""):gsub("Context ", ""):gsub("Numpad", "Num")
 end
 
 function getKeybindKeys(bind)
