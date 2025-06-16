@@ -1,5 +1,5 @@
 local imgui_funcs = {}
-imgui_funcs._VERSION = '0.1.3'
+imgui_funcs._VERSION = '0.1.4'
 imgui_funcs.__index = imgui_funcs
 
 local tempOffset = {x = 0, y = 0}
@@ -166,6 +166,37 @@ function imgui_funcs.loadFontIcons(fileOrMemory, fontSize, min, max, fontdata)
 	else
 		imgui.GetIO().Fonts:AddFontFromMemoryCompressedBase85TTF(fontdata, fontSize, config, iconRanges)
 	end
+end
+
+function imgui_funcs.AnimProgressBar(label, int, int2, duration, size, color, color2)
+	local function bringFloatTo(from, to, start_time, duration)
+		local timer = os.clock() - start_time
+		if timer >= 0.00 and timer <= duration then; local count = timer / (duration / int2); return from + (count * (to - from) / int2),timer,false
+		end; return (timer > duration) and to or from,timer,true
+	end
+    if int > int2 then imgui.TextColored(imgui.ImVec4(1,0,0,0.7),'error func imgui.AnimProgressBar(*),int > 100') return end
+    if IMGUI_ANIM_PROGRESS_BAR == nil then IMGUI_ANIM_PROGRESS_BAR = {} end
+    if IMGUI_ANIM_PROGRESS_BAR ~= nil and IMGUI_ANIM_PROGRESS_BAR[label] == nil then
+        IMGUI_ANIM_PROGRESS_BAR[label] = {int = (int or 0),clock = 0}
+    end
+    local mf = math.floor
+    local p = IMGUI_ANIM_PROGRESS_BAR[label];
+    if (p['int']) ~= (int) then
+        if p.clock == 0 then; p.clock = os.clock(); end
+        local d = {bringFloatTo(p.int,int,p.clock,(duration or 2.25))}
+        if d[1] > int  then
+            if ((d[1])-0.01) < (int) then; p.clock = 0; p.int = mf(d[1]-0.01); end
+        elseif d[1] < int then
+            if ((d[1])+0.01) > (int) then; p.clock = 0; p.int = mf(d[1]+0.01); end
+        end
+        p.int = d[1];
+    end
+	local clr = imgui.Col
+    imgui.PushStyleColor(clr.Text, imgui.ImVec4(0,0,0,0))
+    imgui.PushStyleColor(clr.FrameBg, color) -- background color progress bar
+    imgui.PushStyleColor(clr.PlotHistogram, color2) -- fill color progress bar
+    imgui.ProgressBar(p.int / int2,size or imgui.ImVec2(-1,15))
+    imgui.PopStyleColor(3)
 end
 
 return imgui_funcs
