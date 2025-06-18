@@ -1,6 +1,6 @@
 script_name("autobind")
 script_description("Autobind is a collection of useful features and modifications")
-script_version("1.8.28b2")
+script_version("1.8.29")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 local resourceURL = "https://akacross.com/resource/"
@@ -567,6 +567,11 @@ for name, color in pairs(colors.list()) do
         imguiRGBA["ARESALT3"] = imgui.ImVec4(clrs.r, clrs.g, clrs.b, 0.4)
     end
 
+    if name == "REALGREEN" then
+        imguiRGBA["REALGREEN2"] = imgui.ImVec4(clrs.r, clrs.g, clrs.b, 0.5)
+        imguiRGBA["REALGREEN3"] = imgui.ImVec4(clrs.r, clrs.g, clrs.b, 0.4)
+    end
+
     imguiRGBA[name] = imgui.ImVec4(clrs.r, clrs.g, clrs.b, clrs.a)
 end
 
@@ -586,7 +591,7 @@ local PausedLength = 0
 local chargeList = nil
 local changelog = nil
 local betatesters = nil
-local functionsLoop_Callback = false
+local functionListeners_Callback = false
 local autoReboot_Script = false
 local resX, resY = getScreenResolution()
 
@@ -1452,7 +1457,7 @@ local menu = {
         flags = imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoTitleBar,
         title = function() return titleBar("Name Settings") end,
 		window = new.bool(false),
-        size = {x = 494, y = 154},
+        size = {x = 490, y = 175},
         pivot = {x = 0.5, y = 0.5},
         dragging = new.bool(true)
 	},
@@ -1460,9 +1465,10 @@ local menu = {
         flags = imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoTitleBar,
         title = function() return titleBar("Skins") end,
 		window = new.bool(false),
-        size = {x = 472, y = 395},
+        size = {x = 487, y = 435},
         pivot = {x = 0.5, y = 0.5},
 		selected = -1,
+        editingSkins = new.bool(false),
         dragging = new.bool(true)
 	},
 	BlackMarket = {
@@ -2051,7 +2057,7 @@ function main()
         cursorActive = sampIsCursorActive()
         chatInputActive = sampIsChatInputActive()
 
-        functionsLoop(function(success)
+        functionListeners(function(success)
             initializeFunctions()
         end)
     end
@@ -2074,7 +2080,7 @@ end
 
 local modeTypes = {
     Civilian = function(playerData)
-        return true
+        return family.skins[playerData.skinId] ~= nil -- Family skins are used for civilian mode
     end,
     Faction = function(playerData)
         return factions.colors[colors.changeAlpha(playerData.playerColor, 0)] and (not autobind.AutoVest.useSkins or factions.skins[playerData.skinId]) ~= nil
@@ -2261,26 +2267,20 @@ function resetLocker(name)
     lockers[name].obtainedItems = {}
 end
 
-local waittime = 1000
-local timer_resetLockerProcessing = 0
 function resetLockerProcessing(name, locations)
-    if lockers[name].isProcessing and not isPlayerInLocation(locations) and timer_resetLockerProcessing < os.clock() then
+    if lockers[name].isProcessing and not isPlayerInLocation(locations) then
         lockers[name].isProcessing = false
         formattedAddChatMessage(string.format("You left the %s area while getting items. You can retrieve items again.", lockers[name].name:lower()))
 
         if lockers[name].thread then
             lockers[name].thread:terminate()
-            lockers[name].thread = nil
         end
 
-        timer_resetLockerProcessing = os.clock()
-    elseif lockers[name].isProcessing and not isPlayerInLocation(locations) and timer_resetLockerProcessing < os.clock() then
-        if timer_resetLockerProcessing < os.clock() + waittime then
+        lua_thread.create(function()
+            wait(1000)
             lockers[name].isBindActive = false
-            return true
-        end
+        end)
     end
-    return false
 end
 
 function handleLocker(kitNumber, name, label, command)
@@ -3110,6 +3110,7 @@ local functionsToRun = {
         interval = 0.001,
         lastRun = os.clock(),
         enabled = true,
+        serverOnly = false,
         status = "idle",
         statusError = "Nothing to report"
     },
@@ -3122,6 +3123,7 @@ local functionsToRun = {
         interval = 0.001,
         lastRun = os.clock(),
         enabled = true,
+        serverOnly = true,
         status = "idle",
         statusError = "Nothing to report"
     },
@@ -3137,6 +3139,7 @@ local functionsToRun = {
         interval = 0.001,
         lastRun = os.clock(),
         enabled = true,
+        serverOnly = true,
         status = "idle",
         statusError = "Nothing to report"
     },
@@ -3147,6 +3150,7 @@ local functionsToRun = {
         interval = 0.1,
         lastRun = os.clock(),
         enabled = true,
+        serverOnly = false,
         status = "idle",
         statusError = "Nothing to report"
     },
@@ -3157,6 +3161,7 @@ local functionsToRun = {
         interval = 0.1,
         lastRun = os.clock(),
         enabled = true,
+        serverOnly = true,
         status = "idle",
         statusError = "Nothing to report"
     },
@@ -3164,9 +3169,10 @@ local functionsToRun = {
         id = 6,
         name = "GangZoneBounds",
         func = createGangZoneBounds,
-        interval = 1.5,
+        interval = 0.5,
         lastRun = os.clock(),
         enabled = true,
+        serverOnly = true,
         status = "idle",
         statusError = "Nothing to report"
     },
@@ -3177,6 +3183,7 @@ local functionsToRun = {
         interval = 0.1,
         lastRun = os.clock(),
         enabled = true,
+        serverOnly = true,
         status = "idle",
         statusError = "Nothing to report"
     },
@@ -3187,6 +3194,7 @@ local functionsToRun = {
         interval = 0.1,
         lastRun = os.clock(),
         enabled = true,
+        serverOnly = true,
         status = "idle",
         statusError = "Nothing to report"
     },
@@ -3197,6 +3205,7 @@ local functionsToRun = {
         interval = 0.001,
         lastRun = os.clock(),
         enabled = true,
+        serverOnly = false,
         status = "idle",
         statusError = "Nothing to report"
     },
@@ -3207,6 +3216,7 @@ local functionsToRun = {
         interval = 0.5,
         lastRun = os.clock(),
         enabled = true,
+        serverOnly = false,
         status = "idle",
         statusError = "Nothing to report"
     },
@@ -3217,20 +3227,21 @@ local functionsToRun = {
         interval = 0.3,
         lastRun = os.clock(),
         enabled = true,
+        serverOnly = false,
         status = "idle",
         statusError = "Nothing to report"
     }
 }
 
 local restartDelay = 5.0
-function functionsLoop(onFunctionsStatus)
+function functionListeners(onFunctionsStatus)
     if not isGameFocused then
-        goto skipFunctionsLoop
+        goto skipFunctionListeners
     end
 
     local currentTime = os.clock()
     for _, item in ipairs(functionsToRun) do
-        if item.enabled and (currentTime - item.lastRun >= item.interval) then
+        if item.enabled and (item.serverOnly and sampGetGamestate() == 3 or not item.serverOnly) and (currentTime - item.lastRun >= item.interval) then
             local success, err = pcall(item.func)
             if not success then
                 print(string.format("Error in %s function: %s", item.name, err))
@@ -3256,7 +3267,7 @@ function functionsLoop(onFunctionsStatus)
         end
     end
 
-    if onFunctionsStatus and not functionsLoop_Callback then
+    if onFunctionsStatus and not functionListeners_Callback then
         local success = {}
         for _, item in ipairs(functionsToRun) do
             if item.status == "running" or item.status == "idle" or item.status == "restarted" then
@@ -3266,10 +3277,10 @@ function functionsLoop(onFunctionsStatus)
             end
         end
         onFunctionsStatus(success)
-        functionsLoop_Callback = true
+        functionListeners_Callback = true
     end
 
-    ::skipFunctionsLoop::
+    ::skipFunctionListeners::
 end
 
 local functionManager = {}
@@ -6864,8 +6875,11 @@ imgui.OnInitialize(function()
     apply_custom_style(colors.convertColor(clr_ARES, true, false, false))
 end)
 
+local delay = 0.01 -- seconds (adjust as needed)
+local lastTextureLoadTime = os.clock()
+
 function loadTextures()
-    for i = 1, 1 do
+    if os.clock() - lastTextureLoadTime > delay then
         if skinTextureIndex <= 311 then
             if skinTextures[skinTextureIndex] == nil then
                 local skinPath = string.format("%sSkin_%d.png", Paths.skins, skinTextureIndex)
@@ -6874,6 +6888,8 @@ function loadTextures()
                 end
             end
             skinTextureIndex = skinTextureIndex + 1
+            lastTextureLoadTime = os.clock()
+            return true
         end
 
         if skinTextureIndex > 311 and mapTextureIndex <= 143 then
@@ -6884,6 +6900,8 @@ function loadTextures()
                 end
             end
             mapTextureIndex = mapTextureIndex + 1
+            lastTextureLoadTime = os.clock()
+            return true
         end
 
         if skinTextureIndex > 311 and mapTextureIndex > 143 and mapIconTextureIndex <= 63 then
@@ -6894,6 +6912,8 @@ function loadTextures()
                 end
             end
             mapIconTextureIndex = mapIconTextureIndex + 1
+            lastTextureLoadTime = os.clock()
+            return true
         end
 
         if skinTextureIndex > 311 and mapTextureIndex > 143 and mapIconTextureIndex > 63 then
@@ -8017,10 +8037,15 @@ function renderMainSettings(label)
     if imgui.BeginChild("##PageRenders", child_size_pages, false) then
         for _, button in ipairs(topMenuButtons) do
             if button.id == menu[label].pageId and button.render then
+                imgui.SetCursorPos(imgui.ImVec2(10, 10))
+                imgui.PushFont(fontData.medium.font)
+                imgui.BeginGroup()
                 local success, err = pcall(button.render)
                 if not success then
                     print("Error in render page function: " .. err)
                 end
+                imgui.EndGroup()
+                imgui.PopFont()
                 break
             end
         end
@@ -8028,14 +8053,18 @@ function renderMainSettings(label)
     imgui.EndChild()
 
     imgui.SetCursorPos(imgui.ImVec2(80, 385))
-    imgui.PushFont(fontData.medium.font)
     if imgui.BeginChild("##BottomSettings", child_size_bottom, false) then
-        imgui.SetCursorPos(imgui.ImVec2(0, 2))
-        if imgui.Button(getImGuiFontIcon("KEYBOARD") .. " Charges [WIP]") then
-            menu.Charges.window[0] = not menu.Charges.window[0]
+        imgui.PushFont(fontData.medium.font)
+        if imgui.Button(autobind.Settings.mode or "N/A") then
+            if autobind.Settings.mode == "Civilian" then
+                autobind.Settings.mode = "Faction"
+            elseif autobind.Settings.mode == "Faction" then
+                autobind.Settings.mode = "Family"
+            elseif autobind.Settings.mode == "Family" then
+                autobind.Settings.mode = "Civilian"
+            end
         end
-        imgui_funcs.CustomTooltip("Opens charges settings.")
-        imgui_funcs.CustomTooltip(string.format("You can also use {%06x}'/%s charges'{%06x} to open this menu.", clr_GREY, shortName, clr_WHITE))
+        imgui_funcs.CustomTooltip("Changes the mode of autobind")
 
         imgui.SameLine()
         if imgui.Button(getImGuiFontIcon("SHOPPING_CART") .. " BMS") then
@@ -8051,165 +8080,29 @@ function renderMainSettings(label)
             end
             imgui_funcs.CustomTooltip("Opens faction locker settings.")
             imgui_funcs.CustomTooltip(string.format("You can also use {%06x}'/%s locker'{%06x} to open this menu.", clr_GREY, shortName, clr_WHITE))
-        end
 
-        imgui.PushFont(fontData.medium.font)
-        imgui.SameLine()
-        imgui.Text(autobind.Settings.mode or "N/A")
+            imgui.SameLine()
+            if imgui.Button(getImGuiFontIcon("KEYBOARD") .. " Charges [WIP]") then
+                menu.Charges.window[0] = not menu.Charges.window[0]
+            end
+            imgui_funcs.CustomTooltip("Opens charges settings.")
+            imgui_funcs.CustomTooltip(string.format("You can also use {%06x}'/%s charges'{%06x} to open this menu.", clr_GREY, shortName, clr_WHITE))
+        end
         imgui.PopFont()
     end
     imgui.EndChild()
-    imgui.PopFont()
 end
 
 function renderSkins(label)
-    imgui.SetCursorPos(imgui.ImVec2(8, 38))
-
     local columns = 8
     local imageSize = imgui.ImVec2(50, 80)
     local spacing = 10.0
 
-    if autobind.Settings.mode == "Family" then
-        imgui.PushFont(fontData.medium.font)
-
-        imgui.PushItemWidth(326)
-        local url = new.char[128](autobind.AutoVest.skinsUrl)
-        if imgui.InputText('##skins_url', url, sizeof(url)) then
-            autobind.AutoVest.skinsUrl = u8:decode(str(url))
-        end
-        imgui_funcs.CustomTooltip(string.format('URL to fetch skins from, must be a JSON array of skin IDs,\n%s "%s"', getImGuiFontIcon("LINK"), autobind.AutoVest.skinsUrl))
-        imgui.SameLine()
-        imgui.PopItemWidth()
-        if imgui.Button("Fetch") then
-            fetchJsonDataDirectlyFromURL(autobind.AutoVest.skinsUrl, function(decodedData)
-                autobind.AutoVest.skins = decodedData
-
-                -- Convert list to set
-                family.skins = table.listToSet(autobind.AutoVest.skins)
-            end)
-        end
-        imgui_funcs.CustomTooltip("Fetches skins from provided URL")
-        imgui.SameLine()
-        if imgui.Checkbox("Auto Fetch", new.bool(autobind.AutoVest.autoFetchSkins)) then
-            autobind.AutoVest.autoFetchSkins = not autobind.AutoVest.autoFetchSkins
-        end
-        imgui_funcs.CustomTooltip("Fetch skins at startup")
-
-        imgui.PopFont()
-
-        local startPos = imgui.GetCursorPos()
-        local index = drawSkinImages(family.skins, columns, imageSize, spacing, startPos)
-
-        local column = index % columns
-        local row = math.floor(index / columns)
-        local posX = startPos.x + column * (imageSize.x + spacing)
-        local posY = startPos.y + row * (imageSize.y + spacing / 4)
-
-        imgui.SetCursorPos(imgui.ImVec2(posX, posY))
-        if imgui.Button(" Edit\nSkins", imageSize) then
-            menu.Skins.window[0] = not menu.Skins.window[0]
-        end
-
-        local storedSkins = {}
-        for skinId, _ in pairs(family.skins) do
-            table.insert(storedSkins, skinId)
-        end
-
-        table.sort(storedSkins)
-
-        -- Create a string of selected skin IDs
-        local selectedSkinsText = table.concat(storedSkins, ",")
-
-        imgui.PushFont(fontData.medium.font)
-
-        -- Display read-only input field with selected skins
-        imgui.PushItemWidth(500)
-        local buffer = new.char[256](selectedSkinsText)
-        imgui.InputText("##selected_skins", buffer, sizeof(buffer), imgui.InputTextFlags.ReadOnly)
-        imgui.PopItemWidth()
-        imgui_funcs.CustomTooltip("Select skins to use for your family")
-
-        imgui.SameLine()
-        if imgui.Button(getImGuiFontIcon("COPY")) then
-            setClipboardText(selectedSkinsText)
-        end
-        imgui_funcs.CustomTooltip("Copy selected skin IDs to clipboard")
-
-        imgui.PopFont()
-
-        -- Begin a child window for scrolling
-        if imgui.BeginChild("SkinList", imgui.ImVec2(538, 358), false) then
-            imgui.SetCursorPos(imgui.ImVec2(8, 2))
-            imgui.BeginGroup()
-            for skinId = 0, 311 do
-                if (skinId % 8) ~= 0 then
-                    imgui.SameLine()
-                end
-
-                -- Check if the skin is selected
-                local isSelected = family.skins[skinId] == true
-
-                -- Highlight the selected skin
-                if isSelected then
-                    imgui.PushStyleColor(imgui.Col.Button, imguiRGBA["REALGREEN"]) -- Green highlight
-                end
-
-                if imgui.ImageButton(skinTextures[skinId], imgui.ImVec2(50, 80)) then
-                    if isSelected then
-                        family.skins[skinId] = nil -- Remove entry if deselected
-                    else
-                        family.skins[skinId] = true -- Add entry if selected
-                    end
-                end
-
-                if isSelected then
-                    imgui.PopStyleColor()
-                end
-
-                imgui_funcs.CustomTooltip("Skin " .. skinId)
-            end
-            imgui.EndGroup()
-        end
-        imgui.EndChild()
-    elseif autobind.Settings.mode == "Faction" then
-        local storedSkins = {}
-        for skinId, _ in pairs(factions.skins) do
-            table.insert(storedSkins, skinId)
-        end
-
-        table.sort(storedSkins)
-
-        imgui.SetCursorPos(imgui.ImVec2(0, 30))
-        if imgui.BeginChild("SkinList", imgui.ImVec2(menu[label].size.x, menu[label].size.y - 30), true) then
-            imgui.SetCursorPos(imgui.ImVec2(5, 5))
-            imgui.BeginGroup()
-            for index, skinId in ipairs(storedSkins) do
-                local isSelected = factions.skins[skinId] == true
-                if isSelected then
-                    if index % 7 ~= 1 then
-                        imgui.SameLine()
-                    end
-
-                    imgui.ImageButton(skinTextures[skinId], imgui.ImVec2(50, 80))
-                    imgui_funcs.CustomTooltip("Skin " .. skinId)
-                end
-            end
-            imgui.EndGroup()
-        end
-        imgui.EndChild()
-    end
-end
-
-    --[[function renderSkins()
-        imgui.SetCursorPos(imgui.ImVec2(10, 1))
-        imgui.BeginGroup()
-        local columns = 8
-        local imageSize = imgui.ImVec2(50, 80)
-        local spacing = 10.0
-        
-        if autobind.Settings.mode == "Family" then
+    if autobind.Settings.mode == "Family" or autobind.Settings.mode == "Civilian" then
+        if not menu.Skins.editingSkins[0] then
+            imgui.SetCursorPos(imgui.ImVec2(8, 38))
             imgui.PushFont(fontData.medium.font)
-    
+
             imgui.PushItemWidth(326)
             local url = new.char[128](autobind.AutoVest.skinsUrl)
             if imgui.InputText('##skins_url', url, sizeof(url)) then
@@ -8221,8 +8114,6 @@ end
             if imgui.Button("Fetch") then
                 fetchJsonDataDirectlyFromURL(autobind.AutoVest.skinsUrl, function(decodedData)
                     autobind.AutoVest.skins = decodedData
-    
-                    -- Convert list to set
                     family.skins = table.listToSet(autobind.AutoVest.skins)
                 end)
             end
@@ -8232,69 +8123,174 @@ end
                 autobind.AutoVest.autoFetchSkins = not autobind.AutoVest.autoFetchSkins
             end
             imgui_funcs.CustomTooltip("Fetch skins at startup")
-    
+
+            local storedSkins = {}
+            for skinId, _ in pairs(family.skins) do
+                table.insert(storedSkins, skinId)
+            end
+            table.sort(storedSkins)
+            local selectedSkinsText = table.concat(storedSkins, ",")
+
+            imgui.SetCursorPosX(8)
+            imgui.PushItemWidth(menu[label].size.x - 43)
+            local buffer = new.char[256](selectedSkinsText)
+            imgui.InputText("##selected_skins", buffer, sizeof(buffer), imgui.InputTextFlags.ReadOnly)
+            imgui.PopItemWidth()
+            imgui_funcs.CustomTooltip("Select skins to use for your family")
+
+            imgui.SameLine()
+            if imgui.Button(getImGuiFontIcon("COPY")) then
+                setClipboardText(selectedSkinsText)
+            end
+            imgui_funcs.CustomTooltip("Copy selected skin IDs to clipboard")
+
             imgui.PopFont()
-    
+
+            imgui.SetCursorPosX(4)
+            local getCursorPos = imgui.GetCursorPos()
+            if imgui.BeginChild("mainSkinList", imgui.ImVec2(menu[label].size.x - 8, menu[label].size.y - getCursorPos.y - 4), false) then
+                local index = 0
+                local startPos = imgui.GetCursorPos()
+                for skinId, _ in pairs(family.skins) do
+                    local column = index % columns
+                    local row = math.floor(index / columns)
+                    local posX = startPos.x + column * (imageSize.x + spacing)
+                    local posY = startPos.y + row * (imageSize.y + (spacing / 4) + 5)
+                    imgui.SetCursorPos(imgui.ImVec2(posX, posY))
+                    imgui.ImageButton(skinTextures[skinId], imageSize)
+                    imgui_funcs.CustomTooltip("Skin " .. skinId)
+                    index = index + 1
+                end
+                
+                local column = index % columns
+                local row = math.floor(index / columns)
+                local posX = startPos.x + column * (imageSize.x + spacing)
+                local posY = startPos.y + row * (imageSize.y + (spacing / 4) + 5)
+                imgui.SetCursorPos(imgui.ImVec2(posX, posY))
+                if imgui.Button(" Edit\nSkins", imgui.ImVec2(imageSize.x + spacing - 2, imageSize.y + (spacing / 4) + 3.5)) then
+                    menu.Skins.editingSkins[0] = not menu.Skins.editingSkins[0]
+                end
+            end
+            imgui.EndChild()
+        else
+            imgui.SetCursorPos(imgui.ImVec2(0, 30))
+            if imgui.BeginChild("SkinList", imgui.ImVec2(menu[label].size.x, menu[label].size.y - 30), true) then
+                imgui.SetCursorPos(imgui.ImVec2(0, 0))
+                if imgui.BeginChild("ReturnButton", imgui.ImVec2(20, 20), true) then
+                    if imgui.Button(getImGuiFontIcon("ARROW_LEFT")) then
+                        menu.Skins.editingSkins[0] = not menu.Skins.editingSkins[0]
+                    end
+                    imgui_funcs.CustomTooltip("Return to the main menu")
+                end
+                imgui.EndChild()
+
+                imgui.SetCursorPos(imgui.ImVec2(0, 0))
+                local startPos = imgui.GetCursorPos()
+                for skinId = 0, 311 do
+                    local column = skinId % columns
+                    local row = math.floor(skinId / columns)
+                    local posX = startPos.x + column * (imageSize.x + spacing)
+                    local posY = startPos.y + row * (imageSize.y + (spacing / 4) + 5)
+                    
+                    imgui.SetCursorPos(imgui.ImVec2(posX, posY))
+
+                    local isSelected = family.skins[skinId] == true
+                    if isSelected then
+                        imgui.PushStyleColor(imgui.Col.Button, imguiRGBA["REALGREEN2"])
+                        imgui.PushStyleColor(imgui.Col.ButtonHovered, imguiRGBA["REALGREEN3"])
+                        imgui.PushStyleColor(imgui.Col.ButtonActive, imguiRGBA["REALGREEN"])
+                    end
+
+                    if imgui.ImageButton(skinTextures[skinId], imageSize) then
+                        if isSelected then
+                            family.skins[skinId] = nil
+                        else
+                            family.skins[skinId] = true
+                        end
+                    end
+
+                    if isSelected then
+                        imgui.PopStyleColor(3)
+                    end
+
+                    imgui_funcs.CustomTooltip("Skin " .. skinId)
+                end
+            end
+            imgui.EndChild()
+        end
+    elseif autobind.Settings.mode == "Faction" then
+        local storedSkins = {}
+        for skinId, _ in pairs(factions.skins) do
+            table.insert(storedSkins, skinId)
+        end
+        table.sort(storedSkins)
+
+        imgui.SetCursorPos(imgui.ImVec2(0, 30))
+        if imgui.BeginChild("SkinList", imgui.ImVec2(menu[label].size.x, menu[label].size.y - 30), true) then
             local startPos = imgui.GetCursorPos()
-            local index = drawSkinImages(family.skins, columns, imageSize, spacing, startPos)
-    
-            local column = index % columns
-            local row = math.floor(index / columns)
-            local posX = startPos.x + column * (imageSize.x + spacing)
-            local posY = startPos.y + row * (imageSize.y + spacing / 4)
-    
-            imgui.SetCursorPos(imgui.ImVec2(posX, posY))
-            if imgui.Button(" Edit\nSkins", imageSize) then
-                menu.Skins.window[0] = not menu.Skins.window[0]
+            for index, skinId in ipairs(storedSkins) do
+                local isSelected = factions.skins[skinId] == true
+                if isSelected then
+                    local column = (index - 1) % columns
+                    local row = math.floor((index - 1) / columns)
+                    local posX = startPos.x + column * (imageSize.x + spacing)
+                    local posY = startPos.y + row * (imageSize.y + (spacing / 4) + 5)
+                    
+                    imgui.SetCursorPos(imgui.ImVec2(posX, posY))
+
+                    imgui.ImageButton(skinTextures[skinId], imgui.ImVec2(50, 80))
+                    imgui_funcs.CustomTooltip("Skin " .. skinId)
+                end
             end
         end
-        imgui.EndGroup()
-    end]]
+        imgui.EndChild()
+    end
+end
 
 function renderNames(label)
-    imgui.SetCursorPos(imgui.ImVec2(10, 38))
-    if imgui.BeginChild("##names", imgui.ImVec2(menu[label].size.x - 10, menu[label].size.y - 38), false) then
+    imgui.SetCursorPos(imgui.ImVec2(8, 38))
 
-        imgui.PushItemWidth(326)
-        local url = new.char[128](autobind.AutoVest.namesUrl)
-        if imgui.InputText('##names_url', url, sizeof(url)) then
-            autobind.AutoVest.namesUrl = u8:decode(str(url))
-        end
-        imgui_funcs.CustomTooltip(string.format('%s (%s)', getImGuiFontIcon("LINK"), autobind.AutoVest.namesUrl))
-        imgui.SameLine()
-        imgui.PopItemWidth()
-        if imgui.Button("Fetch") then
-            fetchJsonDataDirectlyFromURL(autobind.AutoVest.namesUrl, function(decodedData)
-                if decodedData then
-                    autobind.AutoVest.names = decodedData
+    imgui.PushFont(fontData.medium.font)
+    imgui.PushItemWidth(326)
+    local url = new.char[128](autobind.AutoVest.namesUrl)
+    if imgui.InputText('##names_url', url, sizeof(url)) then
+        autobind.AutoVest.namesUrl = u8:decode(str(url))
+    end
+    imgui_funcs.CustomTooltip(string.format('%s (%s)', getImGuiFontIcon("LINK"), autobind.AutoVest.namesUrl))
+    imgui.SameLine()
+    imgui.PopItemWidth()
+    if imgui.Button("Fetch") then
+        fetchJsonDataDirectlyFromURL(autobind.AutoVest.namesUrl, function(decodedData)
+            if decodedData then
+                autobind.AutoVest.names = decodedData
+                bodyguard.namesList = table.listToSet(autobind.AutoVest.names)
+            end
+        end)
+    end
+    imgui_funcs.CustomTooltip("URL to fetch names must be a JSON formatted array of names.")
+    imgui.SameLine()
+    if imgui.Checkbox("Auto Fetch", new.bool(autobind.AutoVest.autoFetchNames)) then
+        autobind.AutoVest.autoFetchNames = not autobind.AutoVest.autoFetchNames
+    end
+    imgui_funcs.CustomTooltip("Fetch names at startup")
+    imgui.PopFont()
 
-                    -- Convert list to set
-                    bodyguard.namesList = table.listToSet(autobind.AutoVest.names)
-                end
-            end)
-        end
-        imgui_funcs.CustomTooltip("URL to fetch names must be a JSON formatted array of names.")
-        imgui.SameLine()
-        if imgui.Checkbox("Auto Fetch", new.bool(autobind.AutoVest.autoFetchNames)) then
-            autobind.AutoVest.autoFetchNames = not autobind.AutoVest.autoFetchNames
-        end
-        imgui_funcs.CustomTooltip("Fetch names at startup")
-
+    imgui.SetCursorPosX(8)
+    local getCursorPos = imgui.GetCursorPos()
+    if imgui.BeginChild("##names", imgui.ImVec2(menu[label].size.x - 16, menu[label].size.y - getCursorPos.y - 8), false) then
         imgui.PushFont(fontData.medium.font)
-                
-        local itemsPerRow = 3  -- Number of items per row
+        local itemsPerRow = 3
         local itemCount = 0
 
         local sortedNames = {}
         for name, _ in pairs(bodyguard.namesList) do
             table.insert(sortedNames, name)
         end
-
         table.sort(sortedNames)
         
+        imgui.PushStyleVarVec2(imgui.StyleVar.ItemSpacing, imgui.ImVec2(4, 4))
         for _, name in ipairs(sortedNames) do
-
-            imgui.PushItemWidth(138)  -- Adjust the width of the input field
+            imgui.PushItemWidth(138)
             local nick = new.char[128](name)
             if imgui.InputText('##Nickname'..name, nick, sizeof(nick), imgui.InputTextFlags.EnterReturnsTrue) then
                 bodyguard.namesList[name] = nil
@@ -8302,7 +8298,7 @@ function renderNames(label)
             end
             imgui.PopItemWidth()
             imgui.SameLine()
-            imgui.SetCursorPosX(imgui.GetCursorPosX() - 7)
+            imgui.SetCursorPosX(imgui.GetCursorPosX() - 4)
             if imgui.Button("x##"..name) then
                 bodyguard.namesList[name] = nil
             end
@@ -8312,31 +8308,26 @@ function renderNames(label)
                 imgui.SameLine()
             end
         end
+        imgui.PopStyleVar()
 
-        if imgui.Button("Add Name", imgui.ImVec2(154, 18)) then
+        if imgui.Button("Add Name", imgui.ImVec2(152, 18)) then
             local baseName = "Name"
             local newName = baseName
             local counter = 1
 
-            -- Check if the name already exists and append a number if necessary
             while bodyguard.namesList[newName] do
                 newName = baseName .. tostring(counter)
                 counter = counter + 1
             end
-
-            -- Add the new name to the set
             bodyguard.namesList[newName] = true
         end
-
         imgui.PopFont()
     end
     imgui.EndChild()
 end
 
 function renderAutoBind()
-    imgui.SetCursorPos(imgui.ImVec2(10, 10))
     imgui.PushFont(fontData.medium.font)
-    imgui.BeginGroup()
 
     imgui.Text(string.format('%s:', scriptName:upperFirst()))
     imgui.Indent()
@@ -8371,15 +8362,11 @@ function renderAutoBind()
     imgui.Unindent()
 
     imgui.PopFont()
-    imgui.EndGroup()
 end
 
 function renderGuard()
     local mode = autobind.Settings.mode
-    if mode == "Family" then
-        imgui.SetCursorPos(imgui.ImVec2(10, 10))
-
-        imgui.BeginGroup()
+    if mode == "Family" or mode == "Civilian" then
         imgui.PushFont(fontData.medium.font)
 
         if imgui.Checkbox(string.format("Guard %s", autobind.AutoVest.guardFeatures and "Enabled" or "Disabled"), new.bool(autobind.AutoVest.guardFeatures)) then
@@ -8391,31 +8378,14 @@ function renderGuard()
             autobind.AutoVest.acceptFeatures = not autobind.AutoVest.acceptFeatures
         end
         imgui_funcs.CustomTooltip("When this is disabled all features related to accepting vest requests will be disabled.")
-        imgui.EndGroup()
 
         imgui.Text(string.format("Current Mode: %s", mode))
         imgui_funcs.CustomTooltip(string.format("Mode is automatically detected but you can use /%s to switch the current mode.", clientCommands.changemode.cmd))
-        --[[imgui.SameLine()
-           
-        imgui.BeginGroup()
-        local factionColors = {}
-        for color, factionName in pairs(factions.badges) do
-            table.insert(factionColors, string.format("{%06x}%s", color, factionName))
-        end
-        imgui_funcs.TextColoredRGB(string.format("(%s{FFFFFF})", table.concat(factionColors, "{FFFFFF}, ")))
-        imgui.EndGroup()
-        imgui_funcs.CustomTooltip(string.format("Colors you are currently guarding [%s].", mode))]]
 
         imgui.Indent()
-
         if imgui.Button("Skin List") then
             menu.Skins.window[0] = not menu.Skins.window[0]
         end
-        imgui.SameLine()
-        if imgui.Checkbox("Use Skins", new.bool(autobind.AutoVest.useSkins)) then
-            autobind.AutoVest.useSkins = not autobind.AutoVest.useSkins
-        end
-        imgui_funcs.CustomTooltip("Checks if the player has the skins listed below, otherwise it relies on color.")
         imgui.SameLine() 
         if imgui.Button("Name List") then
             menu.Names.window[0] = not menu.Names.window[0]
@@ -8470,11 +8440,7 @@ function renderGuard()
         imgui.Unindent()
 
         imgui.PopFont()
-        imgui.EndGroup()
     elseif mode == "Faction" then
-        imgui.SetCursorPos(imgui.ImVec2(10, 10))
-
-        imgui.BeginGroup()
         imgui.PushFont(fontData.medium.font)
 
         if imgui.Checkbox(string.format("Guard %s", autobind.AutoVest.guardFeatures and "Enabled" or "Disabled"), new.bool(autobind.AutoVest.guardFeatures)) then
@@ -8486,7 +8452,6 @@ function renderGuard()
             autobind.AutoVest.acceptFeatures = not autobind.AutoVest.acceptFeatures
         end
         imgui_funcs.CustomTooltip("When this is disabled all features related to accepting vest requests will be disabled.")
-        imgui.EndGroup()
 
         imgui.Text(string.format("Current Mode: %s", mode))
         imgui_funcs.CustomTooltip(string.format("Mode is automatically detected but you can use /%s to switch the current mode.", clientCommands.changemode.cmd))
@@ -8565,7 +8530,6 @@ function renderGuard()
         imgui.Unindent()
 
         imgui.PopFont()
-        imgui.EndGroup()
     else
         imgui.Text("Mode not found.")
     end
@@ -8610,7 +8574,6 @@ function renderConfirm(label)
             imgui.PushFont(fontData.large.font)
             imgui_funcs.TextColoredRGB(string.format('{%06x}Are you sure you want to update %s?', clr_GREY, scriptName))
 
-            -- Get available space and divide it for the buttons
             local buttonWidth = (180 - imgui.GetStyle().ItemSpacing.x) / 2
             local buttonSize = imgui.ImVec2(buttonWidth, 30)
 
@@ -8667,12 +8630,9 @@ function renderConfirm(label)
 end
 
 function renderAutoFind()
-    imgui.SetCursorPos(imgui.ImVec2(10, 10))
-    imgui.BeginGroup()
-    imgui.PushFont(fontData.medium.font)
-
     imgui.Text("Auto Find:")
     imgui.Indent()
+
     if imgui.Checkbox(string.format("Autofind %s", autobind.Settings.autoFind and "Enabled" or "Disabled"), new.bool(autobind.Settings.autoFind)) then
         autobind.Settings.autoFind = not autobind.Settings.autoFind
     end
@@ -8680,49 +8640,34 @@ function renderAutoFind()
 
     createFontMenuElement("AutoFind", "Auto Find", autobind.Elements.AutoFind, false)
     imgui.Unindent()
-
-    imgui.PopFont()
-    imgui.EndGroup()
 end
 
 function renderKeybinds()
-    imgui.SetCursorPos(imgui.ImVec2(10, 5))
-    imgui.BeginGroup()
-    
-    -- Number of columns
-    local numColumns = 3
-    imgui.Columns(numColumns, "##keybinds", false)
-    
-    imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, imgui.ImVec2(8, 4))
-    imgui.PushFont(fontData.medium.font)
+    imgui.PushStyleVarVec2(imgui.StyleVar.ItemSpacing, imgui.ImVec2(2, 2))
+    imgui.PushStyleVarVec2(imgui.StyleVar.ItemInnerSpacing, imgui.ImVec2(2, 2))
+
+    local startPos = imgui.GetCursorPos()
+    local keybindSize = imgui.ImVec2(85, 70)
+    local spacing = 80
+    local columns = 3
     for index, editor in ipairs(keyEditors) do
+        local column = (index - 1) % columns
+        local row = math.floor((index - 1) / columns)
+        local posX = startPos.x + column * (keybindSize.x + spacing)
+        local posY = startPos.y + row * (keybindSize.y + (spacing / columns) + 5)
+        imgui.SetCursorPos(imgui.ImVec2(posX, posY))
+
         keyEditor(editor.label, editor.key, editor.description, function(action, name)
             if action == "toggle" and name == "SprintBind" then
                 autobind.Settings.sprintBind = autobind.Keybinds[name].Toggle
             end
         end)
-        
-        -- Move to next column after each item, but wrap to new row when needed
-        if index % numColumns ~= 0 then
-            imgui.NextColumn()
-        else
-            -- Last column of the row, reset back to first column
-            imgui.Columns(1) -- Reset columns
-            imgui.Columns(numColumns, "##keybinds"..index, false) -- Create new row of columns
-        end
     end
     
-    imgui.PopFont()
-    imgui.PopStyleVar()
-    imgui.Columns(1)
-    imgui.EndGroup()
+    imgui.PopStyleVar(2)
 end
 
 function renderFactions()
-    imgui.SetCursorPos(imgui.ImVec2(10, 10))
-    imgui.BeginGroup()
-    imgui.PushFont(fontData.medium.font)
-
     imgui.Text("Settings:")
     imgui.Indent()
 
@@ -8790,57 +8735,33 @@ function renderFactions()
     imgui.Indent()
     createFontMenuElement("FactionBadge", "Badge", autobind.Elements.FactionBadge, true)
     imgui.Unindent()
-
-    imgui.PopFont()
-    imgui.EndGroup()
 end
 
 function renderFamilies()
-    imgui.SetCursorPos(imgui.ImVec2(10, 10))
-    imgui.BeginGroup()
-    imgui.PushFont(fontData.medium.font)
-
     imgui.Text("Families:")
     imgui.Indent()
-    local mode = autobind.Settings.mode or "Family"
 
     createRow(string.format('Auto Cap (/%s)', clientCommands.autocap.cmd), 'Auto Capture will automatically type /capturf every 1.5 seconds.', autoCapture, toggleAutoCapture, true)
 
-    createRow(string.format('Capturf at Signcheck (/%s)', clientCommands.capcheck.cmd), 'Capture (Turfs) will automatically type /capturf at signcheck time.', autobind[mode].turf, function()
-        autobind[mode].turf = toggleBind("Capture (Turfs)", autobind[mode].turf)
-        if mode == "Family" then
-            autobind[mode].point = false
-        end
+    createRow(string.format('Capturf at Signcheck (/%s)', clientCommands.capcheck.cmd), 'Capture (Turfs) will automatically type /capturf at signcheck time.', autobind.Family.turf, function()
+        autobind.Family.turf = toggleBind("Capture (Turfs)", autobind.Family.turf)
+        autobind.Family.point = false
     end, false)
     
-    if mode == "Family" then
-        createRow('Disable capturing', 'Disable capturing after capturing: turns off auto capturing after the point/turf has been secured.', autobind.Family.disableAfterCapturing, function()
-            autobind.Family.disableAfterCapturing = toggleBind("Disable Capturing", autobind.Family.disableAfterCapturing)
-        end, true)
-        
-        createRow('Capture (Points)', 'Capture (Points) will automatically type /capturf at signcheck time.', autobind.Family.point, function()
-            autobind.Family.point = toggleBind("Capture Point", autobind.Family.point)
-            if autobind.Family.point then
-                autobind.Family.turf = false
-            end
-        end, false)
-    end
-
-
+    createRow('Disable capturing', 'Disable capturing after capturing: turns off auto capturing after the point/turf has been secured.', autobind.Family.disableAfterCapturing, function()
+        autobind.Family.disableAfterCapturing = toggleBind("Disable Capturing", autobind.Family.disableAfterCapturing)
+    end, true)
+    
+    createRow('Capture (Points)', 'Capture (Points) will automatically type /capturf at signcheck time.', autobind.Family.point, function()
+        autobind.Family.point = toggleBind("Capture Point", autobind.Family.point)
+        if autobind.Family.point then
+            autobind.Family.turf = false
+        end
+    end, false)
     imgui.Unindent()
-
-    imgui.PopFont()
-    imgui.EndGroup()
 end
 
 function renderWanted()
-    imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, imgui.ImVec2(8, 4))
-
-    imgui.SetCursorPos(imgui.ImVec2(10, 10))
-    imgui.BeginGroup()
-    imgui.PushFont(fontData.medium.font)
-
-    -- Enabled
     if imgui.Checkbox('Show Wanted List', new.bool(autobind.Wanted.Enabled)) then
         autobind.Wanted.Enabled = not autobind.Wanted.Enabled
     end
@@ -8849,7 +8770,6 @@ function renderWanted()
         autobind.Wanted = configs.deepCopy(autobind_defaults.Wanted)
     end
 
-    -- Refresh Settings
     imgui.Text("Refresh Settings")
     imgui.Indent()
     if imgui.Checkbox('Show Refresh', new.bool(autobind.Wanted.ShowRefresh)) then
@@ -8874,7 +8794,6 @@ function renderWanted()
     imgui.PopItemWidth()
     imgui.Unindent()
 
-    -- Expiry Settings
     imgui.Text("Expiry Times")
     imgui.SameLine(imgui.GetCursorPosX() + 55)
     imgui.PushFont(fontData.small.font)
@@ -8896,7 +8815,6 @@ function renderWanted()
     imgui.PopItemWidth()
     imgui.Unindent()
 
-    -- Border/Padding and Alignment
     imgui.PushItemWidth(20)
     imgui.Text("Appearance")
     imgui.Indent()
@@ -8907,8 +8825,8 @@ function renderWanted()
         end
     end
     imgui.PopItemWidth()
+
     imgui.SameLine()
-    -- Rounding
     imgui.PushItemWidth(20)
     local rounding = new.float[1](autobind.Wanted.Rounding)
     if imgui.DragFloat('Rounding', rounding, 1, 1, 5, "%.f") then
@@ -8917,6 +8835,7 @@ function renderWanted()
         end
     end
     imgui.PopItemWidth()
+
     imgui.SameLine()
     imgui.PushItemWidth(35)
     local padding = new.float[1](autobind.Wanted.Padding.x)
@@ -8926,6 +8845,7 @@ function renderWanted()
         end
     end
     imgui.PopItemWidth()
+
     imgui.SameLine()
     imgui.PushItemWidth(125)
     if imgui.BeginCombo("Align", findPivotIndex(autobind.Wanted.Pivot)) then
@@ -8939,7 +8859,6 @@ function renderWanted()
     end
     imgui.PopItemWidth()
 
-    -- Ping and Stars
     if imgui.Checkbox("Show Ping", new.bool(autobind.Wanted.Ping)) then
         autobind.Wanted.Ping = not autobind.Wanted.Ping
     end
@@ -8950,7 +8869,6 @@ function renderWanted()
 
     imgui.SameLine()
     
-    -- AFK Settings
     if imgui.Checkbox('Show AFK', new.bool(autobind.Wanted.ShowAFK)) then
         autobind.Wanted.ShowAFK = not autobind.Wanted.ShowAFK
     end
@@ -8965,11 +8883,9 @@ function renderWanted()
 
     imgui.Unindent()
 
-    -- Background and Border Color
     imgui.Text("Colors")
     imgui.Indent()
 
-    -- Background Color
     if imgui.Checkbox(string.format('%s##WantedBackground', autobind.Wanted.ShowBackground and "On" or "Off"), new.bool(autobind.Wanted.ShowBackground)) then
         autobind.Wanted.ShowBackground = not autobind.Wanted.ShowBackground
     end
@@ -8982,16 +8898,14 @@ function renderWanted()
     imgui.SameLine()
     imgui.Text("Background")
     imgui.SameLine()
-    -- Background Alpha Slider
     imgui.PushItemWidth(70)
-    local bgAlpha = new.float[1](bgColor[3] * 100)  -- Convert alpha to percentage
+    local bgAlpha = new.float[1](bgColor[3] * 100)
     if imgui.SliderFloat('##Background Alpha', bgAlpha, 1, 100, "Alpha: %.0f%%") then
-        bgColor[3] = bgAlpha[0] / 100  -- Convert back to 0-1 range
+        bgColor[3] = bgAlpha[0] / 100
         autobind.Wanted.BackgroundColor = colors.joinARGB(bgColor[3], bgColor[0], bgColor[1], bgColor[2], true)
     end
     imgui.PopItemWidth()
 
-    -- Border Color
     if imgui.Checkbox(string.format('%s##WantedBorder', autobind.Wanted.ShowBorder and "On" or "Off"), new.bool(autobind.Wanted.ShowBorder)) then
         autobind.Wanted.ShowBorder = not autobind.Wanted.ShowBorder
     end
@@ -9004,15 +8918,14 @@ function renderWanted()
     imgui.SameLine()
     imgui.Text("Border")
     imgui.SameLine()
-    -- Border Alpha Slider
     imgui.PushItemWidth(70)
-    local borderAlpha = new.float[1](borderColor[3] * 100)  -- Convert alpha to percentage
+    local borderAlpha = new.float[1](borderColor[3] * 100)
     if imgui.SliderFloat('##Border Alpha', borderAlpha, 1, 100, "Alpha: %.0f%%") then
-        borderColor[3] = borderAlpha[0] / 100  -- Convert back to 0-1 range
+        borderColor[3] = borderAlpha[0] / 100
         autobind.Wanted.BorderColor = colors.joinARGB(borderColor[3], borderColor[0], borderColor[1], borderColor[2], true)
     end
     imgui.PopItemWidth()
-    --imgui.SameLine()
+
     local mostWantedClr = colors.convertColor(autobind.Wanted.MostWantedColor, true, false)
     local mostWantedColor = new.float[3](mostWantedClr.r, mostWantedClr.g, mostWantedClr.b)
     if imgui.ColorEdit3('##Most Wanted Color Wanted', mostWantedColor, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel) then
@@ -9023,9 +8936,6 @@ function renderWanted()
 
     imgui.Unindent()
 
-    imgui.PopFont()
-
-    -- Preview
     local displayWanted = {}
     local baseTimestamp = os.clock() + 0.5
 
@@ -9054,20 +8964,20 @@ function renderWanted()
         })
     end
 
-    imgui.SetCursorPos(imgui.ImVec2((child_size_pages.x / 2) + 20, (child_size_pages.y / 2) + 45))
-    imgui.PushFont(fontData.small.font)
-
     local bgColor = colors.convertColor(autobind.Wanted.BackgroundColor, true, true, false)
     local borderColor = colors.convertColor(autobind.Wanted.BorderColor, true, true, false)
     local borderSize = autobind.Wanted.BorderSize
     local padding = autobind.Wanted.Padding
     local rounding = autobind.Wanted.Rounding
 
+    imgui.SetCursorPos(imgui.ImVec2((child_size_pages.x / 2) + 20, (child_size_pages.y / 2) + 45))
+    imgui.PushFont(fontData.small.font)
     imgui.PushStyleColor(imgui.Col.ChildBg, imgui.ImVec4(bgColor.r, bgColor.g, bgColor.b, autobind.Wanted.ShowBackground and bgColor.a or 0))
     imgui.PushStyleColor(imgui.Col.Border, imgui.ImVec4(borderColor.r, borderColor.g, borderColor.b, autobind.Wanted.ShowBorder and borderColor.a or 0))
-    imgui.PushStyleVarVec2(imgui.StyleVar.FramePadding, padding)
     imgui.PushStyleVarFloat(imgui.StyleVar.ChildBorderSize, borderSize)
     imgui.PushStyleVarFloat(imgui.StyleVar.ChildRounding, rounding)
+    imgui.PushStyleVarVec2(imgui.StyleVar.FramePadding, padding)
+    imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, imgui.ImVec2(8, 4))
 
     if imgui.BeginChild("##prewviewwanted", imgui.ImVec2(225, 90), true) then
         for _, wanted in pairs(displayWanted) do
@@ -9077,20 +8987,12 @@ function renderWanted()
     end
     imgui.EndChild()
 
-    imgui.PopStyleVar(3)
+    imgui.PopStyleVar(4)
     imgui.PopStyleColor(2)
-
     imgui.PopFont()
-
-    imgui.EndGroup()
-    imgui.PopStyleVar(1)
 end
 
 function renderVehicleStorage()
-    imgui.SetCursorPos(imgui.ImVec2(10, 10))
-    imgui.BeginGroup()
-    imgui.PushFont(fontData.medium.font)
-
     imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, imgui.ImVec2(8, 4))
 
     -- Enabled
@@ -9171,7 +9073,6 @@ function renderVehicleStorage()
         imgui.EndCombo()
     end
     imgui.PopItemWidth()
-
     imgui.Unindent()
 
     -- Background and Border Color
@@ -9224,9 +9125,7 @@ function renderVehicleStorage()
 
     imgui.Unindent()
 
-    imgui.PopFont()
     imgui.PopStyleVar(1)
-    imgui.EndGroup()
 end
 
 -- Helper function to check if a given charge conflicts with any other active charge
@@ -9819,7 +9718,7 @@ function keyEditor(title, index, description, callback)
     end
     imgui_funcs.CustomTooltip(string.format("Toggle this key binding. {%06x}(%s)", checkBoxColor, checkBoxText))
 
-    imgui.SameLine(42)
+    imgui.SameLine(38)
 
     -- Title and description
     imgui.AlignTextToFramePadding()
