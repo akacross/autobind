@@ -193,8 +193,8 @@ local dependencies = {
             "samp/events/utils.lua"
         }
     },
+    {required = true, name = 'carbJsonConfig', var = 'cjc', localFile = "carbJsonConfig.lua"},
     {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.0.0"},
-    {required = true, name = "akacross.configs", var = "configs", localFile = "akacross/configs.lua", version = "0.1.0"},
     {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.2"},
     {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.1.4"}
 }
@@ -363,6 +363,10 @@ function main()
     if #missingFiles > 0 then
         local missingFileText = #missingFiles == 1 and "file" or "files"
         sampAddChatMessage(("[%s] {FFFFFF}Some dependencies are missing, downloading now... (Missing: %d %s)"):format(shortName:upper(), #missingFiles, missingFileText), 0xBA4747) -- #BA4747
+        for _, file in ipairs(missingFiles) do
+            print(file.url)
+            print(file.path)
+        end
     end
 
     wait(-1)
@@ -419,6 +423,18 @@ script_dependencies(table.unpack(statusMessages.success))
 
 encoding.default = 'CP1251'
 local u8 = encoding.UTF8
+
+function deepCopy(original)
+    local copy = {}
+    for k, v in pairs(original) do
+        if type(v) == "table" then
+            copy[k] = deepCopy(v)
+        else
+            copy[k] = v
+        end
+    end
+    return copy
+end
 
 local downloads = downloadManager:initialize({
     maxConcurrentDownloads = 25,
@@ -595,8 +611,6 @@ local betatesters = nil
 local functionListeners_Callback = false
 local autoReboot_Script = false
 local resX, resY = getScreenResolution()
-
-local cjc = require 'carbjsonconfig'
 
 local Settings = {
     enableDebugMessages = new.bool(false),
@@ -805,7 +819,7 @@ local TimeAndWeather = {
 cjc.load(Paths.settings .. "timeandweather.json", TimeAndWeather)
 
 local Wanted = {
-    Enabled = new.bool(true),
+    Enabled = new.bool(false),
     List = {},
     Pos = imgui.ImVec2(500, 500),
     BackgroundColor = colors.changeAlpha(clr_BLACK, 225),
@@ -1277,7 +1291,7 @@ local timers = {
     AFK = {timer = 90.0, last = 0, sentTime = 0, timeOut = 5.0},
     Pause = {timer = 2.5, last = 0}
 }
-local timersDefaults = configs.deepCopy(timers)
+local timersDefaults = deepCopy(timers)
 
 local accepter = {
 	enable = false,
@@ -1288,7 +1302,7 @@ local accepter = {
     price = 0,
     thread = nil
 }
-local accepterDefaults = configs.deepCopy(accepter)
+local accepterDefaults = deepCopy(accepter)
 
 local bodyguard = {
     enable = true,
@@ -1298,7 +1312,7 @@ local bodyguard = {
     price = 0,
     namesList = {}
 }
-local bodyguardDefaults = configs.deepCopy(bodyguard)
+local bodyguardDefaults = deepCopy(bodyguard)
 
 local autofind ={
 	enable = false,
@@ -1308,7 +1322,7 @@ local autofind ={
     counter = 0,
     location = ""
 }
-local autofindDefaults = configs.deepCopy(autofind)
+local autofindDefaults = deepCopy(autofind)
 
 local backup = {
     enable = false,
@@ -1316,14 +1330,14 @@ local backup = {
     playerId = -1,
     location = ""
 }
-local backupDefaults = configs.deepCopy(backup)
+local backupDefaults = deepCopy(backup)
 
 local farmer = {
     farming = false,
     harvesting = false,
     harvestingCount = 0
 }
-local farmerDefaults = configs.deepCopy(farmer)
+local farmerDefaults = deepCopy(farmer)
 
 local wanted = {
     wantedTypes = {"disconnected", "lawyer", "processed", "cleared"},
@@ -1333,7 +1347,7 @@ local wanted = {
     lastKeybindTime = 0,
     keyBindDelay = 1.5
 }
-local wantedDefaults = configs.deepCopy(wanted)
+local wantedDefaults = deepCopy(wanted)
 
 local vehicles = {
     populating = false,
@@ -1341,7 +1355,7 @@ local vehicles = {
     currentIndex = -1,
     initialFetch = false
 }
-local vehiclesDefaults = configs.deepCopy(vehicles)
+local vehiclesDefaults = deepCopy(vehicles)
 
 local family = {
     pointColor = 0x8C0000FF,
@@ -1351,7 +1365,7 @@ local family = {
     enteredTurf = false,
     preventHealTimer = false
 }
-local familyDefaults = configs.deepCopy(family)
+local familyDefaults = deepCopy(family)
 
 local maxLockerKits = 6
 local lockers = {
@@ -1435,7 +1449,7 @@ local lockers = {
         }
     }
 }
-local lockersDefaults = configs.deepCopy(lockers)
+local lockersDefaults = deepCopy(lockers)
 
 local myFonts = {}
 local dragState = {}
@@ -2085,8 +2099,8 @@ function getVehicleName(modelId)
 end
 
 function resetAccepterAndBodyguard()
-    accepter = configs.deepCopy(accepterDefaults)
-    bodyguard = configs.deepCopy(bodyguardDefaults)
+    accepter = deepCopy(accepterDefaults)
+    bodyguard = deepCopy(bodyguardDefaults)
 end
 
 local function checkAnimationCondition(playerId)
