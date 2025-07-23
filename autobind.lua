@@ -199,9 +199,9 @@ local dependencies = {
         }
     },
     {required = true, name = 'carbJsonConfig', var = 'cjc', localFile = "carbJsonConfig.lua"},
-    {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.0.0"}, -- 1.0.2
+    {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.0.2"},
     {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.2"},
-    {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.1.4"}
+    {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.1.5"}
 }
 
 function compareVersions(version1, version2)
