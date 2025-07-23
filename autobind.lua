@@ -38,6 +38,14 @@ local Files = {
     trebucbd = Paths.windowsFonts .. 'trebucbd.ttf'
 }
 
+local configFilesNames = {
+    "settings", "family", "faction", "autovest", "elements", "currentplayer", "windows", "lockers", "vehiclestorage", 
+    "timeandweather", "wanted", "charges", "fastmap", "keybinds"
+}
+for _, configName in ipairs(configFilesNames) do
+    Files[configName] = Paths.settings .. configName .. ".json"
+end
+
 local currentBranches = {
     main = "main",
     beta = "beta",
@@ -434,11 +442,20 @@ function deepCopy(original)
 end
 
 function deepCopyWithIgnoreKeys(original, ignoreKeys)
+    local isEmpty = true
+    for _ in pairs(ignoreKeys) do
+        isEmpty = false
+        break
+    end
+    if isEmpty then
+        return deepCopy(original)
+    end
+
     local copy = {}
     for k, v in pairs(original) do
         if type(v) == "table" and not ignoreKeys[k] then
             copy[k] = deepCopyWithIgnoreKeys(v, ignoreKeys)
-        elseif not ignoreKeys[k] then
+        elseif not ignoreKeys[k] and type(v) ~= "cdata" then
             copy[k] = v
         end
     end
@@ -490,14 +507,6 @@ function keycheck(bind)
         r = r and PressTypes[bind.type[i]](bind.keys[i])
     end
     return r
-end
-
-function table.listToSet(list)
-    local set = {}
-    for _, value in pairs(list) do
-        set[value] = true
-    end
-    return set
 end
 
 function table.contains(tbl, value)
@@ -856,7 +865,7 @@ DefaultSettings = {
     blankMessagesAtConnection = new.bool(true)
 }
 Settings = deepCopyWithIgnoreKeys(DefaultSettings, {})
-cjc.load(Paths.settings .. "settings.json", Settings)
+cjc.load(Files.settings, Settings)
 
 DefaultFamily = {
     name = new.char[32](""),
@@ -866,7 +875,7 @@ DefaultFamily = {
     disableAfterCapturing = new.bool(true)
 }
 Family = deepCopyWithIgnoreKeys(DefaultFamily, {})
-cjc.load(Paths.settings .. "family.json", Family)
+cjc.load(Files.family, Family)
 
 DefaultFaction = {
     type = new.char[32](""),
@@ -884,7 +893,7 @@ DefaultFaction = {
     showCones = new.bool(true)
 }
 Faction = deepCopyWithIgnoreKeys(DefaultFaction, {})
-cjc.load(Paths.settings .. "faction.json", Faction)
+cjc.load(Files.faction, Faction)
 
 DefaultAutoVest = {
     autoGuard = new.bool(true),
@@ -902,8 +911,8 @@ DefaultAutoVest = {
     skinsUrl = new.char[256](Urls.skins()),
     namesUrl = new.char[256](Urls.names())
 }
-AutoVest = deepCopyWithIgnoreKeys(DefaultAutoVest, doesFileExist(Paths.settings .. "autovest.json") and {"skins", "names"} or {})
-cjc.load(Paths.settings .. "autovest.json", AutoVest)
+AutoVest = deepCopyWithIgnoreKeys(DefaultAutoVest, doesFileExist(Files.autovest) and {"skins", "names"} or {})
+cjc.load(Files.autovest, AutoVest)
 
 DefaultElements = {
     offeredTo = {
@@ -961,7 +970,7 @@ DefaultElements = {
     }
 }
 Elements = deepCopyWithIgnoreKeys(DefaultElements, {})
-cjc.load(Paths.settings .. "elements.json", Elements)
+cjc.load(Files.elements, Elements)
 
 DefaultCurrentPlayer = {
     name = new.char[32](""),
@@ -969,7 +978,7 @@ DefaultCurrentPlayer = {
     welcomeMessage = new.bool(false)
 }
 CurrentPlayer = deepCopyWithIgnoreKeys(DefaultCurrentPlayer, {})
-cjc.load(Paths.settings .. "currentplayer.json", CurrentPlayer)
+cjc.load(Files.currentplayer, CurrentPlayer)
 
 DefaultWindows = {
     positions = {
@@ -994,7 +1003,7 @@ DefaultWindows = {
     }
 }
 Windows = deepCopyWithIgnoreKeys(DefaultWindows, {})
-cjc.load(Paths.settings .. "windows.json", Windows)
+cjc.load(Files.windows, Windows)
 
 DefaultLockers = {
     BlackMarket = {
@@ -1012,8 +1021,8 @@ DefaultLockers = {
         Locations = {}
     }
 }
-Lockers = deepCopyWithIgnoreKeys(DefaultLockers, doesFileExist(Paths.settings .. "lockers.json") and {"Kit1", "Kit2", "Kit3", "Locations"} or {})
-cjc.load(Paths.settings .. "lockers.json", Lockers)
+Lockers = deepCopyWithIgnoreKeys(DefaultLockers, doesFileExist(Files.lockers) and {"Kit1", "Kit2", "Kit3", "Locations"} or {})
+cjc.load(Files.lockers, Lockers)
 
 DefaultVehicleStorage = {
     Vehicles = {},
@@ -1030,8 +1039,8 @@ DefaultVehicleStorage = {
     Padding = imgui.ImVec2(8.0, 8.0),
     Rounding = new.float[1](5.0)
 }
-VehicleStorage = deepCopyWithIgnoreKeys(DefaultVehicleStorage, doesFileExist(Paths.settings .. "vehiclestorage.json") and {"Vehicles"} or {})
-cjc.load(Paths.settings .. "vehiclestorage.json", VehicleStorage)
+VehicleStorage = deepCopyWithIgnoreKeys(DefaultVehicleStorage, doesFileExist(Files.vehiclestorage) and {"Vehicles"} or {})
+cjc.load(Files.vehiclestorage, VehicleStorage)
 
 DefaultTimeAndWeather = {
     hour = new.int(12),
@@ -1045,7 +1054,7 @@ DefaultTimeAndWeather = {
     enableSun = new.bool(true)
 }
 TimeAndWeather = deepCopyWithIgnoreKeys(DefaultTimeAndWeather, {})
-cjc.load(Paths.settings .. "timeandweather.json", TimeAndWeather)
+cjc.load(Files.timeandweather, TimeAndWeather)
 
 DefaultWanted = {
     Enabled = new.bool(false),
@@ -1074,20 +1083,20 @@ DefaultWanted = {
         cleared = new.float[1](10.0)
     }
 }
-Wanted = deepCopyWithIgnoreKeys(DefaultWanted, doesFileExist(Paths.settings .. "wanted.json") and {"List"} or {})
-cjc.load(Paths.settings .. "wanted.json", Wanted)
+Wanted = deepCopyWithIgnoreKeys(DefaultWanted, doesFileExist(Files.wanted) and {"List", "Pos"} or {})
+cjc.load(Files.wanted, Wanted)
 
 DefaultCharges = {
     List = {}
 }
-Charges = deepCopyWithIgnoreKeys(DefaultCharges, doesFileExist(Paths.settings .. "charges.json") and {"List"} or {})
-cjc.load(Paths.settings .. "charges.json", Charges)
+Charges = deepCopyWithIgnoreKeys(DefaultCharges, doesFileExist(Files.charges) and {"List"} or {})
+cjc.load(Files.charges, Charges)
 
 DefaultFastMap = {
     Enable = new.bool(false),
 }
 FastMap = deepCopyWithIgnoreKeys(DefaultFastMap, {})
-cjc.load(Paths.settings .. "fastmap.json", FastMap)
+cjc.load(Files.fastmap, FastMap)
 
 DefaultKeybinds = {
     Accept = {Toggle = new.bool(true), Keys = {VK_MENU, VK_V}, Types = {'KeyDown', 'KeyPressed'}},
@@ -1111,8 +1120,73 @@ DefaultKeybinds = {
     FirstAid = {Toggle = new.bool(true), Keys = {VK_F1}, Types = {'KeyPressed'}},
     FastMap = {Toggle = new.bool(true), Keys = {VK_M}, Types = {'KeyPressed'}}
 }
-Keybinds = deepCopyWithIgnoreKeys(DefaultKeybinds, doesFileExist(Paths.settings .. "keybinds.json") and {"Keys", "Types"} or {})
-cjc.load(Paths.settings .. "keybinds.json", Keybinds)
+Keybinds = deepCopyWithIgnoreKeys(DefaultKeybinds, doesFileExist(Files.keybinds) and {"Keys", "Types"} or {})
+cjc.load(Files.keybinds, Keybinds)
+
+function loadAllConfigs()
+    cjc.load(Files.settings, Settings)
+    cjc.load(Files.family, Family)
+    cjc.load(Files.faction, Faction)
+    cjc.load(Files.autovest, AutoVest)
+    cjc.load(Files.elements, Elements)
+    cjc.load(Files.currentplayer, CurrentPlayer)
+    cjc.load(Files.windows, Windows)
+    cjc.load(Files.lockers, Lockers)
+    cjc.load(Files.vehiclestorage, VehicleStorage)
+    cjc.load(Files.timeandweather, TimeAndWeather)
+    cjc.load(Files.wanted, Wanted)
+    cjc.load(Files.charges, Charges)
+    cjc.load(Files.fastmap, FastMap)
+    cjc.load(Files.keybinds, Keybinds)
+end
+
+function saveAllConfigs()
+    Settings()
+    Family()
+    Faction()
+    AutoVest()
+    Elements()
+    CurrentPlayer()
+    Windows()
+    Lockers()
+    VehicleStorage()
+    TimeAndWeather()
+    Wanted()
+    Charges()
+    FastMap()
+    Keybinds()
+end
+
+function resetAllConfigs()
+    Settings = deepCopy(DefaultSettings)
+    cjc.load(Files.settings, Settings)
+    Family = deepCopy(DefaultFamily)
+    cjc.load(Files.family, Family)
+    Faction = deepCopy(DefaultFaction)
+    cjc.load(Files.faction, Faction)
+    AutoVest = deepCopy(DefaultAutoVest)
+    cjc.load(Files.autovest, AutoVest)
+    Elements = deepCopy(DefaultElements)
+    cjc.load(Files.elements, Elements)
+    CurrentPlayer = deepCopy(DefaultCurrentPlayer)
+    cjc.load(Files.currentplayer, CurrentPlayer)
+    Windows = deepCopy(DefaultWindows)
+    cjc.load(Files.windows, Windows)
+    Lockers = deepCopy(DefaultLockers)
+    cjc.load(Files.lockers, Lockers)
+    VehicleStorage = deepCopy(DefaultVehicleStorage)
+    cjc.load(Files.vehiclestorage, VehicleStorage)
+    TimeAndWeather = deepCopy(DefaultTimeAndWeather)
+    cjc.load(Files.timeandweather, TimeAndWeather)
+    Wanted = deepCopy(DefaultWanted)
+    cjc.load(Files.wanted, Wanted)
+    Charges = deepCopy(DefaultCharges)
+    cjc.load(Files.charges, Charges)
+    FastMap = deepCopy(DefaultFastMap)
+    cjc.load(Files.fastmap, FastMap)
+    Keybinds = deepCopy(DefaultKeybinds)
+    cjc.load(Files.keybinds, Keybinds)
+end
 
 function formattedAddChatMessage(message, color)
     color = color or clr_WHITE
@@ -2075,13 +2149,24 @@ initFunctions = {
         debugMessage("Starting Auto Fetch", true, true)
         if AutoVest.autoFetchSkins[0] then
             fetchJsonDataDirectlyFromURL(u8(str(AutoVest.skinsUrl)), function(data)
-                AutoVest.skins = table.listToSet(data)
+                for _, skinId in ipairs(data) do
+                    AutoVest.skins[tonumber(skinId)] = true
+                end
             end)
+        end
+
+        for skinId, _ in pairs(AutoVest.skins) do
+            if type(skinId) == "string" then
+                AutoVest.skins[skinId] = nil
+                AutoVest.skins[tonumber(skinId)] = true
+            end
         end
 
         if AutoVest.autoFetchNames[0] then
             fetchJsonDataDirectlyFromURL(u8(str(AutoVest.namesUrl)), function(data)
-                AutoVest.names = table.listToSet(data)
+                for _, name in ipairs(data) do
+                    AutoVest.names[tostring(name)] = true
+                end
             end)
         end
     end,
@@ -4716,19 +4801,7 @@ function onScriptTerminate(scr, quitGame)
 			sampUnregisterChatCommand(command.cmd)
 		end
 
-        Settings()
-        Family()
-        Faction()
-        AutoVest()
-        Elements()
-        FastMap()
-        Keybinds()
-        Lockers()
-        TimeAndWeather()
-        Wanted()
-        Charges()
-        VehicleStorage()
-        Windows()
+        saveAllConfigs()
 
         print("[DEBUG] Script terminated.")
 	end
@@ -7459,19 +7532,7 @@ sideMenuButtons = {
         textColor = Windows.colors.text,
         font = "medium",
         action = function()
-            Settings()
-            Family()
-            Faction()
-            AutoVest()
-            Elements()
-            FastMap()
-            Keybinds()
-            Lockers()
-            TimeAndWeather()
-            Wanted()
-            Charges()
-            VehicleStorage()
-            Windows()
+            saveAllConfigs()
             mimtoasts.Show("All configurations saved successfully!", 1, 8)
         end
     },
@@ -7485,20 +7546,7 @@ sideMenuButtons = {
         textColor = Windows.colors.text,
         font = "medium",
         action = function()
-            cjc.load(Paths.settings .. "settings.json", Settings)
-            cjc.load(Paths.settings .. "family.json", Family)
-            cjc.load(Paths.settings .. "faction.json", Faction)
-            cjc.load(Paths.settings .. "autovest.json", AutoVest)
-            cjc.load(Paths.settings .. "elements.json", Elements)
-            cjc.load(Paths.settings .. "currentplayer.json", CurrentPlayer)
-            cjc.load(Paths.settings .. "windows.json", Windows)
-            cjc.load(Paths.settings .. "lockers.json", Lockers)
-            cjc.load(Paths.settings .. "vehiclestorage.json", VehicleStorage)
-            cjc.load(Paths.settings .. "timeandweather.json", TimeAndWeather)
-            cjc.load(Paths.settings .. "wanted.json", Wanted)
-            cjc.load(Paths.settings .. "charges.json", Charges)
-            cjc.load(Paths.settings .. "fastmap.json", FastMap)
-            cjc.load(Paths.settings .. "keybinds.json", Keybinds)
+            loadAllConfigs()
             mimtoasts.Show("All configurations reloaded successfully!", 1, 8)
         end
     },
@@ -7512,19 +7560,7 @@ sideMenuButtons = {
         textColor = Windows.colors.text,
         font = "medium",
         action = function()
-            Settings("reset")
-            Family("reset")
-            Faction("reset")
-            AutoVest("reset")
-            Elements("reset")
-            FastMap("reset")
-            Keybinds("reset")
-            Lockers("reset")
-            TimeAndWeather("reset")
-            Wanted("reset")
-            Charges("reset")
-            VehicleStorage("reset")
-            Windows("reset")
+            resetAllConfigs()
 
             createFonts()
 
@@ -7537,13 +7573,24 @@ sideMenuButtons = {
 
             if AutoVest.autoFetchSkins[0] then
                 fetchJsonDataDirectlyFromURL(u8(str(AutoVest.skinsUrl)), function(data)
-                    AutoVest.skins = table.listToSet(data)
+                    for _, skinId in ipairs(data) do
+                        AutoVest.skins[tonumber(skinId)] = true
+                    end
                 end)
+            end
+
+            for skinId, _ in pairs(AutoVest.skins) do
+                if type(skinId) == "string" then
+                    AutoVest.skins[skinId] = nil
+                    AutoVest.skins[tonumber(skinId)] = true
+                end
             end
 
             if AutoVest.autoFetchNames[0] then
                 fetchJsonDataDirectlyFromURL(u8(str(AutoVest.namesUrl)), function(data)
-                    AutoVest.names = table.listToSet(data)
+                    for _, name in ipairs(data) do
+                        AutoVest.names[tostring(name)] = true
+                    end
                 end)
             end
 
@@ -8507,7 +8554,7 @@ function renderMainSettings()
                 imgui.SetCursorPosY(cursor_positions_y_buttons1[i])
                 imgui.PushFont(fontData[button.font].font)
                 if imgui_funcs.CustomButton(button.icon, button.color, button.hoveredColor, button.activeColor, button.textColor, button_size_small) then
-                    local success, err = pcall(button.action)
+                    local success, err = xpcall(button.action, debug.traceback)
                     if not success then
                         print("Error in side menu action function: " .. err)
                     end
@@ -8863,7 +8910,9 @@ function renderSkins()
 
             if imgui.Button("Fetch") then
                 fetchJsonDataDirectlyFromURL(skinsUrl, function(data)
-                    AutoVest.skins = table.listToSet(data)
+                    for _, skinId in ipairs(data) do
+                        AutoVest.skins[tonumber(skinId)] = true
+                    end
                 end)
             end
             imgui_funcs.CustomTooltip("Fetches skins from provided URL")
@@ -8875,7 +8924,7 @@ function renderSkins()
             for skinId, _ in pairs(AutoVest.skins) do
                 table.insert(skinList, skinId)
             end
-            table.sort(skinList, function(a, b) return tonumber(a) < tonumber(b) end)
+            table.sort(skinList, function(a, b) return a < b end)
 
             copy(skinSelectedText, table.concat(skinList, ","))
             table.insert(skinList, "__edit_button__")
@@ -9018,7 +9067,9 @@ function renderNames()
     imgui.PopItemWidth()
     if imgui.Button("Fetch") then
         fetchJsonDataDirectlyFromURL(url, function(data)
-            AutoVest.names = table.listToSet(data)
+            for _, name in ipairs(data) do
+                AutoVest.names[tostring(name)] = true
+            end
             NewNames = {}
         end)
     end
@@ -9401,7 +9452,7 @@ function(self)
         imgui.PushStyleVarVec2(imgui.StyleVar.WindowMinSize, windowMinSize)
 
         local windowSize = imgui_funcs.calculateWindowSize(textLines, padding)
-        local newPos, isDragging = imgui_funcs.handleWindowDragging("WantedList", Wanted.Pos, windowSize, Wanted.Pivot, true)
+        local newPos, isDragging = imgui_funcs.handleWindowDragging("WantedList", Wanted.Pos, windowSize, Wanted.Pivot, true, windowSize.y)
         if isDragging and menu.Settings.window[0] then
             Wanted.Pos = newPos
         end
