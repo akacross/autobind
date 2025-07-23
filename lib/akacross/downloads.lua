@@ -1,5 +1,5 @@
 local DownloadManager = {}
-DownloadManager._VERSION = '1.0.0'
+DownloadManager._VERSION = '1.0.2'
 DownloadManager.__index = DownloadManager
 
 -- Default configuration
@@ -354,38 +354,10 @@ function DownloadManager:downloadFile(file)
     self.downloadsInProgress[identifier] = file
 end
 
-function DownloadManager:queueFetches(fetchTable, onComplete)
-    table.insert(self.pendingFetchBatches, {fetches = fetchTable, onComplete = onComplete})
-
+function DownloadManager:queueFetch(url, onComplete)
+    table.insert(self.fetchQueue, { url = url, callback = onComplete })
     if not self.isFetching then
-        self:processNextFetchBatch()
-    end
-end
-
-function DownloadManager:processNextFetchBatch()
-    if #self.pendingFetchBatches == 0 then
-        self.isFetching = false
-        return
-    end
-
-    local batch = table.remove(self.pendingFetchBatches, 1)
-    self.currentFetchOnCompleteCallback = batch.onComplete
-
-    self.isFetching = true
-    self.hasCompletedFetch = false
-    self.activeFetches = 0
-    self.fetchQueue = {}
-    self.fetchesInProgress = {}
-
-    for _, fetch in ipairs(batch.fetches) do
-        fetch.identifier = fetch.identifier or tostring(fetch.url)
-        table.insert(self.fetchQueue, fetch)
-    end
-
-    if #self.fetchQueue > 0 then
         self:processFetchQueue()
-    else
-        self:completeFetchBatch() 
     end
 end
 
@@ -412,14 +384,10 @@ function DownloadManager:processFetchQueue()
 end
 
 function DownloadManager:completeFetchBatch()
-    if self.hasCompletedFetch then
-        return
+    self.isFetching = false
+    if #self.fetchQueue > 0 then
+        self:processFetchQueue()
     end
-    self.hasCompletedFetch = true
-    if self.currentFetchOnCompleteCallback then
-        self.currentFetchOnCompleteCallback()
-    end
-    self:processNextFetchBatch()
 end
 
 function DownloadManager:fetchData(fetch, onComplete)
@@ -507,10 +475,10 @@ function DownloadManager:updateDownloads()
             if key == completedKey then
                 local content = val.content
                 local success, decoded = pcall(decodeJson, content)
-                if success then
+                if success and decoded and type(decoded) == "table" then
                     fetch.onComplete(decoded)
                 else
-                    print("Failed to decode JSON:", decoded)
+                    print("Failed to decode JSON or not a table:", content)
                 end
                 fetchesToRemove[identifier] = true
             elseif key == errorKey then
