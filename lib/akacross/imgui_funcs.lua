@@ -1,54 +1,60 @@
 local imgui_funcs = {}
-imgui_funcs._VERSION = '0.1.5'
+imgui_funcs._VERSION = '0.1.6'
 imgui_funcs.__index = imgui_funcs
 
-local tempOffset = {x = 0, y = 0}
+local imgui = require("mimgui")
+
+local tempOffset = imgui.ImVec2(0, 0)
 local currentlyDragging = nil
 
-function imgui_funcs.handleWindowDragging(menuId, pos, size, pivot, dragging, titlebarHeight)
+local offset = imgui.ImVec2(0, 0)
+local boxPos = imgui.ImVec2(0, 0)
+local newBoxPos = imgui.ImVec2(0, 0)
+
+function imgui_funcs.handleWindowDragging(menuId, pos, size, pivot, borderSize, mousePos, screenRes, dragging, titlebarHeight)
     if not dragging then
-        return {x = pos.x, y = pos.y}, false
+        return false, pos.x, pos.y
     end
 
-    local mpos = imgui.GetMousePos()
-    local offset = {x = size.x * pivot.x, y = size.y * pivot.y}
-    local boxPos = {x = pos.x - offset.x, y = pos.y - offset.y}
-    local screenWidth, screenHeight = imgui.GetIO().DisplaySize.x, imgui.GetIO().DisplaySize.y
+    offset.x = size.x * pivot.x
+    offset.y = size.y * pivot.y
+    boxPos.x = pos.x - offset.x
+    boxPos.y = pos.y - offset.y
 
-    local inDragZone
-    if titlebarHeight == -1 then
-        inDragZone = mpos.x >= boxPos.x and mpos.x <= boxPos.x + size.x and
-                     mpos.y >= boxPos.y and mpos.y <= boxPos.y + size.y
-    else
-        inDragZone = mpos.x >= boxPos.x and mpos.x <= boxPos.x + size.x and
-                     mpos.y >= boxPos.y and mpos.y <= boxPos.y + titlebarHeight
-    end
+    local inDragZone = mousePos.x >= boxPos.x and mousePos.x <= boxPos.x + size.x and
+                       mousePos.y >= boxPos.y and mousePos.y <= boxPos.y + (titlebarHeight == -1 and size.y or titlebarHeight)
 
     if inDragZone then
         if imgui.IsMouseClicked(0) and not imgui.IsAnyItemHovered() then
             currentlyDragging = menuId
-            tempOffset = {x = mpos.x - boxPos.x, y = mpos.y - boxPos.y}
+            tempOffset.x = mousePos.x - boxPos.x
+            tempOffset.y = mousePos.y - boxPos.y
         end
     end
 
     if currentlyDragging == menuId then
         if imgui.IsMouseReleased(0) then
+            tempOffset.x = 0
+            tempOffset.y = 0
             currentlyDragging = nil
         else
-            local newBoxPos = {x = mpos.x - tempOffset.x, y = mpos.y - tempOffset.y}
-            local style = imgui.GetStyle()
-            local borderSize = style.WindowBorderSize
-            newBoxPos.x = math.max(borderSize, math.min(newBoxPos.x, screenWidth - size.x - borderSize / 2 + 1))
-            newBoxPos.y = math.max(borderSize, math.min(newBoxPos.y, screenHeight - size.y - borderSize / 2 + 1))
-            return {x = newBoxPos.x + offset.x, y = newBoxPos.y + offset.y}, true
+            newBoxPos.x = mousePos.x - tempOffset.x
+            newBoxPos.y = mousePos.y - tempOffset.y
+
+            newBoxPos.x = math.max(borderSize / 2, math.min(newBoxPos.x, screenRes.x - size.x - borderSize / 2 + 0.5))
+            newBoxPos.y = math.max(borderSize / 2, math.min(newBoxPos.y, screenRes.y - size.y - borderSize / 2 + 0.5))
+
+            return true, newBoxPos.x + offset.x, newBoxPos.y + offset.y
         end
     end
 
-    return {x = pos.x, y = pos.y}, false
+    return false, pos.x, pos.y
 end
 
 function imgui_funcs.resetCurrentWindowDragging()
     currentlyDragging = nil
+    tempOffset.x = 0
+    tempOffset.y = 0
 end
 
 function imgui_funcs.calcTextSize(text)
@@ -70,11 +76,7 @@ function imgui_funcs.calculateWindowSize(lines, padding)
     end
     totalHeight = totalHeight - lineSpacing
 
-    local windowSize = imgui.ImVec2(
-        maxWidth + padding.x * 2,
-        totalHeight + padding.y * 2
-    )
-    return windowSize
+    return maxWidth + padding.x * 2, totalHeight + padding.y * 2
 end
 
 function imgui_funcs.TextColoredRGB(text)
@@ -140,21 +142,25 @@ function imgui_funcs.TextColoredRGB(text)
     end
 end
 
+customSizeButton = imgui.ImVec2(0, 0)
 function imgui_funcs.CustomButton(name, color, colorHovered, colorActive, textColor, size)
     local clr = imgui.Col
     imgui.PushStyleColor(clr.Button, color)
     imgui.PushStyleColor(clr.ButtonHovered, colorHovered)
     imgui.PushStyleColor(clr.ButtonActive, colorActive)
     imgui.PushStyleColor(clr.Text, textColor)
-    if not size then size = imgui.ImVec2(0, 0) end
+    if not size then 
+        size = customSizeButton 
+    end
     local result = imgui.Button(name, size)
     imgui.PopStyleColor(4)
     return result
 end
 
+tooltipPadding = imgui.ImVec2(8, 8)
 function imgui_funcs.CustomTooltip(tooltip)
     if imgui.IsItemHovered() and tooltip then
-        imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, imgui.ImVec2(8, 8))
+        imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, tooltipPadding)
         imgui.BeginTooltip()
         imgui_funcs.TextColoredRGB(tooltip)
         imgui.EndTooltip()
@@ -180,7 +186,7 @@ function imgui_funcs.AnimProgressBar(label, int, int2, duration, size, color, co
 		if timer >= 0.00 and timer <= duration then; local count = timer / (duration / int2); return from + (count * (to - from) / int2),timer,false
 		end; return (timer > duration) and to or from,timer,true
 	end
-    if int > int2 then imgui.TextColored(imgui.ImVec4(1,0,0,0.7),'error func imgui.AnimProgressBar(*),int > 100') return end
+    if int > int2 then imgui.TextColored(imgui.ImVec4(1,0,0,0.7),'error func imgui_funcs.AnimProgressBar(*),int > 100') return end
     if IMGUI_ANIM_PROGRESS_BAR == nil then IMGUI_ANIM_PROGRESS_BAR = {} end
     if IMGUI_ANIM_PROGRESS_BAR ~= nil and IMGUI_ANIM_PROGRESS_BAR[label] == nil then
         IMGUI_ANIM_PROGRESS_BAR[label] = {int = (int or 0),clock = 0}
