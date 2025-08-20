@@ -1,5 +1,5 @@
 local DownloadManager = {}
-DownloadManager._VERSION = '1.0.2'
+DownloadManager._VERSION = '1.0.3'
 DownloadManager.__index = DownloadManager
 
 -- Default configuration
@@ -38,15 +38,6 @@ local function mergeTables(t1, t2)
         result[k] = v
     end
     return result
-end
-
-local function formatError(message, code, headers, ...)
-    return {
-        message = message,
-        code = code,
-        headers = headers,
-        ...
-    }
 end
 
 if not _G['lanes.download_manager'] then
@@ -220,7 +211,7 @@ if not _G['lanes.download_manager'] then
     },
     function(linda)
         while true do
-            local key, val = linda:receive(0, 'request')
+            local key, val = linda:receive(0.2, 'request')
             if key == 'request' and val then
                 local taskType = val.taskType
                 local fileUrl = val.url
@@ -354,61 +345,9 @@ function DownloadManager:downloadFile(file)
     self.downloadsInProgress[identifier] = file
 end
 
-function DownloadManager:queueFetch(url, onComplete)
-    table.insert(self.fetchQueue, { url = url, callback = onComplete })
-    if not self.isFetching then
-        self:processFetchQueue()
-    end
-end
-
-function DownloadManager:processFetchQueue()
-    while self.activeFetches < self.config.maxConcurrentDownloads and #self.fetchQueue > 0 do
-        local fetch = table.remove(self.fetchQueue, 1)
-        self.activeFetches = self.activeFetches + 1
-        self:fetchData(fetch, function(decodedData)
-            if fetch.callback then
-                fetch.callback(decodedData)
-            end
-
-            self.activeFetches = self.activeFetches - 1
-
-            if #self.fetchQueue > 0 then
-                self:processFetchQueue()
-            else
-                if self.activeFetches == 0 then
-                    self:completeFetchBatch()
-                end
-            end
-        end)
-    end
-end
-
-function DownloadManager:completeFetchBatch()
-    self.isFetching = false
-    if #self.fetchQueue > 0 then
-        self:processFetchQueue()
-    end
-end
-
-function DownloadManager:fetchData(fetch, onComplete)
-    local identifier = fetch.identifier or tostring(fetch.url)
-    local linda = self.lanesHttp
-
-    linda:send('request', {
-        taskType = "fetch",
-        url = fetch.url,
-        identifier = identifier
-    })
-
-    self.fetchesInProgress[identifier] = fetch
-
-    fetch.onComplete = onComplete
-end
-
 function DownloadManager:updateDownloads()
     local linda = self.lanesHttp
     local downloadsToRemove = {}
-    local fetchesToRemove = {}
 
     for identifier, file in pairs(self.downloadsInProgress) do
         local progressKey = 'progress_' .. identifier
@@ -466,6 +405,70 @@ function DownloadManager:updateDownloads()
         end
     end
 
+    for identifier in pairs(downloadsToRemove) do
+        self.downloadsInProgress[identifier] = nil
+    end
+
+    if self.activeDownloads == 0 and #self.downloadQueue == 0 and not self.hasCompleted then
+        self:completeBatch()
+    end
+end
+
+function DownloadManager:queueFetch(url, onComplete)
+    table.insert(self.fetchQueue, { url = url, callback = onComplete })
+    if not self.isFetching then
+        self:processFetchQueue()
+    end
+end
+
+function DownloadManager:processFetchQueue()
+    while self.activeFetches < self.config.maxConcurrentDownloads and #self.fetchQueue > 0 do
+        local fetch = table.remove(self.fetchQueue, 1)
+        self.activeFetches = self.activeFetches + 1
+        self:fetchData(fetch, function(decodedData)
+            if fetch.callback then
+                fetch.callback(decodedData)
+            end
+
+            self.activeFetches = self.activeFetches - 1
+
+            if #self.fetchQueue > 0 then
+                self:processFetchQueue()
+            else
+                if self.activeFetches == 0 then
+                    self:completeFetchBatch()
+                end
+            end
+        end)
+    end
+end
+
+function DownloadManager:completeFetchBatch()
+    self.isFetching = false
+    if #self.fetchQueue > 0 then
+        self:processFetchQueue()
+    end
+end
+
+function DownloadManager:fetchData(fetch, onComplete)
+    local identifier = fetch.identifier or tostring(fetch.url)
+    local linda = self.lanesHttp
+
+    linda:send('request', {
+        taskType = "fetch",
+        url = fetch.url,
+        identifier = identifier
+    })
+
+    self.fetchesInProgress[identifier] = fetch
+
+    fetch.onComplete = onComplete
+end
+
+function DownloadManager:updateFetches()
+    local linda = self.lanesHttp
+    local fetchesToRemove = {}
+
     for identifier, fetch in pairs(self.fetchesInProgress) do
         local completedKey = 'completed_' .. identifier
         local errorKey = 'error_' .. identifier
@@ -488,16 +491,8 @@ function DownloadManager:updateDownloads()
         end
     end
 
-    for identifier in pairs(downloadsToRemove) do
-        self.downloadsInProgress[identifier] = nil
-    end
-
     for identifier in pairs(fetchesToRemove) do
         self.fetchesInProgress[identifier] = nil
-    end
-
-    if self.activeDownloads == 0 and #self.downloadQueue == 0 and not self.hasCompleted then
-        self:completeBatch()
     end
 
     if self.activeFetches == 0 and #self.fetchQueue == 0 and not self.isFetching then
