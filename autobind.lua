@@ -1,9 +1,8 @@
 script_name("autobind")
-script_version("1.8.31b1")
+script_version("1.8.31b7")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 local resourceURL = "https://akacross.com/resource/"
-
 local scriptPath = thisScript().path
 local scriptName = thisScript().name
 local scriptVersion = thisScript().version
@@ -11,23 +10,118 @@ local scriptDesc = thisScript().description
 local scriptUrl = thisScript().url
 local defaultBranch = "main"
 local shortName = "ab"
-
 local workingDir = getWorkingDirectory()
+
+function writeTableStructure(t, indent)
+    indent = indent or ""
+
+    for k,v in pairs(t) do
+        if type(v) == "table" then
+            print(indent .. tostring(k))
+            writeTableStructure(v, indent .. "  ")
+        else
+            print(indent .. tostring(k) .. " = " .. tostring(v))
+        end
+    end
+end
+
+function compareVersions(version1, version2)
+    local letterWeights = {
+        A = 1, B = 2, C = 3, D = 4, E = 5,
+        a = 1, b = 2, c = 3, d = 4, e = 5,
+        alpha = 1, beta = 2, rc = 3, p = 4, h = 5
+    }
+
+    local function parseVersion(version)
+        local parts = {}
+        for numPart, letterPart in version:gmatch("(%d+)(%a*)") do
+            table.insert(parts, {num = tonumber(numPart), letter = letterPart:lower()})
+        end
+        return parts
+    end
+
+    local function getLetterWeight(letter)
+        return letterWeights[letter] or 0
+    end
+
+    local v1 = parseVersion(version1)
+    local v2 = parseVersion(version2)
+
+    local maxLength = math.max(#v1, #v2)
+    for i = 1, maxLength do
+        local part1 = v1[i] or {num = 0, letter = ""}
+        local part2 = v2[i] or {num = 0, letter = ""}
+        
+        if part1.num ~= part2.num then
+            return (part1.num > part2.num) and 1 or -1
+        end
+        
+        local weight1 = getLetterWeight(part1.letter)
+        local weight2 = getLetterWeight(part2.letter)
+        if weight1 ~= weight2 then
+            return (weight1 > weight2) and 1 or -1
+        end
+    end
+    return 0
+end
+
+function parseVersionString(version)
+    local result = {
+        major = nil,
+        minor = nil,
+        revision = nil,
+        prerelease = nil,
+        prereleaseType = nil,
+        prereleaseNumber = nil
+    }
+
+    local main, pre = version:match("^(%d+%.%d+%.%d+)(.-)$")
+    if main then
+        local major, minor, revision = main:match("^(%d+)%.(%d+)%.(%d+)$")
+        result.major = tonumber(major)
+        result.minor = tonumber(minor)
+        result.revision = tonumber(revision)
+    end
+
+    if pre and pre ~= "" then
+        local typ, num = pre:match("([a-zA-Z]+)(%d*)")
+        if typ then
+            typ = typ:lower()
+            local read      able = ({
+                a = "alpha",
+                alpha = "alpha",
+                b = "beta",
+                beta = "beta",
+                rc = "release candidate",
+                p = "patch",
+                h = "hotfix"
+            })[typ] or typ
+            result.prereleaseType = readable
+            result.prerelease = pre
+            result.prereleaseNumber = tonumber(num) or nil
+        else
+            result.prerelease = pre
+        end
+    end
+    return result
+end
 
 local Paths = {
     libraries = workingDir .. '\\lib\\',
     config = workingDir .. '\\config\\',
     resource = workingDir .. '\\resource\\',
+    logs = workingDir .. '\\logs\\',
     windowsFonts = getFolderPath(0x14) .. '\\'
 }
 
+Paths.logsDir = Paths.logs .. scriptName .. '\\'
 Paths.settings = Paths.config .. scriptName .. '\\'
 Paths.skins = Paths.resource .. 'skins\\'
 Paths.fonts = Paths.resource .. 'fonts\\'
 Paths.maps = Paths.resource .. 'sa_map\\'
 Paths.mapIcons = Paths.maps .. 'mapicons\\'
 
-for _, path in pairs({Paths.libraries, Paths.config, Paths.resource, Paths.settings, Paths.skins, Paths.fonts, Paths.maps, Paths.mapIcons}) do
+for _, path in pairs({Paths.libraries, Paths.config, Paths.resource, Paths.logs, Paths.logsDir, Paths.settings, Paths.skins, Paths.fonts, Paths.maps, Paths.mapIcons}) do
     createDirectory(path)
 end
 
@@ -199,50 +293,10 @@ local dependencies = {
         }
     },
     {required = true, name = 'carbJsonConfig', var = 'cjc', localFile = "carbJsonConfig.lua"},
-    {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.0.2"},
-    {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.2"},
-    {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.1.5"}
+    {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.0.3"},
+    {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.3"},
+    {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.1.6"}
 }
-
-function compareVersions(version1, version2)
-    local letterWeights = {
-        A = 1, B = 2, C = 3, D = 4, E = 5,
-        a = 1, b = 2, c = 3, d = 4, e = 5,
-        alpha = 1, beta = 2, rc = 3, p = 4, h = 5
-    }
-
-    local function parseVersion(version)
-        local parts = {}
-        for numPart, letterPart in version:gmatch("(%d+)(%a*)") do
-            table.insert(parts, {num = tonumber(numPart), letter = letterPart:lower()})
-        end
-        return parts
-    end
-
-    local function getLetterWeight(letter)
-        return letterWeights[letter] or 0
-    end
-
-    local v1 = parseVersion(version1)
-    local v2 = parseVersion(version2)
-
-    local maxLength = math.max(#v1, #v2)
-    for i = 1, maxLength do
-        local part1 = v1[i] or {num = 0, letter = ""}
-        local part2 = v2[i] or {num = 0, letter = ""}
-        
-        if part1.num ~= part2.num then
-            return (part1.num > part2.num) and 1 or -1
-        end
-        
-        local weight1 = getLetterWeight(part1.letter)
-        local weight2 = getLetterWeight(part2.letter)
-        if weight1 ~= weight2 then
-            return (weight1 > weight2) and 1 or -1
-        end
-    end
-    return 0
-end
 
 local function downloadFiles(table, onCompleteCallback)
     local downloadsInProgress = 0
@@ -438,6 +492,7 @@ function deepCopy(original)
             copy[k] = v
         end
     end
+    setmetatable(copy, getmetatable(original))
     return copy
 end
 
@@ -448,17 +503,19 @@ function deepCopyWithIgnoreKeys(original, ignoreKeys)
         break
     end
     if isEmpty then
-        return deepCopy(original)
+        local copy = deepCopy(original)
+        return copy
     end
 
     local copy = {}
     for k, v in pairs(original) do
         if type(v) == "table" and not ignoreKeys[k] then
             copy[k] = deepCopyWithIgnoreKeys(v, ignoreKeys)
-        elseif not ignoreKeys[k] and type(v) ~= "cdata" then
+        elseif not ignoreKeys[k] then
             copy[k] = v
         end
     end
+    setmetatable(copy, getmetatable(original))
     return copy
 end
 
@@ -681,24 +738,10 @@ end
 
 function fetchJsonDataDirectlyFromURL(url, callback)
     local function onComplete(decodedData)
-        writeTableStructure(decodedData)
         callback(decodedData)
     end
 
     downloads:queueFetch(url, onComplete)
-end
-
-function writeTableStructure(t, indent)
-    indent = indent or ""
-
-    for k,v in pairs(t) do
-        if type(v) == "table" then
-            print(indent .. tostring(k))
-            writeTableStructure(v, indent .. "  ")
-        else
-            print(indent .. tostring(k) .. " = " .. tostring(v))
-        end
-    end
 end
 
 skinsUrls = {}
@@ -818,8 +861,13 @@ for name, color in pairs(colors.list()) do
     imguiRGBA[name] = imgui.ImVec4(clrs.r, clrs.g, clrs.b, clrs.a)
 end
 
+
 new, str, sizeof, copy = imgui.new, ffi.string, ffi.sizeof, ffi.copy
 ped, h = playerPed, playerHandle
+
+function _str(string)
+    return u8(str(string))
+end
 
 hzrpHealth = new.int(5000000)
 isLoadingObjects = new.bool(false)
@@ -839,14 +887,14 @@ chargeList = nil
 
 DefaultSettings = {
     enableDebugMessages = new.bool(false),
-    checkForUpdatesAtStart = new.bool(true),
+    checkForUpdatesAtStart = new.bool(false),
     updateInProgress = new.bool(false),
     lastVersion = new.char[32](""),
     fetchBeta = new.bool(false),
     autoReconnect = new.bool(true),
     autoRepair = new.bool(true),
     autoFind = new.bool(true),
-    autoPicklockOnFail = new.bool(false),
+    autoPicklockOnFail = new.bool(true),
     autoPicklockOnSuccess = new.bool(false),
     autoFarm = new.bool(false),
     noRadio = new.bool(false),
@@ -865,7 +913,6 @@ DefaultSettings = {
     blankMessagesAtConnection = new.bool(true)
 }
 Settings = deepCopyWithIgnoreKeys(DefaultSettings, {})
-cjc.load(Files.settings, Settings)
 
 DefaultFamily = {
     name = new.char[32](""),
@@ -875,7 +922,6 @@ DefaultFamily = {
     disableAfterCapturing = new.bool(true)
 }
 Family = deepCopyWithIgnoreKeys(DefaultFamily, {})
-cjc.load(Files.family, Family)
 
 DefaultFaction = {
     type = new.char[32](""),
@@ -893,7 +939,6 @@ DefaultFaction = {
     showCones = new.bool(true)
 }
 Faction = deepCopyWithIgnoreKeys(DefaultFaction, {})
-cjc.load(Files.faction, Faction)
 
 DefaultAutoVest = {
     autoGuard = new.bool(true),
@@ -912,7 +957,6 @@ DefaultAutoVest = {
     namesUrl = new.char[256](Urls.names())
 }
 AutoVest = deepCopyWithIgnoreKeys(DefaultAutoVest, doesFileExist(Files.autovest) and {"skins", "names"} or {})
-cjc.load(Files.autovest, AutoVest)
 
 DefaultElements = {
     offeredTo = {
@@ -970,7 +1014,6 @@ DefaultElements = {
     }
 }
 Elements = deepCopyWithIgnoreKeys(DefaultElements, {})
-cjc.load(Files.elements, Elements)
 
 DefaultCurrentPlayer = {
     name = new.char[32](""),
@@ -978,7 +1021,6 @@ DefaultCurrentPlayer = {
     welcomeMessage = new.bool(false)
 }
 CurrentPlayer = deepCopyWithIgnoreKeys(DefaultCurrentPlayer, {})
-cjc.load(Files.currentplayer, CurrentPlayer)
 
 DefaultWindows = {
     positions = {
@@ -988,10 +1030,8 @@ DefaultWindows = {
         Skins = imgui.ImVec2(resX / 2, resY / 2),
         Charges = imgui.ImVec2(resX / 2, resY / 2),
         Names = imgui.ImVec2(resX / 2, resY / 2),
-        BlackMarket = imgui.ImVec2(resX / 2, resY / 2),
-        FactionLocker = imgui.ImVec2(resX / 2, resY / 2),
         FastMap = imgui.ImVec2(resX / 2, resY / 2),
-        ATM = imgui.ImVec2(resX / 2, resY / 2),
+        ATM = imgui.ImVec2(resX / 2, resY / 2)
     },
     colors = {
         titleBar = imguiRGBA["TWPURPLE"],
@@ -1003,7 +1043,6 @@ DefaultWindows = {
     }
 }
 Windows = deepCopyWithIgnoreKeys(DefaultWindows, {})
-cjc.load(Files.windows, Windows)
 
 DefaultLockers = {
     BlackMarket = {
@@ -1022,13 +1061,12 @@ DefaultLockers = {
     }
 }
 Lockers = deepCopyWithIgnoreKeys(DefaultLockers, doesFileExist(Files.lockers) and {"Kit1", "Kit2", "Kit3", "Locations"} or {})
-cjc.load(Files.lockers, Lockers)
 
 DefaultVehicleStorage = {
     Vehicles = {},
-    enable = new.bool(false),
-    menu = new.bool(false),
-    chatInput = new.bool(false),
+    enable = new.bool(true),
+    menu = new.bool(true),
+    chatInput = new.bool(true),
     chatInputText = new.bool(false),
     ShowBackground = new.bool(true),
     BackgroundColor = colors.changeAlpha(clr_BLACK, 225),
@@ -1040,7 +1078,6 @@ DefaultVehicleStorage = {
     Rounding = new.float[1](5.0)
 }
 VehicleStorage = deepCopyWithIgnoreKeys(DefaultVehicleStorage, doesFileExist(Files.vehiclestorage) and {"Vehicles"} or {})
-cjc.load(Files.vehiclestorage, VehicleStorage)
 
 DefaultTimeAndWeather = {
     hour = new.int(12),
@@ -1054,49 +1091,46 @@ DefaultTimeAndWeather = {
     enableSun = new.bool(true)
 }
 TimeAndWeather = deepCopyWithIgnoreKeys(DefaultTimeAndWeather, {})
-cjc.load(Files.timeandweather, TimeAndWeather)
 
 DefaultWanted = {
-    Enabled = new.bool(false),
+    Enabled = new.bool(true),
     List = {},
     Pos = imgui.ImVec2(500, 500),
-    BackgroundColor = colors.changeAlpha(clr_BLACK, 225),
+    BackgroundColor = imguiRGBA["BLACK"], --colors.changeAlpha(clr_BLACK, 225),
     ShowBackground = new.bool(true),
-    BorderColor = colors.changeAlpha(clr_WHITE, 255),
+    BorderColor = imguiRGBA["WHITE"], --colors.changeAlpha(clr_WHITE, 255),
     ShowBorder = new.bool(true),
     RefreshColor = clr_TEAM_GROVE_COLOR,
-    ShowRefresh = new.bool(false),
+    ShowRefresh = new.bool(true),
+    ShowPreview = new.bool(true),
     AFKTextColor = clr_TWRED,
     MostWantedColor = clr_TWRED,
-    ShowAFK = new.bool(false),
+    ShowAFK = new.bool(true),
     BorderSize = new.float[1](2.0),
     Pivot = imgui.ImVec2(0.5, 1.0),
     Padding = imgui.ImVec2(8.0, 8.0),
     Rounding = new.float[1](5.0),
-    Stars = new.bool(false),
+    Stars = new.bool(true),
     Ping = new.bool(false),
     Timer = new.float[1](8.0),
     Expiry = {
         disconnected = new.float[1](10.0),
-        lawyer = new.float[1](10.0),
+        lawyerd = new.float[1](10.0),
         processed = new.float[1](10.0),
         cleared = new.float[1](10.0)
     }
 }
 Wanted = deepCopyWithIgnoreKeys(DefaultWanted, doesFileExist(Files.wanted) and {"List", "Pos"} or {})
-cjc.load(Files.wanted, Wanted)
 
 DefaultCharges = {
     List = {}
 }
 Charges = deepCopyWithIgnoreKeys(DefaultCharges, doesFileExist(Files.charges) and {"List"} or {})
-cjc.load(Files.charges, Charges)
 
 DefaultFastMap = {
-    Enable = new.bool(false),
+    Enable = new.bool(false)
 }
 FastMap = deepCopyWithIgnoreKeys(DefaultFastMap, {})
-cjc.load(Files.fastmap, FastMap)
 
 DefaultKeybinds = {
     Accept = {Toggle = new.bool(true), Keys = {VK_MENU, VK_V}, Types = {'KeyDown', 'KeyPressed'}},
@@ -1116,12 +1150,11 @@ DefaultKeybinds = {
     Reconnect = {Toggle = new.bool(true), Keys = {VK_SHIFT, VK_0}, Types = {'KeyDown', 'KeyPressed'}},
     UsePot = {Toggle = new.bool(true), Keys = {VK_F2}, Types = {'KeyPressed'}},
     UseCrack = {Toggle = new.bool(true), Keys = {VK_F3}, Types = {'KeyPressed'}},
-    ReloadWeapon = {Toggle = new.bool(false), Keys = {VK_R}, Types = {'KeyPressed'}},
+    ReloadWeapon = {Toggle = new.bool(true), Keys = {VK_R}, Types = {'KeyPressed'}},
     FirstAid = {Toggle = new.bool(true), Keys = {VK_F1}, Types = {'KeyPressed'}},
     FastMap = {Toggle = new.bool(true), Keys = {VK_M}, Types = {'KeyPressed'}}
 }
 Keybinds = deepCopyWithIgnoreKeys(DefaultKeybinds, doesFileExist(Files.keybinds) and {"Keys", "Types"} or {})
-cjc.load(Files.keybinds, Keybinds)
 
 function loadAllConfigs()
     cjc.load(Files.settings, Settings)
@@ -1139,6 +1172,23 @@ function loadAllConfigs()
     cjc.load(Files.fastmap, FastMap)
     cjc.load(Files.keybinds, Keybinds)
 end
+
+loadAllConfigs()
+
+settingsMeta = getmetatable(Settings)
+familyMeta = getmetatable(Family)
+factionMeta = getmetatable(Faction)
+autoVestMeta = getmetatable(AutoVest)
+elementsMeta = getmetatable(Elements)
+currentPlayerMeta = getmetatable(CurrentPlayer)
+windowsMeta = getmetatable(Windows)
+lockersMeta = getmetatable(Lockers)
+vehicleStorageMeta = getmetatable(VehicleStorage)
+timeAndWeatherMeta = getmetatable(TimeAndWeather)
+wantedMeta = getmetatable(Wanted)
+chargesMeta = getmetatable(Charges)
+fastMapMeta = getmetatable(FastMap)
+keybindsMeta = getmetatable(Keybinds)
 
 function saveAllConfigs()
     Settings()
@@ -1159,33 +1209,60 @@ end
 
 function resetAllConfigs()
     Settings = deepCopy(DefaultSettings)
-    cjc.load(Files.settings, Settings)
+    setmetatable(Settings, settingsMeta)
+    Settings("reset")
+
     Family = deepCopy(DefaultFamily)
-    cjc.load(Files.family, Family)
+    setmetatable(Family, familyMeta)
+    Family("reset")
+
     Faction = deepCopy(DefaultFaction)
-    cjc.load(Files.faction, Faction)
+    setmetatable(Faction, factionMeta)
+    Faction("reset")
+
     AutoVest = deepCopy(DefaultAutoVest)
-    cjc.load(Files.autovest, AutoVest)
+    setmetatable(AutoVest, autoVestMeta)
+    AutoVest("reset")
+
     Elements = deepCopy(DefaultElements)
-    cjc.load(Files.elements, Elements)
+    setmetatable(Elements, elementsMeta)
+    Elements("reset")
+
     CurrentPlayer = deepCopy(DefaultCurrentPlayer)
-    cjc.load(Files.currentplayer, CurrentPlayer)
+    setmetatable(CurrentPlayer, currentPlayerMeta)
+    CurrentPlayer("reset")
+
     Windows = deepCopy(DefaultWindows)
-    cjc.load(Files.windows, Windows)
+    setmetatable(Windows, windowsMeta)
+    Windows("reset")
+
     Lockers = deepCopy(DefaultLockers)
-    cjc.load(Files.lockers, Lockers)
+    setmetatable(Lockers, lockersMeta)
+    Lockers("reset")
+
     VehicleStorage = deepCopy(DefaultVehicleStorage)
-    cjc.load(Files.vehiclestorage, VehicleStorage)
+    setmetatable(VehicleStorage, vehicleStorageMeta)
+    VehicleStorage("reset")
+
     TimeAndWeather = deepCopy(DefaultTimeAndWeather)
-    cjc.load(Files.timeandweather, TimeAndWeather)
+    setmetatable(TimeAndWeather, timeAndWeatherMeta)
+    TimeAndWeather("reset")
+
     Wanted = deepCopy(DefaultWanted)
-    cjc.load(Files.wanted, Wanted)
+    setmetatable(Wanted, wantedMeta)
+    Wanted("reset")
+
     Charges = deepCopy(DefaultCharges)
-    cjc.load(Files.charges, Charges)
+    setmetatable(Charges, chargesMeta)
+    Charges("reset")
+
     FastMap = deepCopy(DefaultFastMap)
-    cjc.load(Files.fastmap, FastMap)
+    setmetatable(FastMap, fastMapMeta)
+    FastMap("reset")
+
     Keybinds = deepCopy(DefaultKeybinds)
-    cjc.load(Files.keybinds, Keybinds)
+    setmetatable(Keybinds, keybindsMeta)
+    Keybinds("reset")
 end
 
 function formattedAddChatMessage(message, color)
@@ -1203,6 +1280,24 @@ function debugMessage(message, showChat, showPrint)
             print(message)
         end
     end
+end
+
+function logToFile(message, filename)
+    local timestamp = os.date("%Y-%m-%d %H:%M:%S")
+    local fileDate = os.date("%Y-%m-%d")
+    sampfuncsLog(string.format("[%s] {%06x}[%s] {FFFFFF}%s", timestamp, clr_GREY, shortName:upper(), message))
+
+    filename = Paths.logsDir .. (filename or "default.log")
+    filename = filename:gsub("%.log$", "") .. "-" .. fileDate .. ".log"
+
+    local file = io.open(filename, "a")
+    if not file then
+        print("Error: Unable to open log file " .. filename)
+        return
+    end
+
+    file:write(string.format("[%s] %s\n", timestamp, removeHexBrackets(message)))
+    file:close()
 end
 
 function calculateTotalKitPrice(kit, items)
@@ -1419,9 +1514,20 @@ factionData = {
     LSPD = {
         enabled = true,
         skins = {
-            266, 267, 280, 281, 282, 283, 284, 285, 288, 300, 301, 302, 306, 307, 309, 310, 311
+            71,
+            306,
+            307,
+            280,
+            266,
+            281,
+            265,
+            267,
+            300,
+            301,
+            284,
+            285
         },
-        color = clr_TEAM_BLUE_COLOR,
+        color = clr_LSPD,
         ranks = {
             [1] = "Cadet",
             [2] = "Officer",
@@ -1435,7 +1541,17 @@ factionData = {
     ARES = {
         enabled = true,
         skins = {
-            61, 71, 73, 163, 164, 165, 166, 179, 191, 206, 287
+            165,
+            166,
+            164,
+            163,
+            61,
+            287,
+            191,
+            179,
+            206,
+            73,
+            253
         },
         color = clr_ARES,
         ranks = {
@@ -1451,7 +1567,12 @@ factionData = {
     FBI = {
         enabled = true,
         skins = {
-            120, 141, 253, 286, 294
+            286,
+            294,
+            120,
+            57,
+            141,
+            150
         },
         color = clr_TEAM_FBI_COLOR,
         ranks = {
@@ -1464,10 +1585,10 @@ factionData = {
             [7] = "Director"
         }
     },
-    GOV = {
+    --[[GOV = {
         enabled = false,
         skins = {
-            --120, 141, 253, 286, 294
+            -- Already in other factions
         },
         color = clr_GOV,
         ranks = {
@@ -1479,11 +1600,17 @@ factionData = {
             [6] = "Commissioner",
             [7] = "Senator"
         }
-    },
+    },]]
     SASD = {
         enabled = true,
         skins = {
-            265, 266, 267, 280, 281, 282, 283, 284, 285, 288, 300, 301, 302, 306, 307, 309, 310, 311
+            309,
+            282,
+            302,
+            310,
+            311,
+            283,
+            288
         },
         color = clr_SASD,
         ranks = {
@@ -1498,7 +1625,15 @@ factionData = {
     }
 }
 
-factions = {colors = {}, skins = {}, names = {}, ranks = {}, badges = {}, active = {}, enteredTurf = false}
+factions = {
+    colors = {}, 
+    skins = {}, 
+    names = {}, 
+    ranks = {}, 
+    badges = {}, 
+    active = {}, 
+    enteredTurf = false
+}
 
 for name, faction in pairs(factionData) do
     if faction.enabled then
@@ -1598,7 +1733,7 @@ farmer = {
 farmerDefaults = deepCopy(farmer)
 
 wanted = {
-    wantedTypes = {"disconnected", "lawyer", "processed", "cleared"},
+    wantedTypes = {"disconnected", "lawyerd", "processed", "cleared"},
     lawyer = true,
     listReceived = false,
     lastUpdate = 0,
@@ -1637,6 +1772,7 @@ lockers = {
         gettingItem = false,
         currentKey = nil,
         obtainedItems = {},
+        currentKit = 1,
         thread = nil,
         Items = {
             [1] = {label = 'Health/Armor', index = 2, weapon = nil, price = 350},
@@ -1678,6 +1814,7 @@ lockers = {
         gettingItem = false,
         currentKey = nil,
         obtainedItems = {},
+        currentKit = 1,
         thread = nil,
         Items = {
             [1] = {label = 'Deagle', index = 0, weapon = 24, price = nil},
@@ -1721,7 +1858,14 @@ flagValues = {
 }
 
 updateStatus = "up_to_date"
-currentContent = nil
+currentContent = {
+    version = "N/A",
+    lastversion = "N/A",
+    updatedBy = "N/A",
+    date = string.format("%02d/01/%02d", os.date("%m"), os.date("%Y")),
+    time = string.format("%02d:%02d", os.date("%H"), os.date("%M")),
+    commitURL = "N/A"
+}
 
 updateStatusIcons = {
     up_to_date = function(showIcon) 
@@ -1750,13 +1894,13 @@ updateTypeStyles = {
 }
 
 titleBar = function(message)
-    return ("{%06x}%s{%06x} %s - v%s - %s"):format(clr_GREEN, getImGuiFontIcon("CANNABIS"), clr_WHITE, shortName:upper(), scriptVersion, message)
+    return ("{%06x}%s{%06x} %s - %s"):format(clr_GREEN, getImGuiFontIcon("CANNABIS"), clr_WHITE, shortName:upper(), message)
 end
 
 menuDefaultFlags = imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoTitleBar
 menuDefaultOverlayFlags = imgui.WindowFlags.NoDecoration + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoScrollWithMouse + imgui.WindowFlags.NoScrollbar
+menuInitialized = new.bool(false)
 menu = {
-    Initialized = new.bool(false),
     Confirm = {
         flags = menuDefaultFlags,
         title = function() return titleBar("Update Script") end,
@@ -1765,7 +1909,8 @@ menu = {
         pivot = imgui.ImVec2(0.5, 0.5),
         update = new.bool(false),
         dragging = new.bool(true),
-        titlebarHeight = new.int(30)
+        titlebarHeight = new.int(30),
+        borderSize = new.float(1)
     },
 	Settings = {
         flags = menuDefaultFlags,
@@ -1777,7 +1922,8 @@ menu = {
         pivot = imgui.ImVec2(0.5, 0.5),
 		pageId = 1,
         dragging = new.bool(true),
-        titlebarHeight = new.int(30)
+        titlebarHeight = new.int(30),
+        borderSize = new.float(1)
 	},
     Charges = {
         flags = menuDefaultFlags,
@@ -1786,47 +1932,30 @@ menu = {
         size = imgui.ImVec2(575, 420),
         pivot = imgui.ImVec2(0.5, 0.5),
         dragging = new.bool(true),
-        titlebarHeight = new.int(30)
+        titlebarHeight = new.int(30),
+        borderSize = new.float(1)
     },
 	Names = {
         flags = menuDefaultFlags,
         title = function() return titleBar("Names") end,
 		window = new.bool(false),
-        size = imgui.ImVec2(494, 218),
+        size = imgui.ImVec2(495, 218),
         pivot = imgui.ImVec2(0.5, 0.5),
         dragging = new.bool(true),
-        titlebarHeight = new.int(30)
+        titlebarHeight = new.int(30),
+        borderSize = new.float(1)
 	},
 	Skins = {
         flags = menuDefaultFlags,
         title = function() return titleBar("Skins") end,
 		window = new.bool(false),
-        size = imgui.ImVec2(494, 439),
+        size = imgui.ImVec2(495, 439),
         pivot = imgui.ImVec2(0.5, 0.5),
 		selected = -1,
         editingSkins = new.bool(false),
         dragging = new.bool(true),
-        titlebarHeight = new.int(30)
-	},
-	BlackMarket = {
-        flags = menuDefaultFlags,
-        title = function(label, pageId, totalPrice) return string.format("%s - Kit: %d - $%s", label, pageId, formatNumber(totalPrice)) end,
-		window = new.bool(false),
-        size = imgui.ImVec2(226, 285),
-        pivot = imgui.ImVec2(0.5, 0.5),
-        pageId = 1,
-        dragging = new.bool(true),
-        titlebarHeight = new.int(30)
-	},
-	FactionLocker = {
-        flags = menuDefaultFlags,
-        title = function(label, pageId, totalPrice) return string.format("%s - Kit: %d - $%s", label, pageId, formatNumber(totalPrice)) end,
-		window = new.bool(false),
-        size = imgui.ImVec2(226, 285),
-        pivot = imgui.ImVec2(0.5, 0.5),
-        pageId = 1,
-        dragging = new.bool(true),
-        titlebarHeight = new.int(30)
+        titlebarHeight = new.int(30),
+        borderSize = new.float(1)
 	},
     ATM = {
         flags = menuDefaultFlags,
@@ -1837,12 +1966,13 @@ menu = {
         size = imgui.ImVec2(350, 256),
         pivot = imgui.ImVec2(0.5, 0.5),
         dragging = new.bool(true),
-        titlebarHeight = new.int(30)
+        titlebarHeight = new.int(30),
+        borderSize = new.float(1)
     },
     VehicleStorage = {
         title = function() 
-            if u8(str(CurrentPlayer.name)) ~= "" then
-                local vehicles = VehicleStorage.Vehicles[u8(str(CurrentPlayer.name))]
+            if _str(CurrentPlayer.name) ~= "" then
+                local vehicles = VehicleStorage.Vehicles[_str(CurrentPlayer.name)]
                 local spawnedVehicles = 0
                 for _, vehicle in pairs(vehicles) do
                     if vehicle.status == "Spawned" or vehicle.status == "Occupied" or vehicle.status == "Damaged" then
@@ -1860,13 +1990,16 @@ menu = {
 		window = new.bool(false),
         size = imgui.ImVec2(338, 165),
         dragging = new.bool(false),
-        titlebarHeight = new.int(-1)
+        titlebarHeight = new.int(-1),
+        borderSize = new.float(1)
     },
     Wanted = {
         flags = menuDefaultOverlayFlags,
         title = "Wanted List",
         window = new.bool(true),
-        titlebarHeight = new.int(-1)
+        size = imgui.ImVec2(0, 0),
+        titlebarHeight = new.int(-1),
+        borderSize = new.float(1)
     },
     FastMap = {
         flags = menuDefaultOverlayFlags,
@@ -1877,7 +2010,8 @@ menu = {
         size = imgui.ImVec2(resX - 380, resY - 380),
         pivot = imgui.ImVec2(0.5, 0.5),
         dragging = new.bool(true),
-        titlebarHeight = new.int(-1)
+        titlebarHeight = new.int(-1),
+        borderSize = new.float(1)
 	}
 }
 
@@ -2058,6 +2192,24 @@ function downloadMapFiles()
     end)
 end
 
+function checkAutoFetches()
+    if AutoVest.autoFetchSkins[0] then
+        fetchJsonDataDirectlyFromURL(_str(AutoVest.skinsUrl), function(data)
+            for _, skinId in ipairs(data) do
+                AutoVest.skins[tostring(skinId)] = true
+            end
+        end)
+    end
+
+    if AutoVest.autoFetchNames[0] then
+        fetchJsonDataDirectlyFromURL(_str(AutoVest.namesUrl), function(data)
+            for _, name in ipairs(data) do
+                AutoVest.names[tostring(name)] = true
+            end
+        end)
+    end
+end
+
 function updateCheck(callback)
     fetchJsonDataDirectlyFromURL(Urls.update(), function(data)
         if data and data.version and data.lastversion then
@@ -2078,7 +2230,14 @@ function updateCheck(callback)
             end
         else
             updateStatus = "failed"
-            currentContent = nil
+            currentContent = {
+                version = "N/A",
+                lastversion = "N/A",
+                updatedBy = "N/A",
+                date = string.format("%02d/01/%02d", os.date("%m"), os.date("%Y")),
+                time = string.format("%02d:%02d", os.date("%H"), os.date("%M")),
+                commitURL = "N/A"
+            }
             if callback then
                 callback()
             end
@@ -2099,13 +2258,13 @@ function updateScript()
 
                 local remove, error = pcall(os.remove, scriptPath)
                 if not remove then
-                    print("Error removing file: " .. error)
+                    logToFile("Error removing file: " .. error, "error")
                     return
                 end
 
                 local move, error = os.rename(Files.script, scriptPath)
                 if not move then
-                    print("Error moving file: " .. error)
+                    logToFile("Error moving file: " .. error, "error")
                     return
                 end
 
@@ -2138,42 +2297,20 @@ end
 
 initFunctions = {
     function()
-        debugMessage("Checking Skins", true, true)
         downloadSkinFiles()
+        debugMessage("Checking Skins finished", true, true)
     end,
     function()
-        debugMessage("Checking Maps", true, true)
         downloadMapFiles()
+        debugMessage("Checking Maps finished", true, true)
     end,
     function()
-        debugMessage("Starting Auto Fetch", true, true)
-        if AutoVest.autoFetchSkins[0] then
-            fetchJsonDataDirectlyFromURL(u8(str(AutoVest.skinsUrl)), function(data)
-                for _, skinId in ipairs(data) do
-                    AutoVest.skins[tonumber(skinId)] = true
-                end
-            end)
-        end
-
-        for skinId, _ in pairs(AutoVest.skins) do
-            if type(skinId) == "string" then
-                AutoVest.skins[skinId] = nil
-                AutoVest.skins[tonumber(skinId)] = true
-            end
-        end
-
-        if AutoVest.autoFetchNames[0] then
-            fetchJsonDataDirectlyFromURL(u8(str(AutoVest.namesUrl)), function(data)
-                for _, name in ipairs(data) do
-                    AutoVest.names[tostring(name)] = true
-                end
-            end)
-        end
+        checkAutoFetches()
+        debugMessage("Auto Fetch finished", true, true)
     end,
     function()
-        debugMessage("Starting Update Checks", true, true)
         if Settings.updateInProgress[0] then
-            formattedAddChatMessage(("You have successfully upgraded from Version: %s to %s"):format(u8(str(Settings.lastVersion)), scriptVersion))
+            formattedAddChatMessage(("You have successfully upgraded from Version: %s to %s"):format(_str(Settings.lastVersion), scriptVersion))
             Settings.updateInProgress[0] = false
             Settings()
         end
@@ -2183,19 +2320,20 @@ initFunctions = {
                 mimtoasts.Show(updateStatusIcons[updateStatus](false) or "Update", updateTypeStyles[updateStatus] or 0, 8)
             end)
         end
+        debugMessage("Update Checks Finished", true, true)
     end,
     function()
-        debugMessage("Initializing ImGui and Fonts", true, true)
-        menu.Initialized[0] = true
+        menuInitialized[0] = true
+        debugMessage("menuInitialized set to true", true, true)
 
         createFonts()
+        debugMessage("Fonts initialized", true, true)
     end,
     function()
-        debugMessage("Starting registerClientCommands", true, true)
         registerClientCommands()
+        debugMessage("registerClientCommands initialized", true, true)
     end,
     function()
-        debugMessage("Setting Weather/Time/Sun", true, true)
         if TimeAndWeather.modifyWeather[0] then
             setWeather(TimeAndWeather.weather[0])
         end
@@ -2205,10 +2343,9 @@ initFunctions = {
         end
 
         toggleSun(TimeAndWeather.enableSun[0])
+        debugMessage("Weather/Time/Sun initialized", true, true)
     end,
     function()
-        debugMessage("Setting timers", true, true)
-
         timers.Vest.timer = setDonorGuardTime(AutoVest.donor[0])
 
         local currentTime = os.clock()
@@ -2225,10 +2362,11 @@ initFunctions = {
                 timer.sentTime = currentTime - timer.timeOut
             end
         end
+        debugMessage("Timers initialized", true, true)
     end,
     function()
-        debugMessage("Initizaling Locker Key Functions", true, true)
         setupLockerKeyFunctions()
+        debugMessage("Locker Key Functions initialized", true, true)
     end
 }
 
@@ -2245,6 +2383,10 @@ function initializeFunctions()
 
         formattedAddChatMessage(("%s has initialized! {%06x}Type /%s or /ab help."):format(scriptVersion, clr_GREY, shortName))
         mimtoasts.Show(("%s has initialized!"):format(scriptVersion), 0, 8)
+
+        if CurrentPlayer.welcomeMessage[0] and sampGetGamestate() == 3 then
+            formattedAddChatMessage("You can use '/ab detectmode' to resync the script.")
+        end
         initThread:terminate()
         initThread = nil
     end)
@@ -2266,6 +2408,12 @@ function main()
 
     sampRegisterChatCommand("editcolors", function()
         colorEditor[0] = not colorEditor[0]
+    end)
+
+    sampRegisterChatCommand("test2", function()
+        for name in pairs(menu) do
+            menu[name].window[0] = true
+        end
     end)
 
     lua_thread.create(function()
@@ -2297,6 +2445,8 @@ function main()
         radarTrace = ffi.cast("struct tRadarTrace*", 0xBA86F0)
 
         centerPlayerOnMap[0] = false
+
+        debugMessage("Fast Map has initialized!", true, true)
     end)
 
     while true do wait(1)
@@ -2313,27 +2463,6 @@ function main()
                 end
             end
         end]]
-
-        if VehicleStorage.enable[0] and VehicleStorage.menu[0] and (VehicleStorage.chatInputText[0] or VehicleStorage.chatInput[0]) then
-            local showVehicleStorage = false
-            
-            if (VehicleStorage.chatInputText[0] and chatInputActive[0]) and sampGetChatInputText():find("/[vV]") or (VehicleStorage.chatInput[0] and chatInputActive[0]) then
-                showVehicleStorage = true
-            end
-            
-            menu.VehicleStorage.window[0] = showVehicleStorage
-        end
-
-        for name, _ in pairs(lockers) do
-            resetLockerProcessing(name, Lockers[name].Locations)
-        end
-
-        if isCharInAnyCar(ped) and Settings.noRadio[0] then
-            currentRadio[0] = getRadioChannel()
-        end
-
-        cursorActive[0] = sampIsCursorActive()
-        chatInputActive[0] = sampIsChatInputActive()
 
         functionListeners(function(success)
             initializeFunctions()
@@ -2417,12 +2546,13 @@ function checkAdminDuty()
     return aduty == 1
 end
 
-function formatWantedString(entry, allowPing, allowStars, fakePing)
-    fakePing = fakePing or false
+function formatWantedString(entry, usePing, useStars)
     if entry.charges > 0 then
-        local pingInfo = (allowPing and Wanted.Ping[0]) and string.format(" (Ping: %d):", fakePing and 55 or sampGetPlayerPing(entry.id)) or ""
+        local pingInfo = usePing and string.format(" (Ping: %d):", (entry.demo and entry.ping or sampGetPlayerPing(entry.id))) or ""
         local chargeColor = entry.charges == 6 and Wanted.MostWantedColor or clr_LIGHTGREY
-        local chargeInfo = (allowStars and Wanted.Stars[0]) and string.rep(getImGuiFontIcon("STAR"), entry.charges) or string.format("%d outstanding %s.", entry.charges, entry.charges == 1 and "charge" or "charges")
+        local chargeInfo = useStars and 
+            string.rep(getImGuiFontIcon("STAR"), entry.charges) or 
+            string.format("%d outstanding %s.", entry.charges, entry.charges == 1 and "charge" or "charges")
     
         return string.format("%s (%d):%s {%06x}%s", 
             entry.name, 
@@ -2432,8 +2562,8 @@ function formatWantedString(entry, allowPing, allowStars, fakePing)
             chargeInfo
         )
     else
-        local currentTime = os.clock()
-        local timeRemaining = (entry.timestamp + getEntryExpiryTime(entry)) - currentTime
+        local currentTime = entry.demo and 0 or os.clock()
+        local timeRemaining = entry.timestamp + getEntryExpiryTime(entry) - currentTime
 
         local entryId = not entry.disconnected and string.format(" (%d)", entry.id or -1) or ""
         return string.format("%s%s - %s (%ds)", entry.name, entryId, getEntryRemovalTitle(entry), timeRemaining)
@@ -2443,7 +2573,7 @@ end
 function getEntryRemovalTitle(entry)
     for _, name in ipairs(wanted.wantedTypes) do
         if entry[name] then
-            return name:upper()
+            return name:upperFirst()
         end
     end
     return "Unknown"
@@ -2455,7 +2585,7 @@ function getEntryExpiryTime(entry)
             return expiry[0]
         end
     end
-    return 0.1
+    return 10.0
 end
 
 function clearWantedList()
@@ -2471,12 +2601,13 @@ function createWantedEntry(name, id, charges, currentTime)
         charges = charges or 0,
         timestamp = currentTime or os.clock(),
         active = true,
-        lawyer = false,
+        lawyerd = false,
         disconnected = false,
         processed = false,
         cleared = false,
         markedDeactivated = false,
-        updated = true
+        updated = true,
+        demo = false
     }
 end
 
@@ -2490,14 +2621,15 @@ end
 function resetEntry(entry, currentTime)
     return updateEntry(entry, {
         active = false,
-        lawyer = false,
+        lawyerd = false,
         disconnected = false,
         processed = false,
         cleared = false,
         charges = 0,
         timestamp = currentTime or os.clock(),
         markedDeactivated = true,
-        updated = false
+        updated = false,
+        demo = false
     })
 end
 
@@ -2518,12 +2650,13 @@ function updateWantedList(updateId, updateType, playerName, playerId, playerChar
             updateEntry(entry, {
                 timestamp = currentTime,
                 active = true,
-                lawyer = false,
+                lawyerd = false,
                 disconnected = false,
                 processed = false,
                 cleared = false,
                 markedDeactivated = false,
-                updated = true
+                updated = true,
+                demo = false
             })
             
             found = true
@@ -2539,40 +2672,34 @@ function updateWantedList(updateId, updateType, playerName, playerId, playerChar
             return a.id > b.id
         end)
     end
-    debugMessage(string.format("updateWantedList: ID: %s, Type: %s, Name: %s, ID: %s, Charges: %s, Found: %s", 
-        updateId, updateType, playerName, playerId, playerCharges, found), false, true)
 end
 
 function checkWantedList(updateType, playerName, playerId)
     local currentTime = os.clock()
     
     for _, entry in ipairs(Wanted.List) do
-        --[[if not sampIsPlayerConnected(entry.id) and updateType ~= "disconnected" then
-            debugMessage(string.format("checkWantedList: %s (%d) is not connected, changing update type to disconnected (%s)", 
-                entry.name, entry.id, updateType), false, true)
-            checkWantedList("disconnected", entry.name, entry.id)
-        end]]
-
         if updateType == "cleared" or updateType == "processed" then
             if entry.name == playerName then
                 resetEntry(entry, currentTime)
                 entry.processed = (updateType == "processed")
                 entry.cleared = (updateType == "cleared")
-                debugMessage(string.format("checkWantedList: Type: %s, Name: %s", updateType, playerName), false, true)
-                break
-            end
-        elseif updateType == "disconnected" or not sampIsPlayerConnected(entry.id) then
-            if (entry.id == playerId or updateType == "update") and entry.active and not entry.markedDeactivated then
-                resetEntry(entry, currentTime)
-                entry.disconnected = true
-                debugMessage(string.format("checkWantedList: Type: %s, ID: %s", updateType, playerId), false, true)
                 break
             end
         elseif updateType == "update" then
             if not entry.updated then
                 if entry.active and not entry.markedDeactivated then
                     entry = resetEntry(entry, currentTime)
-                    entry.lawyer = not (entry.processed or entry.cleared or entry.disconnected)
+
+                    local playerColor = sampGetPlayerColor(entry.id)
+                    if playerColor == clr_ORANGE then
+                        entry.processed = true
+                    end
+
+                    if not sampIsPlayerConnected(entry.id) then
+                        entry.disconnected = true
+                    end
+
+                    entry.lawyerd = not (entry.processed or entry.cleared or entry.disconnected)
                 elseif entry.active and entry.markedDeactivated then
                     entry.active = false
                 end
@@ -2683,18 +2810,18 @@ end
 
 modeTypes = {
     Civilian = function(playerData)
-        return AutoVest.skins[playerData.skinId] ~= nil -- Family skins are used for civilian mode
+        return AutoVest.skins[tostring(playerData.skinId)] ~= nil -- Family skins are used for civilian mode
     end,
     Faction = function(playerData)
         return factions.colors[colors.changeAlpha(playerData.playerColor, 0)] and (not AutoVest.useSkins[0] or factions.skins[playerData.skinId]) ~= nil
     end,
     Family = function(playerData)
-        return AutoVest.skins[playerData.skinId] ~= nil
+        return AutoVest.skins[tostring(playerData.skinId)] ~= nil
     end
 }
 
 function vestModeConditions(playerData)
-    if (AutoVest.everyone[0]) or (AutoVest.useNames[0] and bodyguard.namesList[playerData.playerName]) or (modeTypes[u8(str(Settings.mode))](playerData)) then
+    if (AutoVest.everyone[0]) or (AutoVest.useNames[0] and bodyguard.namesList[playerData.playerName]) or (modeTypes[_str(Settings.mode)](playerData)) then
         return true
     end
     return false
@@ -2885,7 +3012,7 @@ end
 
 function handleLocker(kitNumber, name, label, command)
     if name == "FactionLocker" then
-        if u8(str(Settings.mode)) ~= "Faction" then
+        if _str(Settings.mode) ~= "Faction" then
            return false
         end
     end
@@ -3135,7 +3262,7 @@ local keyFunctions = {
             goto skipRequestBackup
         end
 
-        local mode = u8(str(Settings.mode))
+        local mode = _str(Settings.mode)
         local backupPrimary = mode == "Faction" and "backup" or "fbackup"
         sampSendChat(string.format("/%s", backupPrimary))
 
@@ -3272,7 +3399,7 @@ function createKeybinds()
         end
 
         if keycheck(bind) and #bind.keys > 0 and #bind.type > 0 then
-            if activeCheck(true, true, true, true, true) and not menu.Settings.window[0] then
+            if activeCheck(true, true, true, true, true) then
                 if key == "BikeBind" or not timers.Binds.last[key] or (currentTime - timers.Binds.last[key]) >= timers.Binds.timer then
                     if not value.Toggle[0] and key ~= "SprintBind" then
                         goto skipKeybinds
@@ -3287,7 +3414,9 @@ function createKeybinds()
                     if key ~= "BikeBind" and key ~= "Reconnect" then
                         wanted.lastKeybindTime = currentTime
                     end
-                    break
+                    if key:find("FactionLocker") or key:find("BlackMarket") then
+                        break
+                    end
                 end
             end
         end
@@ -3317,7 +3446,7 @@ function createAutoCapture()
 end
 
 function createGangZoneBounds()
-    if u8(str(Settings.mode)) == "Civilian" then
+    if _str(Settings.mode) == "Civilian" then
         goto skipGangZoneBounds
     end
 
@@ -3700,12 +3829,15 @@ local functionsToRun = {
         id = 1,
         name = "DownloadManager",
         func = function()
-            if downloads --[[and (downloads.isDownloading or downloads.isFetching)]] then
-                downloads:updateDownloads()
+            if downloads then
+                if downloads.isDownloading then
+                    downloads:updateDownloads()
+                end
+                downloads:updateFetches()
             end
         end,
-        interval = 0.001,
-        lastRun = os.clock(),
+        interval = 100 / 1000,
+        lastRun = 0,
         enabled = true,
         serverOnly = false
     },
@@ -3715,8 +3847,8 @@ local functionsToRun = {
         func = function()
             checkAndSendVest(false)
         end,
-        interval = 0.001,
-        lastRun = os.clock(),
+        interval = 250 / 1000,
+        lastRun = 0,
         enabled = true,
         serverOnly = true
     },
@@ -3729,8 +3861,8 @@ local functionsToRun = {
                 formattedAddChatMessage(message)
             end
         end,
-        interval = 0.001,
-        lastRun = os.clock(),
+        interval = 250 / 1000,
+        lastRun = 0,
         enabled = true,
         serverOnly = true
     },
@@ -3738,8 +3870,8 @@ local functionsToRun = {
         id = 4,
         name = "Keybinds",
         func = createKeybinds,
-        interval = 0.001,
-        lastRun = os.clock(),
+        interval = 50 / 1000,
+        lastRun = 0,
         enabled = true,
         serverOnly = false
     },
@@ -3747,8 +3879,8 @@ local functionsToRun = {
         id = 5,
         name = "AutoCapture",
         func = createAutoCapture,
-        interval = 0.1,
-        lastRun = os.clock(),
+        interval = 200 / 1000,
+        lastRun = 0,
         enabled = true,
         serverOnly = true
     },
@@ -3756,8 +3888,8 @@ local functionsToRun = {
         id = 6,
         name = "GangZoneBounds",
         func = createGangZoneBounds,
-        interval = 0.5,
-        lastRun = os.clock(),
+        interval = 500 / 1000,
+        lastRun = 0,
         enabled = true,
         serverOnly = true
     },
@@ -3765,8 +3897,8 @@ local functionsToRun = {
         id = 7,
         name = "AutoFind",
         func = createAutoFind,
-        interval = 0.1,
-        lastRun = os.clock(),
+        interval = 500 / 1000,
+        lastRun = 0,
         enabled = true,
         serverOnly = true
     },
@@ -3774,8 +3906,8 @@ local functionsToRun = {
         id = 8,
         name = "SprunkSpam",
         func = createSprunkSpam,
-        interval = 0.1,
-        lastRun = os.clock(),
+        interval = 250 / 1000,
+        lastRun = 0,
         enabled = true,
         serverOnly = true
     },
@@ -3783,8 +3915,8 @@ local functionsToRun = {
         id = 9,
         name = "AFKCheck",
         func = createAFKCheck,
-        interval = 0.001,
-        lastRun = os.clock(),
+        interval = 250 / 1000,
+        lastRun = 0,
         enabled = true,
         serverOnly = true
     },
@@ -3792,8 +3924,8 @@ local functionsToRun = {
         id = 10,
         name = "DialogResponses",
         func = createDialogResponses,
-        interval = 0.5,
-        lastRun = os.clock(),
+        interval = 500 / 1000,
+        lastRun = 0,
         enabled = true,
         serverOnly = true
     },
@@ -3801,8 +3933,56 @@ local functionsToRun = {
         id = 11,
         name = "WantedCommand",
         func = createWantedCommand,
-        interval = 0.3,
-        lastRun = os.clock(),
+        interval = 500 / 1000,
+        lastRun = 0,
+        enabled = true,
+        serverOnly = true
+    },
+    {
+        id = 12,
+        name = "VehicleStorage",
+        func = function() 
+            cursorActive[0] = sampIsCursorActive()
+            chatInputActive[0] = sampIsChatInputActive()
+            
+            if VehicleStorage.enable[0] and VehicleStorage.menu[0] and (VehicleStorage.chatInputText[0] or VehicleStorage.chatInput[0]) then
+                local showVehicleStorage = false
+                
+                if (VehicleStorage.chatInputText[0] and chatInputActive[0]) and sampGetChatInputText():find("/[vV]") or (VehicleStorage.chatInput[0] and chatInputActive[0]) then
+                    showVehicleStorage = true
+                end
+                
+                menu.VehicleStorage.window[0] = showVehicleStorage
+            end
+        end,
+        interval = 200 / 1000,
+        lastRun = 0,
+        enabled = true,
+        serverOnly = true
+    },
+    {
+        id = 13,
+        name = "LockerProcessing",
+        func = function()
+            for name, _ in pairs(lockers) do
+                resetLockerProcessing(name, Lockers[name].Locations)
+            end
+        end,
+        interval = 1000 / 1000,
+        lastRun = 0,
+        enabled = true,
+        serverOnly = true
+    },
+    {
+        id = 14,
+        name = "Radio",
+        func = function()
+            if isCharInAnyCar(ped) and Settings.noRadio[0] then
+                currentRadio[0] = getRadioChannel()
+            end
+        end,
+        interval = 1000 / 1000,
+        lastRun = 0,
         enabled = true,
         serverOnly = true
     }
@@ -3814,10 +3994,10 @@ function functionListeners(onFunctionsStatus)
         if item.enabled and (item.serverOnly and sampGetGamestate() == 3 or not item.serverOnly) and (currentTime - item.lastRun >= item.interval) then
             local success, err = pcall(item.func)
             if not success then
-                print(string.format("Error in %s function: %s", item.name, err))
+                logToFile(string.format("Error in %s function: %s", item.name, err), "error")
                 item.errorCount = (item.errorCount or 0) + 1
                 if item.errorCount >= 5 then
-                    print(string.format("%s function disabled after repeated errors.", item.name))
+                    logToFile(string.format("%s function disabled after repeated errors.", item.name), "error")
                     item.enabled = false
                 end
             else
@@ -3834,7 +4014,7 @@ function functionListeners(onFunctionsStatus)
 end
 
 function updateCurrentPlayer(force)
-    if force or (u8(str(CurrentPlayer.name)) == "" or CurrentPlayer.id[0] == -1) then
+    if force or (_str(CurrentPlayer.name) == "" or CurrentPlayer.id[0] == -1) then
         local result, playerId = sampGetPlayerIdByCharHandle(ped)
         if not result then
             return nil, nil
@@ -3846,9 +4026,9 @@ function updateCurrentPlayer(force)
         copy(CurrentPlayer.name, nickname)
         CurrentPlayer.id[0] = playerId
         debugMessage(string.format("Current player updated: %s (%d)", nickname, playerId), true, true)
-        return u8(str(CurrentPlayer.name)), CurrentPlayer.id[0]
+        return _str(CurrentPlayer.name), CurrentPlayer.id[0]
     else
-        return u8(str(CurrentPlayer.name)), CurrentPlayer.id[0]
+        return _str(CurrentPlayer.name), CurrentPlayer.id[0]
     end
 end
 
@@ -3970,7 +4150,7 @@ local clientCommands = {
         desc = "Automatically types /capturf at signcheck time",
         id = 7,
         func = function(cmd)
-            local mode = u8(str(Settings.mode))
+            local mode = _str(Settings.mode)
             if mode ~= "Family" and mode ~= "Faction" then
                 formattedAddChatMessage("You are not in a family or faction.")
                 return
@@ -4236,7 +4416,7 @@ local clientCommands = {
         id = 21,
         func = function(cmd, params)
             if #params < 1 then
-                formattedAddChatMessage(string.format("Current Mode: {%06x}%s.", clr_GREY, u8(str(Settings.mode)) or "N/A"))
+                formattedAddChatMessage(string.format("Current Mode: {%06x}%s.", clr_GREY, _str(Settings.mode) or "N/A"))
                 formattedAddChatMessage(string.format("USAGE: /%s [civ|fac|fam]", cmd))
             elseif params:match("^[Cc][Ii][Vv]$") then
                 local modeName = "Civilian"
@@ -4503,7 +4683,7 @@ local clientCommands = {
         desc = "Displays the wanted list in the chat",
         id = 30,
         func = function(cmd)
-            if not Wanted.Enabled[0] then
+            if not Wanted.Enabled[0] or not wanted.lawyer then
                 sampSendChat("/wanted")
                 return
             end
@@ -4535,7 +4715,21 @@ local clientCommands = {
         desc = "Displays the ATM menu",
         id = 32,
         func = function(cmd)
-            menu.ATM.window[0] = not menu.ATM.window[0]
+            local result = false
+            local x, y, z = getCharCoordinates(ped)
+            for _, object in pairs(getAllObjects()) do
+                local modelId = getObjectModel(object)
+                local _, positionX, positionY, positionZ = getObjectCoordinates(object)
+                if modelId == 19324 and getDistanceBetweenCoords3d(x, y, z, positionX, positionY, positionZ) < 3.0 then
+                    result = true
+                end
+            end
+
+            if result then
+                menu.ATM.window[0] = not menu.ATM.window[0]
+            else
+                formattedAddChatMessage("You are not close enough to an ATM.", clr_YELLOW)
+            end
         end
     },
     sun = {
@@ -4564,11 +4758,12 @@ local autobindCommands = {
     ["help"] = function(newParams, cmd, alias)
         if #newParams < 1 then
             formattedAddChatMessage(string.format("%s | Type '/%s %s desc' to display the description of all commands.", cmd:upperFirst(), alias, cmd), clr_GREY)
-            formattedAddChatMessage(string.format("/%s {%06x}cmds, getskin, getanim, reload, debug", alias, clr_GREY))
+            formattedAddChatMessage(string.format("/%s {%06x}cmds, detectmode, getskin, getanim, reload, debug", alias, clr_GREY))
             formattedAddChatMessage(string.format("/%s {%06x}skins, names, bms, locker, charges", alias, clr_GREY))
         elseif newParams:match("^desc$") then
             local commandDescriptions = {
                 {cmd = "", desc = "Opens the autobind main menu"},
+                {cmd = "version", desc = "Displays the version of the script"},
                 {cmd = "cmds", desc = "Lists all available commands"},
                 {cmd = "getskin", desc = "Gets the skin ID of a player"},
                 {cmd = "getanim", desc = "Gets the anim ID of a player"},
@@ -4578,7 +4773,8 @@ local autobindCommands = {
                 {cmd = "names", desc = "Opens the names menu"},
                 {cmd = "bms", desc = "Opens the black market menu"},
                 {cmd = "locker", desc = "Opens the faction locker menu"},
-                {cmd = "charges", desc = "Opens the charges menu"}
+                {cmd = "charges", desc = "Opens the charges menu"},
+                {cmd = "detectmode", desc = "Delects the mode"}
             }
             
             local dialogContent = ""
@@ -4597,6 +4793,14 @@ local autobindCommands = {
             )
         else
             formattedAddChatMessage(string.format("USAGE: '/%s %s desc' for more information.", alias, cmd))
+        end
+    end,
+    ["version"] = function(newParams, cmd, alias)
+        formattedAddChatMessage(string.format("%s{%06x} v%s", scriptName:upperFirst(), clr_YELLOW, scriptVersion), clr_WHITE)
+        formattedAddChatMessage(string.format("Beta: %s (Repository: %s)", Settings.fetchBeta[0] and "Yes" or "No", getBranchFile()), clr_WHITE)
+        local versionTable = parseVersionString(scriptVersion)
+        if versionTable.prereleaseType and versionTable.prereleaseNumber and versionTable.prerelease then
+            formattedAddChatMessage(string.format("Prerelease: %s%s%s", versionTable.prereleaseType, versionTable.prereleaseNumber and " " .. versionTable.prereleaseNumber or "", versionTable.prerelease and " (" .. versionTable.prerelease .. ")" or ""), clr_WHITE)
         end
     end,
     ["cmds"] = function(newParams, cmd, alias)
@@ -4723,10 +4927,10 @@ local autobindCommands = {
         menu.Skins.window[0] = not menu.Skins.window[0]
     end,
     ["bms"] = function()
-        menu.BlackMarket.window[0] = not menu.BlackMarket.window[0]
+
     end,
     ["locker"] = function()
-        menu.FactionLocker.window[0] = not menu.FactionLocker.window[0]
+
     end,
     ["reload"] = function()
         formattedAddChatMessage("This script will be reloaded in 1 second, please wait.")
@@ -4738,6 +4942,12 @@ local autobindCommands = {
     ["debug"] = function()
         Settings.enableDebugMessages[0] = not Settings.enableDebugMessages[0]
         formattedAddChatMessage(string.format("Debug messages are now %s.", Settings.enableDebugMessages[0] and "enabled" or "disabled"))
+    end,
+    ["detectmode"] = function()
+        formattedAddChatMessage("Detecting mode...")
+        sampSendChat("/stats")
+        statsCmdSent[0] = true
+        CurrentPlayer.welcomeMessage[0] = true
     end
 }
 
@@ -4780,7 +4990,7 @@ function registerClientCommands()
                 sampRegisterChatCommand(alt, function(params)
                     local success, error = pcall(command.func, alt, params)
                     if not success then
-                        print(string.format("Error in command /%s: %s", alt, error))
+                        logToFile(string.format("Error in alt command /%s: %s", alt, error), "error")
                     end
                 end)
             end
@@ -4789,7 +4999,7 @@ function registerClientCommands()
         sampRegisterChatCommand(command.cmd, function(params)
             local success, error = pcall(command.func, command.cmd, params)
             if not success then
-                print(string.format("Error in command /%s: %s", command.cmd, error))
+                logToFile(string.format("Error in command /%s: %s", command.cmd, error), "error")
             end
         end)
     end
@@ -4802,8 +5012,6 @@ function onScriptTerminate(scr, quitGame)
 		end
 
         saveAllConfigs()
-
-        print("[DEBUG] Script terminated.")
 	end
 end
 
@@ -4882,7 +5090,7 @@ local messageHandlers = {
         action = function(hour, minute)
             lua_thread.create(function()
                 wait(0)
-                handleCapture(u8(str(Settings.mode)))
+                handleCapture(_str(Settings.mode))
             end)
 
             if hour and minute then
@@ -4902,19 +5110,13 @@ local messageHandlers = {
 
                 lua_thread.create(function()
                     wait(0)
-                    debugMessage("Starting initializeVehicleStorage", true, true)
-                    initializeVehicleStorage()
-                    wait(500)
-                    debugMessage("Setting welcomeMessage to true", true, true)
-                    CurrentPlayer.welcomeMessage[0] = true
-
-                    debugMessage("Saving currentplayer and vehiclestorage configs", true, true)
-                    CurrentPlayer()
-                    VehicleStorage()
-
-                    debugMessage("Sending stats command and setting statsCmdSent to true", true, true)
                     sampSendChat("/stats")
                     statsCmdSent[0] = true
+                    debugMessage("statsCmdSent set to true", true, true)
+
+                    wait(500)
+                    CurrentPlayer.welcomeMessage[0] = true
+                    debugMessage("welcomeMessage set to true", true, true)
                 end)
 
                 return {clrRGBA["NEWS"], string.format("Welcome to Horizon Roleplay, {%06x}%s.", clr_GREY, name)}
@@ -4944,7 +5146,7 @@ local messageHandlers = {
             local playerId = sampGetPlayerIdByNickname(playerName:gsub("%s+", "_"))
             if playerId then
                 local playerColor = sampGetPlayerColor(playerId)
-                return {clrRGBA["PUBLICRADIO_COLOR"], string.format("** %s Radio ** {%06x}%s (%d){%06x}: %s", u8(str(Settings.mode)), colors.changeAlpha(playerColor, 0), playerName, playerId, clr_PUBLICRADIO_COLOR, message)}
+                return {clrRGBA["PUBLICRADIO_COLOR"], string.format("** %s Radio ** {%06x}%s (%d){%06x}: %s", _str(Settings.mode), colors.changeAlpha(playerColor, 0), playerName, playerId, clr_PUBLICRADIO_COLOR, message)}
             end
         end
     },
@@ -5006,7 +5208,14 @@ local messageHandlers = {
                     print("Other type:", typeName)
                 end
 
+                initializeVehicleStorage()
+                debugMessage("initializeVehicleStorage", true, true)
+
+
                 Settings()
+                CurrentPlayer()
+                VehicleStorage()
+                debugMessage("Saved configs", true, true)
 
                 lua_thread.create(function()
                     wait(500)
@@ -5021,7 +5230,6 @@ local messageHandlers = {
         pattern = "^%(Total%s*wealth%:%s*(.-)%)%s*-%s*%(Cash%:%s*(.-)%)%s*-%s*%(Bank%s*balance%:%s*(.-)%)%s*-%s*%(Insurance%:%s*(.-)%)%s*-%s*%(Married%s*to%:%s*(.-)%)?$",
         color = clrRGBA["WHITE"],
         action = function(total, cash, bank, insurance, spouse)
-            --print(total, cash, bank, insurance, spouse)
             if statsCmdSent[0] then
                 return false
             end
@@ -5031,7 +5239,6 @@ local messageHandlers = {
         pattern = "^%(Respect%s*points%:%s*(.-)%)%s*-%s*%(Upgrades:%s*(.-)%)%s*-%s*%(Spawn%s*armor%:%s*(.-)%)%s*-%s*%(Health%:%s*(.-)%)%s*-%s*%(Armor%:%s*(.-)%)%s*-%s*%(Radio%:%s*(.-)%)?$",
         color = clrRGBA["FORSTATS"],
         action = function(points, upgrades, spawnarmor, health, armor, freq)
-            --print(points, upgrades, spawnarmor, health, armor, freq)
             if statsCmdSent[0] then
                 return false
             end
@@ -5041,7 +5248,6 @@ local messageHandlers = {
         pattern = "^%(Crimes%:%s*(.-)%)%s*-%s*%(Arrests%:%s*(.-)%)%s*-%s*%(Wanted%s*Level%:%s*(.-)%)%s*-%s*%(Materials%:%s*(.-)%)%s*-%s*%(Pot%:%s*(.-)%)%s*-%s*%(Crack%:%s*(.-)%)%s*-%s*%(Packages%:%s*(.-)%)%s*-%s*%(Crates%:%s*(.-)%)?$",
         color = clrRGBA["WHITE"],
         action = function(crimes, arrests, wantedlevel, materials, pot, crack, packages, crates)
-            --print(crimes, arrests, wantedlevel, materials, pot, crack, packages, crates)
             if statsCmdSent[0] then
                 return false
             end
@@ -5051,7 +5257,6 @@ local messageHandlers = {
         pattern = "^%(Rope%:%s*(.-)%)%s*-%s*%(Cigars%:%s*(.-)%)%s*-%s*%(Sprunk%:%s*(.-)%)%s*-%s*%(Spray%:%s*(.-)%)%s*-%s*%(Seeds%:%s*(.-)%)%s*-%s*%(Blindfolds%:%s*(.-)%)%s*-%s*%(Ref%s*Tokens%:%s*(.-)%)%s*-%s*%(Donator%:%s*(.-)%)?$",
         color = clrRGBA["FORSTATS"],
         action = function(rope, cigars, sprunk, spray, seeds, blindfolds, tokens, donator)
-            --print(rope, cigars, sprunk, spray, seeds, blindfolds, tokens, donator)
             if statsCmdSent[0] then
                 return false
             end
@@ -5147,7 +5352,7 @@ local messageHandlers = {
         color = clrRGBA["GRAD1"],
         action = function()
             if autoCapture[0] then
-                formattedAddChatMessage(string.format("Your %s is already attempting to capture this turf! Disabling Auto Capture.", u8(str(Settings.mode)):lower()), clr_GRAD1)
+                formattedAddChatMessage(string.format("Your %s is already attempting to capture this turf! Disabling Auto Capture.", _str(Settings.mode):lower()), clr_GRAD1)
                 autoCapture[0] = false
                 return false
             end
@@ -5171,7 +5376,7 @@ local messageHandlers = {
                 toggle = true
             end
 
-            if Faction.turf[0] and u8(str(Settings.mode)) == "Faction" then
+            if Faction.turf[0] and _str(Settings.mode) == "Faction" then
                 formattedAddChatMessage("You have capture at signcheck enabled, disabling that now.", clr_GRAD1)
                 Faction.turf[0] = false
                 toggle = true
@@ -5670,7 +5875,7 @@ local messageHandlers = {
             end
 
             if Faction.autoBadge[0] and not checkMuted() and not checkAdminDuty() then
-                if u8(str(Settings.mode)) == "Faction" then
+                if _str(Settings.mode) == "Faction" then
                     lua_thread.create(function()
                         wait(0)
                         sampSendChat("/badge")
@@ -6064,7 +6269,6 @@ local messageHandlers = {
         color = clrRGBA["ORANGE"],
         action = function()
             if not wanted.listReceived then
-                debugMessage("Wanted list received", true, true)
                 wanted.listReceived = true
             end
 
@@ -6128,7 +6332,6 @@ local messageHandlers = {
         pattern = "^Your first aid kit has been stopped, because you were damaged by another player%.$",
         color = clrRGBA["WHITE"],
         action = function()
-            debugMessage("First aid kit stopped", true, true)
             setTimer(timers.Heal.timer, timers.Heal)
         end
     },
@@ -6151,7 +6354,6 @@ local messageHandlers = {
                     if player.playerName == name:gsub(" ", "_") then
                         sampAddChatMessage(string.format("HQ: A cade has been deployed by %s at %s (Cade: %s)", name, location, cade), clr_TEAM_BLUE_COLOR)
                         sampAddChatMessage("You can remove a cade by typing /destroycade.", clr_YELLOW)
-                        debugMessage(string.format("Cade deployed by %s (Dist: %d)", name, player.distance), true, true)
                         break
                     end
                 end
@@ -6182,7 +6384,6 @@ local messageHandlers = {
                 for _, player in ipairs(getVisiblePlayers(150.0, "all")) do
                     if player.playerName == name:gsub(" ", "_") then
                         sampAddChatMessage(string.format("HQ: A cade has been destroyed by %s at %s", name, location), clr_TEAM_BLUE_COLOR)
-                        debugMessage(string.format("Cade destroyed by %s (Dist: %d)", name, player.distance), true, true)
                         break
                     end
                 end
@@ -6218,7 +6419,6 @@ local messageHandlers = {
                         sampAddChatMessage(string.format("HQ: A spike has been %s by %s at %s", type, name, location), clr_TEAM_BLUE_COLOR)
                         if type == "deployed" then
                             sampAddChatMessage("You can remove a spike by typing /destroyspike.", clr_YELLOW)
-                            debugMessage(string.format("Spike deployed by %s (Dist: %d)", name, player.distance), true, true)
                         end
                         break
                     end
@@ -6338,7 +6538,7 @@ local messageHandlers = {
                         debugMessage("Turf Ended by " .. capturedBy, true, true)
                     end
                     
-                    if autoCapture[0] and u8(str(Settings.mode)) == "Family" and 
+                    if autoCapture[0] and _str(Settings.mode) == "Family" and 
                     Family.turf[0] and Family.disableAfterCapturing[0] then
                         autoCapture[0] = false
                         formattedAddChatMessage("Auto-capture has been disabled after failed turf capture.")
@@ -6346,7 +6546,7 @@ local messageHandlers = {
                 elseif locationType == "point" then
                     debugMessage("Point Ended", true, true)
                     
-                    if autoCapture[0] and u8(str(Settings.mode)) == "Family" and 
+                    if autoCapture[0] and _str(Settings.mode) == "Family" and 
                     Family.point[0] and Family.disableAfterCapturing[0] then
                         autoCapture[0] = false
                         formattedAddChatMessage("Auto-capture has been disabled after failed point capture.")
@@ -6441,7 +6641,6 @@ local messageHandlers = {
         pattern = "^%s*You used 2 grams of pot%!$",
         color = clrRGBA["GREY"],
         action = function()
-            debugMessage("You smoked some pot!", true, true)
             timers.Pot.last = os.clock()
         end
     },
@@ -6449,7 +6648,6 @@ local messageHandlers = {
         pattern = "^%s*You used 2 grams of crack%!$",
         color = clrRGBA["GREY"],
         action = function()
-            debugMessage("You smoked some crack!", true, true)
             timers.Crack.last = os.clock()
         end
     },
@@ -6457,7 +6655,6 @@ local messageHandlers = {
         pattern = "^You are too stoned to use pot%.$",
         color = clrRGBA["GRAD1"],
         action = function()
-            debugMessage("You smoked some pot!", true, true)
             isPlayerStoned[0] = true
         end
     },
@@ -6465,7 +6662,6 @@ local messageHandlers = {
         pattern = "^You are too stoned to use crack%.$",
         color = clrRGBA["GRAD1"],
         action = function()
-            debugMessage("You smoked some crack!", true, true)
             isPlayerStoned[0] = true
         end
     },
@@ -6473,7 +6669,6 @@ local messageHandlers = {
         pattern = "^You are no longer stoned%!$",
         color = clrRGBA["GRAD1"],
         action = function()
-            debugMessage("You are no longer stoned!", true, true)
             isPlayerStoned[0] = false
         end
     }
@@ -6507,7 +6702,7 @@ end
 
 
     local currentTime = os.clock()
-	if u8(str(Settings.mode)) == "Family" then
+	if _str(Settings.mode) == "Family" then
 		if family.preventHealTimer then
 			if currentTime - timers.Point.last >= timers.Point.timer then
 				family.preventHealTimer = false
@@ -6561,14 +6756,8 @@ function sampev.onSendCommand(command)
     if command:match("^/wanted$") then
         local currentTime = os.clock()
         if currentTime - wanted.lastKeybindTime < wanted.keyBindDelay then
-            debugMessage("preventing wanted command, keybind delay", true, true)
             return false
         end
-    end
-
-    if autoCapture[0] and command:match("^/reports$") then
-        debugMessage("Auto-capture is enabled skipping reports command", true, true)
-        return false
     end
 end
 
@@ -6713,8 +6902,44 @@ end
 
 function sampev.onDisplayGameText(style, time, text)
     if style == 3 and time == 5000 and text == "~w~You are ~b~stoned" then
-        debugMessage("you are stoned !", true, true)
         isPlayerStoned[0] = true
+    end
+
+    if style == 1 and time == 5000 and text:find("Jail Time Left") then
+        local seconds = tonumber(text:match("Jail Time Left: (%d+)")) or 0
+        local currentTime = string.match(text, "~n~~w~([0-9]+:[0-9]+)")
+        
+        if currentTime and seconds >= 1 then
+            local hours = math.floor(seconds / 3600)
+            local remainingSeconds = seconds % 3600
+            local minutes = math.floor(remainingSeconds / 60)
+            local secs = remainingSeconds % 60
+            
+            local timeStr = string.format(" %d sec", secs)
+            if hours > 0 then
+                timeStr = string.format("~n~~y~%d hour%s ~w~%d min", hours, hours ~= 1 and "s" or "", minutes)
+            elseif minutes > 0 then
+                timeStr = string.format(" %d min", minutes)
+            end
+            
+            text = text:gsub("Jail Time Left: %d+ sec", "Jail Time Left:" .. timeStr)
+            
+            local currentHour, currentMin, currentSec = currentTime:match("(%d+):(%d+):?(%d*)")
+            currentHour, currentMin = tonumber(currentHour), tonumber(currentMin)
+            currentSec = tonumber(currentSec) or 0
+            local totalSeconds = currentSec + secs + (currentMin * 60) + (hours * 3600) + (minutes * 60)
+            
+            local releaseTotalSec = totalSeconds % 60
+            local totalMinutes = math.floor(totalSeconds / 60)
+            local releaseMin = totalMinutes % 60
+            local releaseHour = (math.floor(totalMinutes / 60) + currentHour) % 24
+            
+            local releaseTime = string.format("%02d:%02d", releaseHour, releaseMin)
+            
+            text = text .. "~n~~w~Released at: ~g~" .. releaseTime
+            
+            return {style, time + 1000, text}
+        end
     end
 end
 
@@ -6755,8 +6980,6 @@ function sampev.onPlayerQuit(playerId, reason)
         backup.playerId = -1
         backup.location = ""
     end
-
-    checkWantedList("disconnected", nil, playerId)
 end
 
 function sampev.onConnectionRejected(reason)
@@ -6883,8 +7106,8 @@ local elements = {
         enable = function() return Elements.offeredTo.enable[0] end,
         pos = function() return Elements.offeredTo.pos end,
         colors = function() return Elements.offeredTo.colors end,
-        align = function() return u8(str(Elements.offeredTo.align)) end,
-        fontName = function() return u8(str(Elements.offeredTo.font)) end,
+        align = function() return _str(Elements.offeredTo.align) end,
+        fontName = function() return _str(Elements.offeredTo.font) end,
         fontSize = function() return Elements.offeredTo.size[0] end,
         flags = function() return Elements.offeredTo.flags end,
         textFunc = function(self)
@@ -6900,8 +7123,8 @@ local elements = {
         enable = function() return Elements.offeredFrom.enable[0] end,
         pos = function() return Elements.offeredFrom.pos end,
         colors = function() return Elements.offeredFrom.colors end,
-        align = function() return u8(str(Elements.offeredFrom.align)) end,
-        fontName = function() return u8(str(Elements.offeredFrom.font)) end,
+        align = function() return _str(Elements.offeredFrom.align) end,
+        fontName = function() return _str(Elements.offeredFrom.font) end,
         fontSize = function() return Elements.offeredFrom.size[0] end,
         flags = function() return Elements.offeredFrom.flags end,
         textFunc = function(self)
@@ -6916,8 +7139,8 @@ local elements = {
         enable = function() return Elements.PedsCount.enable[0] end,
         pos = function() return Elements.PedsCount.pos end,
         colors = function() return Elements.PedsCount.colors end,
-        align = function() return u8(str(Elements.PedsCount.align)) end,
-        fontName = function() return u8(str(Elements.PedsCount.font)) end,
+        align = function() return _str(Elements.PedsCount.align) end,
+        fontName = function() return _str(Elements.PedsCount.font) end,
         fontSize = function() return Elements.PedsCount.size[0] end,
         flags = function() return Elements.PedsCount.flags end,
         textFunc = function(self)
@@ -6932,8 +7155,8 @@ local elements = {
         enable = function() return Elements.AutoFind.enable[0] end,
         pos = function() return Elements.AutoFind.pos end,
         colors = function() return Elements.AutoFind.colors end,
-        align = function() return u8(str(Elements.AutoFind.align)) end,
-        fontName = function() return u8(str(Elements.AutoFind.font)) end,
+        align = function() return _str(Elements.AutoFind.align) end,
+        fontName = function() return _str(Elements.AutoFind.font) end,
         fontSize = function() return Elements.AutoFind.size[0] end,
         flags = function() return Elements.AutoFind.flags end,
         textFunc = function(self)
@@ -6950,8 +7173,8 @@ local elements = {
         enable = function() return Elements.LastBackup.enable[0] end,
         pos = function() return Elements.LastBackup.pos end,
         colors = function() return Elements.LastBackup.colors end,
-        align = function() return u8(str(Elements.LastBackup.align)) end,
-        fontName = function() return u8(str(Elements.LastBackup.font)) end,
+        align = function() return _str(Elements.LastBackup.align) end,
+        fontName = function() return _str(Elements.LastBackup.font) end,
         fontSize = function() return Elements.LastBackup.size[0] end,
         flags = function() return Elements.LastBackup.flags end,
         textFunc = function(self)
@@ -6970,8 +7193,8 @@ local elements = {
             local playerColor = sampGetPlayerColor(playerId)
             return {text = colors.changeAlpha(playerColor, 0)}
         end,
-        align = function() return u8(str(Elements.FactionBadge.align)) end,
-        fontName = function() return u8(str(Elements.FactionBadge.font)) end,
+        align = function() return _str(Elements.FactionBadge.align) end,
+        fontName = function() return _str(Elements.FactionBadge.font) end,
         fontSize = function() return Elements.FactionBadge.size[0] end,
         flags = function() return Elements.FactionBadge.flags end,
         textFunc = function(self)
@@ -6980,10 +7203,14 @@ local elements = {
             return badges and string.format("{%06x}%s", playerColor, badges) or ""
         end,
         isVisible = function()
-            return (u8(str(Settings.mode)) == "Faction" and true or false) or menu.Settings.window[0]
+            return (_str(Settings.mode) == "Faction" and true or false) or menu.Settings.window[0]
         end
     }
 }
+
+for name, element in pairs(elements) do
+    dragState[name] = {dragging = false, offsetX = 0, offsetY = 0}
+end
 
 function createFonts()
     for name, element in pairs(elements) do
@@ -7009,7 +7236,7 @@ function createFont(name, element)
         end
     end
 
-    myFonts[name] = renderCreateFont(u8(str(element.font)), element.size[0], flag_sum)
+    myFonts[name] = renderCreateFont(_str(element.font), element.size[0], flag_sum)
 end
 
 function drawElements()
@@ -7035,6 +7262,7 @@ function drawElements()
     end
 end
 
+elementDragged = new.bool(false)
 function dragElements()
     if not isCursorActive() then return end
     local cursorX, cursorY = getCursorPos()
@@ -7057,14 +7285,15 @@ function dragElements()
 
                 local pos = element.pos()
 
-                dragState[name] = dragState[name] or { dragging = false, offsetX = 0, offsetY = 0 }
-
-                if isKeyJustPressed(VK_LBUTTON) then
+                if isKeyJustPressed(VK_LBUTTON) and not elementDragged[0] then
                     if cursorX >= pos.x - alignX and cursorX <= (pos.x - alignX + width) and
                        cursorY >= pos.y and cursorY <= (pos.y + height) then
                         dragState[name].dragging = true
                         dragState[name].offsetX = cursorX - (pos.x - alignX)
                         dragState[name].offsetY = cursorY - pos.y
+                        elementDragged[0] = true
+                    else
+                        elementDragged[0] = false
                     end
                 end
 
@@ -7076,6 +7305,7 @@ function dragElements()
                 if wasKeyReleased(VK_LBUTTON) then
                     if dragState[name].dragging then
                         dragState[name].dragging = false
+                        elementDragged[0] = false
                     end
                 end
             end
@@ -7112,7 +7342,6 @@ imgui.OnInitialize(function()
 	assert(doesFileExist(Files.trebucbd), string.format('[%s] Font "%s" doesn\'t exist!', shortName:upper(), Files.trebucbd))
 
     if fa then
-        imgui_funcs.loadFontIcons(true, 14.0, fa.min_range, fa.max_range, Files.fawesome5)
         for _, font in pairs(fontData) do
             font.font = imgui.GetIO().Fonts:AddFontFromFileTTF(Files.trebucbd, font.size)
             imgui_funcs.loadFontIcons(true, font.size, fa.min_range, fa.max_range, Files.fawesome5)
@@ -7199,7 +7428,7 @@ function apply_custom_style(color)
 	style.ColumnsMinSpacing = 6
 	style.ButtonTextAlign = ImVec2(0.5, 0.5)
 	style.DisplayWindowPadding = ImVec2(22, 22)
-	style.DisplaySafeAreaPadding = ImVec2(4, 4)
+	style.DisplaySafeAreaPadding = ImVec2(0, 0)
 	style.AntiAliasedLines = true
 	style.CurveTessellationTol = 1.25
     local colors = style.Colors
@@ -7242,6 +7471,9 @@ function apply_custom_style(color)
     colors[clr.PlotHistogram]          = ImVec4(0.90, 0.70, 0.00, 1.00)
     colors[clr.PlotHistogramHovered]   = ImVec4(1.00, 0.60, 0.00, 1.00)
 end
+
+screenRes = imgui.ImVec2(0, 0)
+mousePos = imgui.ImVec2(0, 0)
 
 windowPadding = imgui.ImVec2(0, 0)
 windowMinSize = imgui.ImVec2(0, 0)
@@ -7296,7 +7528,7 @@ skinScrollSize = new.float(8.0)
 skinSelectedText = new.char[256]()
 skinLinkIcon = getImGuiFontIcon("LINK")
 skinChildSize = imgui.ImVec2(menu.Skins.size.x - 8, menu.Skins.size.y - 8)
-skinUrlWidth = new.float(326.0)
+skinUrlWidth = new.float(menu.Skins.size.x / 1.5)
 skinSelectedWidth = new.float(menu.Skins.size.x - 43)
 skinReturnIcon = getImGuiFontIcon("ARROW_LEFT")
 skinReturnButtonSize = imgui.ImVec2(20, 20)
@@ -7307,7 +7539,7 @@ NameItemSpacing = imgui.ImVec2(4, 4)
 NameLinkIcon = getImGuiFontIcon("LINK")
 NameAddButtonSize = imgui.ImVec2(154, 18)
 NameChildSize = imgui.ImVec2(menu.Names.size.x - 12, menu.Names.size.y - 8)
-NameUrlWidth = new.float(326.0)
+NameUrlWidth = new.float(menu.Names.size.x / 1.5)
 NameInputWidth = new.float(140.0)
 NameRowCount = new.int(3)
 
@@ -7345,14 +7577,16 @@ vehicleStorageWinPadding = imgui.ImVec2(8, 4)
 
 wantedRefreshClrs = colors.convertColor(Wanted.RefreshColor, true, false)
 wantedRefreshClr = new.float[3](wantedRefreshClrs.r, wantedRefreshClrs.g, wantedRefreshClrs.b)
+
 wantedAFKClrs = colors.convertColor(Wanted.AFKTextColor, true, false)
 wantedAFKClr = new.float[3](wantedAFKClrs.r, wantedAFKClrs.g, wantedAFKClrs.b)
-wantedBgClrs = colors.convertColor(Wanted.BackgroundColor, true, true)
-wantedBgClr = new.float[4](wantedBgClrs.r, wantedBgClrs.g, wantedBgClrs.b, wantedBgClrs.a)
+
+wantedBgClr = new.float[4](Wanted.BackgroundColor.x, Wanted.BackgroundColor.y, Wanted.BackgroundColor.z, Wanted.BackgroundColor.w)
 wantedBgAlpha = new.float[1](wantedBgClr[3] * 100)
-wantedBorderClrs = colors.convertColor(Wanted.BorderColor, true, true)
-wantedBorderClr = new.float[4](wantedBorderClrs.r, wantedBorderClrs.g, wantedBorderClrs.b, wantedBorderClrs.a)
+
+wantedBorderClr = new.float[4](Wanted.BorderColor.x, Wanted.BorderColor.y, Wanted.BorderColor.z, Wanted.BorderColor.w)
 wantedBorderAlpha = new.float[1](wantedBorderClr[3] * 100)
+
 mostWantedClrs = colors.convertColor(Wanted.MostWantedColor, true, false)
 mostWantedClr = new.float[3](mostWantedClrs.r, mostWantedClrs.g, mostWantedClrs.b)
 
@@ -7362,25 +7596,27 @@ wantedPreviewPadding = imgui.ImVec2(4, 4)
 
 displayWanted = {}
 for _, state in ipairs({
-    {charges = 0, active = false, disconnected = true},
-    {charges = 0, active = false, processed = true},
-    {charges = 0, active = false, cleared = true},
-    {charges = 0, active = false, lawyer = true},
-    {charges = 6, active = true, cleared = false},
-    {charges = 4, active = true, cleared = false}
+    {charges = 0, active = false, disconnected = true, demo = true, ping = 55, id = 25},
+    {charges = 0, active = false, processed = true, demo = true, ping = 56, id = 22},
+    {charges = 0, active = false, cleared = true, demo = true, ping = 57, id = 39},
+    {charges = 0, active = false, lawyerd = true, demo = true, ping = 58, id = 45},
+    {charges = 6, active = true, cleared = false, demo = true, ping = 59, id = 55},
+    {charges = 4, active = true, cleared = false, demo = true, ping = 60, id = 68}
 }) do
     table.insert(displayWanted, {
         name = "Player Name",
-        id = 27,
+        id = state.id,
         charges = state.charges,
-        timestamp = os.clock() + 50.0,
+        timestamp = 0,
         active = state.active,
-        lawyer = state.lawyer or false,
+        lawyerd = state.lawyerd or false,
         disconnected = state.disconnected or false,
         processed = state.processed or false,
         cleared = state.cleared or false,
         updated = state.active,
-        markedDeactivated = not state.active
+        markedDeactivated = not state.active,
+        demo = state.demo,
+        ping = state.ping
     })
 end
 
@@ -7407,7 +7643,7 @@ recentLimit = 3
 
 menuData = {states = {}, previous = {}}
 for name, data in pairs(menu) do
-    if name ~= "Initialized" and name ~= "Wanted" then
+    if name ~= "Wanted" then
         menuData.states[name] = data.window
         menuData.previous[name] = data.window[0]
     end
@@ -7440,17 +7676,21 @@ function updateButtonColor()
     return menu.Confirm.update[0] and Windows.colors.active or Windows.colors.mainAlt
 end
 
+dragBorderSize = new.float(1)
 function setupWindowDraggingAndSize(label)
     local Pivot = menu[label].pivot
+    local borderSize = menu[label].borderSize[0]
     if label == "VehicleStorage" then
         Pivot = VehicleStorage.Pivot
+        borderSize = VehicleStorage.BorderSize[0]
     elseif label == "Wanted" then
         Pivot = Wanted.Pivot
+        borderSize = Wanted.BorderSize[0]
     end
-    local newPos, isDragging = imgui_funcs.handleWindowDragging(label, Windows.positions[label], menu[label].size, Pivot, menu[label].dragging[0], menu[label].titlebarHeight[0])
-    if isDragging then
-        Windows.positions[label].x = newPos.x
-        Windows.positions[label].y = newPos.y
+    local result, posX, posY = imgui_funcs.handleWindowDragging(label, Windows.positions[label], menu[label].size, Pivot, borderSize, mousePos, screenRes, menu[label].dragging[0], menu[label].titlebarHeight[0])
+    if result then
+        Windows.positions[label].x = posX
+        Windows.positions[label].y = posY
         imgui.SetNextWindowPos(Windows.positions[label], imgui.Cond.Always, Pivot)
     else
         imgui.SetNextWindowPos(Windows.positions[label], imgui.Cond.Always, Pivot)
@@ -7462,12 +7702,11 @@ end
 function customTitleBar(key, title)
     imgui.SetCursorPos(titleMainPos)
     imgui.PushStyleColor(imgui.Col.ChildBg, Windows.colors.titleBar)
-    imgui.BeginChild("##titlebar", imgui.ImVec2(menu[key].size.x - titleCloseBtnSize.x, 30), false)
+    imgui.BeginChild("##titlebar_"..key, imgui.ImVec2(menu[key].size.x - titleCloseBtnSize.x, 30), false)
     
     imgui.PushFont(fontData.medium.font)
     imgui.SetCursorPos(titleTextPos)
     imgui_funcs.TextColoredRGB(title)
-    imgui.PopFont()
 
     imgui.EndChild()
     imgui.PopStyleColor()
@@ -7478,6 +7717,7 @@ function customTitleBar(key, title)
     if imgui_funcs.CustomButton(closeButton, Windows.colors.titleBar, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, titleCloseBtnSize) then
         menu[key].window[0] = false
     end
+    imgui.PopFont()
     imgui.PushFont(fontData.small.font)
     imgui_funcs.CustomTooltip("Close")
     imgui.PopFont()
@@ -7571,28 +7811,7 @@ sideMenuButtons = {
             vehicles.populating = true
             sampSendChat("/vst")
 
-            if AutoVest.autoFetchSkins[0] then
-                fetchJsonDataDirectlyFromURL(u8(str(AutoVest.skinsUrl)), function(data)
-                    for _, skinId in ipairs(data) do
-                        AutoVest.skins[tonumber(skinId)] = true
-                    end
-                end)
-            end
-
-            for skinId, _ in pairs(AutoVest.skins) do
-                if type(skinId) == "string" then
-                    AutoVest.skins[skinId] = nil
-                    AutoVest.skins[tonumber(skinId)] = true
-                end
-            end
-
-            if AutoVest.autoFetchNames[0] then
-                fetchJsonDataDirectlyFromURL(u8(str(AutoVest.namesUrl)), function(data)
-                    for _, name in ipairs(data) do
-                        AutoVest.names[tostring(name)] = true
-                    end
-                end)
-            end
+            checkAutoFetches()
 
             mimtoasts.Show("All configurations reset successfully!", 1, 8)
         end
@@ -7641,7 +7860,7 @@ function createFontMenuElement(name, title, element, disableColor)
 
     imgui.PushItemWidth(68)
     local alignments = {"Left", "Center", "Right"}
-    local currentAlignment = u8(str(element.align)) == "left" and 1 or u8(str(element.align)) == "center" and 2 or 3
+    local currentAlignment = _str(element.align) == "left" and 1 or _str(element.align) == "center" and 2 or 3
     if imgui.BeginCombo("##align_" .. title, alignments[currentAlignment]) then
         for i = 1, #alignments do
             if imgui.Selectable(alignments[i], currentAlignment == i) then
@@ -7758,11 +7977,20 @@ function renderAutoBind()
     createFontMenuElement("PedsCount", "Peds", Elements.PedsCount, false)
     imgui.Unindent()
 
+    imgui.Text("Auto Find:")
+    imgui.Indent()
+
+    imgui.Checkbox(string.format("Autofind %s", Settings.autoFind[0] and "Enabled" or "Disabled"), Settings.autoFind)
+    imgui_funcs.CustomTooltip("When this is disabled all features related to auto finding will be disabled.")
+
+    createFontMenuElement("AutoFind", "Auto Find", Elements.AutoFind, false)
+    imgui.Unindent()
+
     imgui.PopFont()
 end
 
 function renderGuard()
-    local mode = u8(str(Settings.mode))
+    local mode = _str(Settings.mode)
     if mode == "Family" or mode == "Civilian" then
         imgui.PushFont(fontData.medium.font)
 
@@ -7906,15 +8134,48 @@ function renderGuard()
     end
 end
 
-function renderAutoFind()
-    imgui.Text("Auto Find:")
-    imgui.Indent()
+function renderLockers()
+    local name = "BlackMarket"
+    local pageId = lockers[name].currentKit
+    local totalPrice = calculateTotalKitPrice(Lockers[name]["Kit" .. pageId], lockers[name].Items)
+    local kits = {}
+    for i = 1, Lockers[name].maxKits[0] do
+        kits[i] = {key = name .. i, menu = Lockers[name]["Kit" .. i]}
+    end
 
-    imgui.Checkbox(string.format("Autofind %s", Settings.autoFind[0] and "Enabled" or "Disabled"), Settings.autoFind)
-    imgui_funcs.CustomTooltip("When this is disabled all features related to auto finding will be disabled.")
+    for id, kit in pairs(kits) do
+        if pageId == id then
+            keyEditor("Keybind", kit.key, nil)
 
-    createFontMenuElement("AutoFind", "Auto Find", Elements.AutoFind, false)
-    imgui.Unindent()
+            imgui.SameLine(imgui.GetWindowWidth() - 96)
+            imgui.BeginGroup()
+            imgui.PushItemWidth(82)
+            if imgui.BeginCombo("##" .. name .. "_preview", getImGuiFontIcon("SHOPPING_CART") .. " Kit " .. id) then
+                for i = 1, Lockers[name].maxKits[0] do
+                    if imgui.Selectable(getImGuiFontIcon("SHOPPING_CART") .. " Kit " .. i .. (i == id and ' [x]' or ''), pageId == i) then
+                        lockers[name].currentKit = i
+                    end
+                end
+                imgui.EndCombo()
+            end
+            imgui.PopItemWidth()
+
+            if imgui.Button("Add New Kit", lockerAddBtnSize) then
+                if Lockers[name].maxKits[0] < maxLockerKits then
+                    Lockers[name].maxKits[0] = Lockers[name].maxKits[0] + 1
+                    Lockers[name]["Kit" .. Lockers[name].maxKits[0]] = {1, 2, 10, 11}
+
+                    lockers[name].currentKit = Lockers[name].maxKits[0]
+
+                    Keybinds[name .. Lockers[name].maxKits[0]] = {Toggle = new.bool(false), Keys = {VK_MENU, VK_V}, Types = {'KeyDown', 'KeyPressed'}}
+                end
+            end
+            imgui.EndGroup()
+
+            local selectionTitle = string.format("Selection: [%d/%d]", #Lockers[name]["Kit" .. pageId], lockers[name].maxSelections)
+            createMenu(selectionTitle, lockers[name].Items, kit.menu, lockers[name].ExclusiveGroups, lockers[name].maxSelections, {combineGroups = lockers[name].combineGroups})
+        end
+    end
 end
 
 function showKeyTypeTooltip(keyType)
@@ -8052,83 +8313,83 @@ function renderKeybinds()
     imgui.PopStyleVar(2)
 end
 
-function renderFactions()
-    imgui.Text("Settings:")
-    imgui.Indent()
+function renderGroups(mode)
+    if mode == "Faction" then
+        imgui.Text("Settings:")
+        imgui.Indent()
 
-    if imgui.Checkbox(string.format("Auto Capture (/%s)", clientCommands.autocap.cmd), autoCapture) then
-        formattedAddChatMessage(autoCapture[0] and  ("Starting capture attempt... {%06x}(type /%s to toggle)"):format(clr_YELLOW, clientCommands.autocap.cmd) or "Auto Capture ended.")
-    end
-    imgui_funcs.CustomTooltip("Auto Capture will automatically type /capturf every 1.5 seconds.")
-    imgui.SameLine()
-    imgui.Checkbox(string.format('Capturf at Signcheck (/%s)', clientCommands.capcheck.cmd), Faction.turf)
-    imgui_funcs.CustomTooltip("Capture (Turfs) will automatically type /capturf at signcheck time.")
-
-    imgui.Checkbox(string.format('Auto Badge (/%s)', clientCommands.autobadge.cmd), Faction.autoBadge)
-    imgui_funcs.CustomTooltip("Automatically types /badge after spawning from the hospital.")
-
-    imgui.Checkbox("Show Cades", Faction.showCades)
-    imgui_funcs.CustomTooltip("?")
-    imgui.SameLine()
-    imgui.Checkbox("Show Cades Locally", Faction.showCadesLocal)
-    imgui_funcs.CustomTooltip("?")
-
-    imgui.Checkbox("Show Spikes", Faction.showSpikes)
-    imgui_funcs.CustomTooltip("?")
-    imgui.SameLine()
-    imgui.Checkbox("Show Spikes Locally", Faction.showSpikesLocal)
-    imgui_funcs.CustomTooltip("?")
-
-    imgui.Checkbox("Show Cones", Faction.showCones)
-    imgui_funcs.CustomTooltip("?")
-    imgui.SameLine()
-    imgui.Checkbox("Show Flares", Faction.showFlares)
-    imgui_funcs.CustomTooltip("?")
-
-    imgui.Unindent()
-
-    imgui.Text('Radio Chat:')
-    imgui.Indent()
-    imgui.Checkbox('Modify [WIP]', Faction.modifyRadioChat)
-    imgui_funcs.CustomTooltip("Modify the radio chat to your liking.")
-    imgui.Unindent()
-
-    imgui.Text("Last Backup:")
-    imgui.Indent()
-    createFontMenuElement("LastBackup", "Last Backup", Elements.LastBackup, false)
-    imgui.Unindent()
-
-    imgui.Text("Badge:")
-    imgui.Indent()
-    createFontMenuElement("FactionBadge", "Badge", Elements.FactionBadge, true)
-    imgui.Unindent()
-end
-
-function renderFamilies()
-    imgui.Text("Families:")
-    imgui.Indent()
-
-    if imgui.Checkbox(string.format('Auto Cap (/%s)', clientCommands.autocap.cmd), autoCapture) then
-        formattedAddChatMessage(autoCapture[0] and  ("Starting capture attempt... {%06x}(type /%s to toggle)"):format(clr_YELLOW, clientCommands.autocap.cmd) or "Auto Capture ended.")
-    end
-    imgui_funcs.CustomTooltip("Auto Capture will automatically type /capturf every 1.5 seconds.")
-
-    if imgui.Checkbox(string.format('Capturf at Signcheck (/%s)', clientCommands.capcheck.cmd), Family.turf) then
-        Family.point[0] = false
-    end
-    imgui_funcs.CustomTooltip("Capture (Turfs) will automatically type /capturf at signcheck time.")
-    
-    imgui.Checkbox('Disable capturing', Family.disableAfterCapturing)
-    imgui_funcs.CustomTooltip("Disable capturing after capturing: turns off auto capturing after the point/turf has been secured.")
-
-    if imgui.Checkbox('Capture (Points)', Family.point) then
-        if Family.point[0] then
-            Family.turf[0] = false
+        if imgui.Checkbox(string.format("Auto Capture (/%s)", clientCommands.autocap.cmd), autoCapture) then
+            formattedAddChatMessage(autoCapture[0] and  ("Starting capture attempt... {%06x}(type /%s to toggle)"):format(clr_YELLOW, clientCommands.autocap.cmd) or "Auto Capture ended.")
         end
+        imgui_funcs.CustomTooltip("Auto Capture will automatically type /capturf every 1.5 seconds.")
+        imgui.SameLine()
+        imgui.Checkbox(string.format('Capturf at Signcheck (/%s)', clientCommands.capcheck.cmd), Faction.turf)
+        imgui_funcs.CustomTooltip("Capture (Turfs) will automatically type /capturf at signcheck time.")
+
+        imgui.Checkbox(string.format('Auto Badge (/%s)', clientCommands.autobadge.cmd), Faction.autoBadge)
+        imgui_funcs.CustomTooltip("Automatically types /badge after spawning from the hospital.")
+
+        imgui.Checkbox("Show Cades", Faction.showCades)
+        imgui_funcs.CustomTooltip("?")
+        imgui.SameLine()
+        imgui.Checkbox("Show Cades Locally", Faction.showCadesLocal)
+        imgui_funcs.CustomTooltip("?")
+
+        imgui.Checkbox("Show Spikes", Faction.showSpikes)
+        imgui_funcs.CustomTooltip("?")
+        imgui.SameLine()
+        imgui.Checkbox("Show Spikes Locally", Faction.showSpikesLocal)
+        imgui_funcs.CustomTooltip("?")
+
+        imgui.Checkbox("Show Cones", Faction.showCones)
+        imgui_funcs.CustomTooltip("?")
+        imgui.SameLine()
+        imgui.Checkbox("Show Flares", Faction.showFlares)
+        imgui_funcs.CustomTooltip("?")
+
+        imgui.Unindent()
+
+        imgui.Text('Radio Chat:')
+        imgui.Indent()
+        imgui.Checkbox('Modify [WIP]', Faction.modifyRadioChat)
+        imgui_funcs.CustomTooltip("Modify the radio chat to your liking.")
+        imgui.Unindent()
+
+        imgui.Text("Last Backup:")
+        imgui.Indent()
+        createFontMenuElement("LastBackup", "Last Backup", Elements.LastBackup, false)
+        imgui.Unindent()
+
+        imgui.Text("Badge:")
+        imgui.Indent()
+        createFontMenuElement("FactionBadge", "Badge", Elements.FactionBadge, true)
+        imgui.Unindent()
+    elseif mode == "Family" or mode == "Civilian" then
+        imgui.Text("Families:")
+        imgui.Indent()
+
+        if imgui.Checkbox(string.format('Auto Cap (/%s)', clientCommands.autocap.cmd), autoCapture) then
+            formattedAddChatMessage(autoCapture[0] and  ("Starting capture attempt... {%06x}(type /%s to toggle)"):format(clr_YELLOW, clientCommands.autocap.cmd) or "Auto Capture ended.")
+        end
+        imgui_funcs.CustomTooltip("Auto Capture will automatically type /capturf every 1.5 seconds.")
+
+        if imgui.Checkbox(string.format('Capturf at Signcheck (/%s)', clientCommands.capcheck.cmd), Family.turf) then
+            Family.point[0] = false
+        end
+        imgui_funcs.CustomTooltip("Capture (Turfs) will automatically type /capturf at signcheck time.")
+        
+        imgui.Checkbox('Disable capturing', Family.disableAfterCapturing)
+        imgui_funcs.CustomTooltip("Disable capturing after capturing: turns off auto capturing after the point/turf has been secured.")
+
+        if imgui.Checkbox('Capture (Points)', Family.point) then
+            if Family.point[0] then
+                Family.turf[0] = false
+            end
+        end
+        imgui_funcs.CustomTooltip("Capture (Points) will automatically type /capturf at signcheck time.")
+        
+        imgui.Unindent()
     end
-    imgui_funcs.CustomTooltip("Capture (Points) will automatically type /capturf at signcheck time.")
-    
-    imgui.Unindent()
 end
 
 function renderWanted()
@@ -8161,12 +8422,11 @@ function renderWanted()
     imgui.Indent()
     imgui.PushItemWidth(25)
     for name, expiry in pairs(Wanted.Expiry) do
-        imgui.DragFloat(name:upperFirst(), expiry, 1, 5, 60, "%.f")
-        if name ~= "disconnected" then
-            imgui.SameLine()
-        end
+        imgui.DragFloat(name:upperFirst() .. "##" .. name, expiry, 1, 5, 60, "%.f")
+        imgui.SameLine()
     end
     imgui.PopItemWidth()
+    imgui.NewLine()
     imgui.Unindent()
 
     imgui.PushItemWidth(20)
@@ -8221,35 +8481,31 @@ function renderWanted()
     imgui.Text("Colors")
     imgui.Indent()
 
+    -- Background
     imgui.Checkbox(string.format('%s##WantedBackground', Wanted.ShowBackground[0] and "On" or "Off"), Wanted.ShowBackground)
     imgui.SameLine()
-    if imgui.ColorEdit4('##Background Color Wanted', wantedBgClr, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel + imgui.ColorEditFlags.AlphaBar) then
-        Wanted.BackgroundColor = colors.joinARGB(wantedBgClr[3], wantedBgClr[0], wantedBgClr[1], wantedBgClr[2], true)
+    if editColor('##Wanted Background Color Editor', wantedBgClr, Wanted.BackgroundColor, "Background", true) then
         wantedBgAlpha[0] = wantedBgClr[3] * 100
     end
     imgui.SameLine()
-    imgui.Text("Background")
-    imgui.SameLine()
     imgui.PushItemWidth(70)
-    if imgui.SliderFloat('##Background Alpha', wantedBgAlpha, 1, 100, "Alpha: %.0f%%") then
+    if imgui.SliderFloat('##Background Alpha', wantedBgAlpha, 0, 100, "Alpha: %.0f%%") then
         wantedBgClr[3] = wantedBgAlpha[0] / 100
-        Wanted.BackgroundColor = colors.joinARGB(wantedBgClr[3], wantedBgClr[0], wantedBgClr[1], wantedBgClr[2], true)
+        Wanted.BackgroundColor.w = wantedBgClr[3]
     end
     imgui.PopItemWidth()
 
+    -- Border
     imgui.Checkbox(string.format('%s##WantedBorder', Wanted.ShowBorder[0] and "On" or "Off"), Wanted.ShowBorder)
     imgui.SameLine()
-    if imgui.ColorEdit4('##Border Color Wanted', wantedBorderClr, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel + imgui.ColorEditFlags.AlphaBar) then
-        Wanted.BorderColor = colors.joinARGB(wantedBorderClr[3], wantedBorderClr[0], wantedBorderClr[1], wantedBorderClr[2], true)
+    if editColor('##Wanted Border Color Editor', wantedBorderClr, Wanted.BorderColor, "Border", true) then
         wantedBorderAlpha[0] = wantedBorderClr[3] * 100
     end
     imgui.SameLine()
-    imgui.Text("Border")
-    imgui.SameLine()
     imgui.PushItemWidth(70)
-    if imgui.SliderFloat('##Border Alpha', wantedBorderAlpha, 1, 100, "Alpha: %.0f%%") then
+    if imgui.SliderFloat('##Border Alpha', wantedBorderAlpha, 0, 100, "Alpha: %.0f%%") then
         wantedBorderClr[3] = wantedBorderAlpha[0] / 100
-        Wanted.BorderColor = colors.joinARGB(wantedBorderClr[3], wantedBorderClr[0], wantedBorderClr[1], wantedBorderClr[2], true)
+        Wanted.BorderColor.w = wantedBorderClr[3]
     end
     imgui.PopItemWidth()
 
@@ -8261,36 +8517,40 @@ function renderWanted()
 
     imgui.Unindent()
 
-    local bgColor = colors.convertColor(Wanted.BackgroundColor, true, true, false)
-    local borderColor = colors.convertColor(Wanted.BorderColor, true, true, false)
+    imgui.SetCursorPosX(wantedPreviewPos.x + wantedPreviewPos.y - 40)
+    imgui.SetCursorPosY(wantedPreviewPos.y - 23)
+    imgui.Checkbox(string.format('%s##WantedPreview', "Preview " .. (Wanted.ShowPreview[0] and "On" or "Off")), Wanted.ShowPreview)
 
-    imgui.PushFont(fontData.small.font)
-    imgui.PushStyleColor(imgui.Col.ChildBg, imgui.ImVec4(bgColor.r, bgColor.g, bgColor.b, Wanted.ShowBackground[0] and bgColor.a or 0))
-    imgui.PushStyleColor(imgui.Col.Border, imgui.ImVec4(borderColor.r, borderColor.g, borderColor.b, Wanted.ShowBorder[0] and borderColor.a or 0))
-    imgui.PushStyleVarFloat(imgui.StyleVar.ChildBorderSize, Wanted.BorderSize[0])
-    imgui.PushStyleVarFloat(imgui.StyleVar.ChildRounding, Wanted.Rounding[0])
-    imgui.PushStyleVarVec2(imgui.StyleVar.FramePadding, Wanted.Padding)
-    imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, wantedPreviewPadding)
+    if Wanted.ShowPreview[0] then
+        imgui.SameLine()
+        imgui.PushFont(fontData.small.font)
+        imgui.PushStyleColor(imgui.Col.ChildBg, Wanted.ShowBackground[0] and Wanted.BackgroundColor or noBackground)
+        imgui.PushStyleColor(imgui.Col.Border, Wanted.ShowBorder[0] and Wanted.BorderColor or noBackground)
+        imgui.PushStyleVarFloat(imgui.StyleVar.ChildBorderSize, Wanted.BorderSize[0])
+        imgui.PushStyleVarFloat(imgui.StyleVar.ChildRounding, Wanted.Rounding[0])
+        imgui.PushStyleVarVec2(imgui.StyleVar.FramePadding, Wanted.Padding)
+        imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, wantedPreviewPadding)
 
-    imgui.SetCursorPos(wantedPreviewPos)
-    if imgui.BeginChild("##prewviewwanted", wantedPreviewSize, true) then
-        for _, wanted in pairs(displayWanted) do
-            local formattedWanted = formatWantedString(wanted, true, true, true)
-            imgui_funcs.TextColoredRGB(formattedWanted)
+        imgui.SetCursorPos(wantedPreviewPos)
+        if imgui.BeginChild("##prewviewwanted", wantedPreviewSize, true) then
+            for _, wanted in pairs(displayWanted) do
+                local formattedWanted = formatWantedString(wanted, Wanted.Ping[0], Wanted.Stars[0])
+                imgui_funcs.TextColoredRGB(formattedWanted)
+            end
+
+            local icon = string.format("{%06x}%s", Wanted.RefreshColor, getImGuiFontIcon("CHECK"))
+            imgui.SetCursorPosX(imgui.GetWindowWidth() - imgui_funcs.calcTextSize(icon).x - 4)
+            imgui.SetCursorPosY(4)
+            imgui.PushFont(fontData.xsmall.font)
+            imgui_funcs.TextColoredRGB(icon)
+            imgui.PopFont()
         end
+        imgui.EndChild()
 
-        local icon = string.format("{%06x}%s", Wanted.RefreshColor, getImGuiFontIcon("CHECK"))
-        imgui.SetCursorPosX(imgui.GetWindowWidth() - imgui_funcs.calcTextSize(icon).x - 4)
-        imgui.SetCursorPosY(4)
-        imgui.PushFont(fontData.xsmall.font)
-        imgui_funcs.TextColoredRGB(icon)
+        imgui.PopStyleVar(4)
+        imgui.PopStyleColor(2)
         imgui.PopFont()
     end
-    imgui.EndChild()
-
-    imgui.PopStyleVar(4)
-    imgui.PopStyleColor(2)
-    imgui.PopFont()
 end
 
 function renderVehicleStorage()
@@ -8389,99 +8649,128 @@ function renderVehicleStorage()
     imgui.PopStyleVar(1)
 end
 
+topMenuButtonsPadding = imgui.ImVec2(10, 10)
 topMenuButtons = {
     {
         id = 1,
         icon = getImGuiFontIcon("COGS") .. " Autobind",
         tooltip = "Open Autobind",
         render = function() renderAutoBind() end,
-        padding = imgui.ImVec2(10, 10)
+        padding = topMenuButtonsPadding
     },
     {
         id = 2,
         icon = getImGuiFontIcon("SHIELD_ALT") .. " Bodyguard",
         tooltip = "Open Bodyguard",
         render = function() renderGuard() end,
-        padding = imgui.ImVec2(10, 10)
+        padding = topMenuButtonsPadding
     },
     {
         id = 3,
-        icon = getImGuiFontIcon("SEARCH_LOCATION") .. " Autofind",
-        tooltip = "Open Autofind",
-        render = function() renderAutoFind() end,
-        padding = imgui.ImVec2(10, 10)
+        icon = getImGuiFontIcon("SHOPPING_CART") .. " Lockers",
+        tooltip = "Open Lockers",
+        render = function() renderLockers() end,
+        padding = topMenuButtonsPadding
     },
     {
         id = 4,
         icon = getImGuiFontIcon("KEYBOARD") .. " Keybinds",
         tooltip = "Open Keybinds",
         render = function() renderKeybinds() end,
-        padding = imgui.ImVec2(20, 10)
+        padding = topMenuButtonsPadding
     },
     {
         id = 5,
-        icon = getImGuiFontIcon("USER_SHIELD") .. " Factions",
-        tooltip = "Open Factions",
-        render = function() renderFactions() end,
-        padding = imgui.ImVec2(10, 10)
+        icon = function(mode) return mode == "Faction" and getImGuiFontIcon("USER_SHIELD") .. " Factions" or getImGuiFontIcon("USER_COG") .. " Families" end,
+        tooltip = function(mode) return "Open " .. (mode == "Faction" and "Factions" or "Families") end,
+        render = function(mode) renderGroups(mode) end,
+        padding = topMenuButtonsPadding
     },
     {
         id = 6,
-        icon = getImGuiFontIcon("USER_COG") .. " Families",
-        tooltip = "Open Families",
-        render = function() renderFamilies() end,
-        padding = imgui.ImVec2(10, 10)
-    },
-    {
-        id = 7,
         icon = getImGuiFontIcon("STAR") .. " Wanted",
         tooltip = "Open Wanted",
         render = function() renderWanted() end,
-        padding = imgui.ImVec2(10, 10)
+        padding = topMenuButtonsPadding
     },
     {
-        id = 8,
+        id = 7,
         icon = getImGuiFontIcon("CAR") .. " VStorage",
         tooltip = "Open Vehicle Storage",
         render = function() renderVehicleStorage() end,
-        padding = imgui.ImVec2(20, 20)
-    }
+        padding = topMenuButtonsPadding
+    },
+    {
+        id = 8,
+        icon = getImGuiFontIcon("MAP") .. " Fast Map",
+        tooltip = "Open Fast Map",
+        render = function() --[[renderFast()]] end,
+        padding = topMenuButtonsPadding
+    },
 }
+
+function parseDateString(dateStr)
+    local month, day, year, hour, min = dateStr:match("(%d+)/(%d+)/(%d+)%s*(%d*):?(%d*)")
+    year = tonumber(year)
+    if year < 100 then year = 2000 + year end
+    return {
+        year = year,
+        month = tonumber(month),
+        day = tonumber(day),
+        hour = tonumber(hour) or 0,
+        min = tonumber(min) or 0,
+        sec = 0,
+    }
+end
+
+-- Returns a string like "2 days ago"
+function timeAgoString(pastTime)
+    local now = os.time()
+    local diff = os.difftime(now, pastTime)
+    if diff < 60 then
+        return string.format("%d seconds ago", diff)
+    elseif diff < 3600 then
+        return string.format("%d minutes ago", math.floor(diff / 60))
+    elseif diff < 86400 then
+        return string.format("%d hours ago", math.floor(diff / 3600))
+    else
+        return string.format("%d days ago", math.floor(diff / 86400))
+    end
+end
 
 function renderConfirm()
     if menu.Confirm.update[0] then
         imgui.SetCursorPos(cursorMenuPos)
         if imgui.BeginChild("##confirm", confirmChildSize, false) then
             imgui.PushFont(fontData.medium.font)
-            if currentContent and currentContent.version and currentContent.lastversion and currentContent.updatedBy and currentContent.date then
-                imgui_funcs.TextColoredRGB(string.format('{%06x}Installed: {%06x}%s', 
-                    clr_GREY,
-                    clr_WHITE,
-                    scriptVersion
-                ))
-                imgui_funcs.TextColoredRGB(string.format('{%06x}Latest: {%06x}%s', 
-                    clr_GREY, 
-                    clr_WHITE,
-                    currentContent.version
-                ))
-                imgui_funcs.TextColoredRGB(string.format('{%06x}Last: {%06x}%s', 
-                    clr_GREY, 
-                    clr_WHITE,
-                    currentContent.lastversion
-                ))
-
-                imgui_funcs.TextColoredRGB(string.format('{%06x}Updated by: {%06x}%s', 
-                    clr_GREY, 
-                    clr_WHITE,
-                    currentContent.updatedBy
-                ))
-                imgui.SameLine()
-                imgui_funcs.TextColoredRGB(string.format('{%06x}Date: {%06x}%s', 
-                    clr_GREY, 
-                    clr_WHITE,
-                    currentContent.date
-                ))
-            end
+            imgui_funcs.TextColoredRGB(string.format('{%06x}Installed: {%06x}%s', 
+                clr_GREY,
+                clr_WHITE,
+                scriptVersion
+            ))
+            imgui_funcs.TextColoredRGB(string.format('{%06x}Latest: {%06x}%s', 
+                clr_GREY, 
+                clr_WHITE,
+                currentContent.version
+            ))
+            imgui_funcs.TextColoredRGB(string.format('{%06x}Last: {%06x}%s', 
+                clr_GREY, 
+                clr_WHITE,
+                currentContent.lastversion
+            ))
+            imgui_funcs.TextColoredRGB(string.format('{%06x}Updated by: {%06x}%s', 
+                clr_GREY, 
+                clr_WHITE,
+                currentContent.updatedBy
+            ))
+            imgui.SameLine()
+            imgui_funcs.TextColoredRGB(string.format('{%06x}Date: {%06x}%s', 
+                clr_GREY, 
+                clr_WHITE,
+                currentContent.date
+            ))
+            imgui.SameLine()
+            imgui_funcs.TextColoredRGB(string.format("(%s)", timeAgoString(os.time(parseDateString(currentContent.date .. " " .. currentContent.time)))))
             imgui.PopFont()
 
             imgui.PushFont(fontData.large.font)
@@ -8556,7 +8845,7 @@ function renderMainSettings()
                 if imgui_funcs.CustomButton(button.icon, button.color, button.hoveredColor, button.activeColor, button.textColor, button_size_small) then
                     local success, err = xpcall(button.action, debug.traceback)
                     if not success then
-                        print("Error in side menu action function: " .. err)
+                        logToFile("Error in side menu action function: " .. err, "error")
                     end
                 end
                 imgui.PopFont()
@@ -8584,12 +8873,17 @@ function renderMainSettings()
             local isActive = menu.Settings.pageId == button.id
             local selectedColor = isActive and Windows.colors.main or Windows.colors.mainAlt
             
-            if imgui_funcs.CustomButton(button.icon, selectedColor, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, mainButtonSize) then
+            local icon = type(button.icon) == "function" and button.icon(_str(Settings.mode)) or button.icon
+            if imgui_funcs.CustomButton(icon, selectedColor, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, mainButtonSize) then
                 menu.Settings.pageId = button.id
             end
             
             if not isActive then
-                imgui_funcs.CustomTooltip(button.tooltip)
+                if type(button.tooltip) == "function" then
+                    imgui_funcs.CustomTooltip(button.tooltip(_str(Settings.mode)))
+                else
+                    imgui_funcs.CustomTooltip(button.tooltip)
+                end
             end
 
             if (button.id == mainNumColumns[0] or button.id == mainNumColumns[0] * 2) or button.id == #topMenuButtons then
@@ -8611,9 +8905,9 @@ function renderMainSettings()
                 imgui.SetCursorPos(button.padding)
                 imgui.PushFont(fontData.medium.font)
                 imgui.BeginGroup()
-                local success, err = pcall(button.render)
+                local success, err = xpcall(button.render, debug.traceback, _str(Settings.mode))
                 if not success then
-                    print("Error in render page function: " .. err)
+                    logToFile("Error in render page function: " .. err, "error")
                 end
                 imgui.EndGroup()
                 imgui.PopFont()
@@ -8625,7 +8919,7 @@ function renderMainSettings()
 
     imgui.SetCursorPos(mainBottomCursorPos)
     if imgui.BeginChild("##BottomSettings", child_size_bottom, false) then
-        local mode = u8(str(Settings.mode)) or "N/A"
+        local mode = _str(Settings.mode) or "N/A"
 
         imgui.PushFont(fontData.medium.font)
         if imgui.Button(mode) then
@@ -8639,21 +8933,7 @@ function renderMainSettings()
         end
         imgui_funcs.CustomTooltip("Changes the mode of autobind")
 
-        imgui.SameLine()
-        if imgui.Button(getImGuiFontIcon("SHOPPING_CART") .. " BMS") then
-            menu.BlackMarket.window[0] = not menu.BlackMarket.window[0]
-        end
-        imgui_funcs.CustomTooltip("Opens black market settings.")
-        imgui_funcs.CustomTooltip(string.format("You can also use {%06x}'/%s bms'{%06x} to open this menu.", clr_GREY, shortName, clr_WHITE))
-
         if mode == "Faction" then
-            imgui.SameLine()
-            if imgui.Button(getImGuiFontIcon("SHOPPING_CART") .. " Locker") then
-                menu.FactionLocker.window[0] = not menu.FactionLocker.window[0]
-            end
-            imgui_funcs.CustomTooltip("Opens faction locker settings.")
-            imgui_funcs.CustomTooltip(string.format("You can also use {%06x}'/%s locker'{%06x} to open this menu.", clr_GREY, shortName, clr_WHITE))
-
             imgui.SameLine()
             if imgui.Button(getImGuiFontIcon("KEYBOARD") .. " Charges [WIP]") then
                 menu.Charges.window[0] = not menu.Charges.window[0]
@@ -8719,7 +8999,6 @@ function renderChargeMenu()
                             local conflictLater, conflictNameLater = isChargeConflicting(value)
                             if conflictLater then
                                 isActive[0] = false
-                                debugMessage(string.format("Cannot select %s because it conflicts with active charge: %s", value.name, conflictNameLater), true, true)
                             elseif chargeData.count < 6 then
                                 chargeData.count = chargeData.count + 1
                                 if value.fine then
@@ -8830,79 +9109,19 @@ function createMenu(title, items, tbl, exclusiveGroups, maxSelections, options)
     end
 end
 
-function renderLockerWindow(name, label)
-    setupWindowDraggingAndSize(name)
-
-    local pageId = menu[name].pageId
-    local totalPrice = calculateTotalKitPrice(Lockers[name]["Kit" .. pageId], lockers[name].Items)
-    local kits = {}
-    for i = 1, Lockers[name].maxKits[0] do
-        kits[i] = {key = name .. i, menu = Lockers[name]["Kit" .. i]}
-    end
-
-    if imgui.Begin(name, menu[name].window, menu[name].flags) then
-        customTitleBar(name, menu[name].title(label, pageId, totalPrice))
-
-        imgui.PushFont(fontData.medium.font)
-        imgui.SetCursorPosX(7)
-        if imgui.BeginChild("##locker"..name, imgui.ImVec2(menu[name].size.x , menu[name].size.y - 35), false) then
-            imgui.SetCursorPosY(4)
-
-            imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, lockerWinPadding)
-            for id, kit in pairs(kits) do
-                if pageId == id then
-                    keyEditor("Keybind", kit.key, nil)
-
-                    imgui.SameLine(imgui.GetWindowWidth() - 96)
-                    imgui.BeginGroup()
-                    imgui.PushItemWidth(82)
-                    if imgui.BeginCombo("##" .. name .. "_preview", getImGuiFontIcon("SHOPPING_CART") .. " Kit " .. id) then
-                        for i = 1, Lockers[name].maxKits[0] do
-                            if imgui.Selectable(getImGuiFontIcon("SHOPPING_CART") .. " Kit " .. i .. (i == id and ' [x]' or ''), pageId == i) then
-                                menu[name].pageId = i
-                            end
-                        end
-                        imgui.EndCombo()
-                    end
-                    imgui.PopItemWidth()
-
-                    if imgui.Button("Add New Kit", lockerAddBtnSize) then
-                        if Lockers[name].maxKits[0] < maxLockerKits then
-                            Lockers[name].maxKits[0] = Lockers[name].maxKits[0] + 1
-                            Lockers[name]["Kit" .. Lockers[name].maxKits[0]] = {1, 2, 10, 11}
-
-                            menu[name].pageId = Lockers[name].maxKits[0]
-
-                            Keybinds[name .. Lockers[name].maxKits[0]] = {Toggle = new.bool(false), Keys = {VK_MENU, VK_V}, Types = {'KeyDown', 'KeyPressed'}}
-                        end
-                    end
-                    imgui.EndGroup()
-
-                    local selectionTitle = string.format("Selection: [%d/%d]", #Lockers[name]["Kit" .. pageId], lockers[name].maxSelections)
-                    createMenu(selectionTitle, lockers[name].Items, kit.menu, lockers[name].ExclusiveGroups, lockers[name].maxSelections, {combineGroups = lockers[name].combineGroups})
-                end
-            end
-            imgui.PopStyleVar()
-        end
-        imgui.EndChild()
-        imgui.PopFont()
-    end
-    imgui.End()
-end
-
 function renderSkins()
-    local mode = u8(str(Settings.mode))
-
+    local mode = _str(Settings.mode)
+    imgui.PushFont(fontData.medium.font)
     imgui.PushStyleVarFloat(imgui.StyleVar.ScrollbarSize, skinScrollSize[0])
     if mode == "Family" or mode == "Civilian" then
         if not menu.Skins.editingSkins[0] then
             imgui.SetCursorPos(cursorMenuPos)
-            imgui.PushFont(fontData.medium.font)
+            
 
             imgui.PushItemWidth(skinUrlWidth[0])
             imgui.InputText('##skins_url', AutoVest.skinsUrl, sizeof(AutoVest.skinsUrl))
 
-            local skinsUrl = u8(str(AutoVest.skinsUrl))
+            local skinsUrl = _str(AutoVest.skinsUrl)
             imgui_funcs.CustomTooltip(string.format('URL to fetch skins from, must be a JSON array of skin IDs,\n%s "%s"', skinLinkIcon, skinsUrl))
             imgui.PopItemWidth()
 
@@ -8911,18 +9130,23 @@ function renderSkins()
             if imgui.Button("Fetch") then
                 fetchJsonDataDirectlyFromURL(skinsUrl, function(data)
                     for _, skinId in ipairs(data) do
-                        AutoVest.skins[tonumber(skinId)] = true
+                        AutoVest.skins[tostring(skinId)] = true
                     end
                 end)
             end
             imgui_funcs.CustomTooltip("Fetches skins from provided URL")
             imgui.SameLine()
-            imgui.Checkbox("Auto Fetch", AutoVest.autoFetchSkins)
+            imgui.Checkbox("Auto", AutoVest.autoFetchSkins)
             imgui_funcs.CustomTooltip("Fetch skins at startup")
+            imgui.SameLine()
+
+            if imgui.Button("Clear") then
+                AutoVest.skins = {}
+            end
 
             local skinList = {}
             for skinId, _ in pairs(AutoVest.skins) do
-                table.insert(skinList, skinId)
+                table.insert(skinList, tonumber(skinId))
             end
             table.sort(skinList, function(a, b) return a < b end)
 
@@ -8938,11 +9162,9 @@ function renderSkins()
             imgui.SameLine()
 
             if imgui.Button(getImGuiFontIcon("COPY")) then
-                setClipboardText(skinSelectedText)
+                setClipboardText(_str(skinSelectedText))
             end
             imgui_funcs.CustomTooltip("Copy selected skin IDs to clipboard")
-
-            imgui.PopFont()
 
             imgui.SetCursorPosX(8)
             skinChildSize.y = menu.Skins.size.y - imgui.GetCursorPos().y - 8
@@ -8995,7 +9217,7 @@ function renderSkins()
                     imgui.SetCursorPosX(posX)
                     imgui.SetCursorPosY(posY)
 
-                    local isSelected = AutoVest.skins[skinId] == true
+                    local isSelected = AutoVest.skins[tostring(skinId)] == true
                     if isSelected then
                         imgui.PushStyleColor(imgui.Col.Button, imguiRGBA["REALGREEN2"])
                         imgui.PushStyleColor(imgui.Col.ButtonHovered, imguiRGBA["REALGREEN3"])
@@ -9004,9 +9226,9 @@ function renderSkins()
 
                     if imgui.ImageButton(skinTextures[skinId], skinImageSize) then
                         if isSelected then
-                            AutoVest.skins[skinId] = nil
+                            AutoVest.skins[tostring(skinId)] = nil
                         else
-                            AutoVest.skins[skinId] = true
+                            AutoVest.skins[tostring(skinId)] = true
                         end
                     end
 
@@ -9051,15 +9273,16 @@ function renderSkins()
         end
         imgui.EndChild()
     end
+    imgui.PopFont()
 
     imgui.PopStyleVar()
 end
 
 function renderNames()
-    imgui.SetCursorPos(cursorMenuPos)
-
-    local url = u8(str(AutoVest.namesUrl))
     imgui.PushFont(fontData.medium.font)
+
+    imgui.SetCursorPos(cursorMenuPos)
+    local url = _str(AutoVest.namesUrl)
     imgui.PushItemWidth(NameUrlWidth[0])
     imgui.InputText('##names_url', AutoVest.namesUrl, sizeof(AutoVest.namesUrl))
     imgui_funcs.CustomTooltip(string.format("%s '%s'", NameLinkIcon, url))
@@ -9075,15 +9298,18 @@ function renderNames()
     end
     imgui_funcs.CustomTooltip("URL to fetch names must be a JSON formatted array of names.")
     imgui.SameLine()
-    imgui.Checkbox("Auto Fetch", AutoVest.autoFetchNames)
+    imgui.Checkbox("Auto", AutoVest.autoFetchNames)
     imgui_funcs.CustomTooltip("Fetch names at startup")
-    imgui.PopFont()
+    imgui.SameLine()
+
+    if imgui.Button("Clear") then
+        AutoVest.names = {}
+    end
 
     imgui.SetCursorPosX(8)
     local getCursorPos = imgui.GetCursorPos()
     NameChildSize.y = menu.Names.size.y - getCursorPos.y - 8
     if imgui.BeginChild("##names", NameChildSize, false) then
-        imgui.PushFont(fontData.medium.font)
         imgui.PushStyleVarVec2(imgui.StyleVar.ItemSpacing, NameItemSpacing)
 
         local index = 0
@@ -9093,7 +9319,7 @@ function renderNames()
                 copy(NameBuffer, name, sizeof(NameBuffer))
                 if imgui.InputText('##Nickname'..name, NameBuffer, sizeof(NameBuffer), imgui.InputTextFlags.EnterReturnsTrue) then
                     AutoVest.names[name] = nil
-                    AutoVest.names[u8(str(NameBuffer))] = true
+                    AutoVest.names[_str(NameBuffer)] = true
                 end
                 imgui.PopItemWidth()
                 imgui.SameLine()
@@ -9114,7 +9340,7 @@ function renderNames()
             if imgui.InputText('##Nickname'..name, NameBuffer, sizeof(NameBuffer), imgui.InputTextFlags.EnterReturnsTrue) then
                 NewNames[name] = nil
                 AutoVest.names[name] = nil
-                AutoVest.names[u8(str(NameBuffer))] = true
+                AutoVest.names[_str(NameBuffer)] = true
             end
             imgui.PopItemWidth()
             imgui.SameLine()
@@ -9135,9 +9361,10 @@ function renderNames()
             AutoVest.names[newName] = true
             NewNames[newName] = true
         end
-        imgui.PopFont()
     end
     imgui.EndChild()
+
+    imgui.PopFont()
 end
 
 function onWindowMessage(msg, wparam, lparam)
@@ -9156,7 +9383,7 @@ function onWindowMessage(msg, wparam, lparam)
         timers.Pause.last = os.clock()
     end
 
-    if wparam == VK_ESCAPE then
+    if wparam == VK_ESCAPE and msg ~= wm.WM_CHAR then
         local anyMenuOpen = false
         for _, state in pairs(menuData.states) do
             if state[0] then
@@ -9164,7 +9391,6 @@ function onWindowMessage(msg, wparam, lparam)
                 break
             end
         end
-
         if anyMenuOpen then
             if msg == wm.WM_KEYDOWN then
                 consumeWindowMessage(true, false)
@@ -9176,10 +9402,34 @@ function onWindowMessage(msg, wparam, lparam)
     end
 end
 
-imgui.OnFrame(function() return menu.Initialized[0] end,
+ function editColor(label, arr, colorVec, displayLabel, useAlpha)
+    local result = false
+    arr[0] = colorVec.x
+    arr[1] = colorVec.y
+    arr[2] = colorVec.z
+    if useAlpha then
+        arr[3] = colorVec.w
+    end
+    if imgui[useAlpha and "ColorEdit4" or "ColorEdit3"](label .. displayLabel, arr, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel + (useAlpha and imgui.ColorEditFlags.AlphaBar or 0)) then
+        colorVec.x = arr[0]
+        colorVec.y = arr[1]
+        colorVec.z = arr[2]
+        if useAlpha then
+            colorVec.w = arr[3]
+        end
+        result = true
+    end
+    imgui.SameLine()
+    imgui.Text(displayLabel)
+    return result
+end
+
+noBackground = imgui.ImVec4(0, 0, 0, 0)
+imgui.OnFrame(function() return menuInitialized[0] end,
 function(self)
     if not isSampLoaded() or not isSampAvailable() then return end
 
+    local io = imgui.GetIO()
     if loadingInProgress[0] then
         loadTextures()
     end
@@ -9223,18 +9473,6 @@ function(self)
 
                 end
 
-                if key == "BlackMarket" then
-                    setLockerKeyFunctions(key, lockers[key].name, lockers[key].command, Lockers.BlackMarket.maxKits[0])
-
-                    Lockers()
-                end
-
-                if key == "FactionLocker" then
-                    setLockerKeyFunctions(key, lockers[key].name, lockers[key].command, Lockers.FactionLocker.maxKits[0])
-
-                    Lockers()
-                end
-
                 if key == "Confirm" then
                     menu[key].update[0] = false
                 end
@@ -9253,100 +9491,37 @@ function(self)
                     paddingWanted[0] = Wanted.Padding.x
                     paddingWanted[1] = Wanted.Padding.y
                 end
-
-                if key == "BlackMarket" then
-                    menu[key].pageId = 1
-                end
-
-                if key == "FactionLocker" then
-                    menu[key].pageId = 1
-                end
             end
             menuData.previous[key] = state[0]
         end
+    end
+
+    local mpos = imgui.GetMousePos()
+    local sres = io.DisplaySize
+
+    if mousePos.x ~= mpos.x or mousePos.y ~= mpos.y then
+        mousePos.x = mpos.x
+        mousePos.y = mpos.y
+    end
+
+    if screenRes.x ~= sres.x or screenRes.y ~= sres.y then
+        screenRes.x = sres.x
+        screenRes.y = sres.y
+        debugMessage(string.format("Screen resolution changed to %dx%d", screenRes.x, screenRes.y), true, true)
     end
 
     if colorEditor[0] then
         imgui.SetNextWindowPos(imgui.ImVec2(10, 10), imgui.Cond.FirstUseEver)
         imgui.SetNextWindowSize(imgui.ImVec2(200, 200), imgui.Cond.FirstUseEver)
         if imgui.Begin("Color Editor", colorEditor, imgui.WindowFlags.NoResize) then
-            titleBarWindowColor[0] = Windows.colors.titleBar.x
-            titleBarWindowColor[1] = Windows.colors.titleBar.y
-            titleBarWindowColor[2] = Windows.colors.titleBar.z
-            titleBarWindowColor[3] = Windows.colors.titleBar.w
-            if imgui.ColorEdit4('##Title Bar Color Editor', titleBarWindowColor, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel + imgui.ColorEditFlags.AlphaBar) then
-                Windows.colors.titleBar.x = titleBarWindowColor[0]
-                Windows.colors.titleBar.y = titleBarWindowColor[1]
-                Windows.colors.titleBar.z = titleBarWindowColor[2]
-                Windows.colors.titleBar.w = titleBarWindowColor[3]
+            if editColor('##Title Bar Color Editor', titleBarWindowColor, Windows.colors.titleBar, "Title Bar Color", true) then
+                print("Title Bar Color Editor")
             end
-            imgui.SameLine()
-            imgui.Text("Title Bar Color")
-
-            mainWindowColor[0] = Windows.colors.main.x
-            mainWindowColor[1] = Windows.colors.main.y
-            mainWindowColor[2] = Windows.colors.main.z
-            mainWindowColor[3] = Windows.colors.main.w
-            if imgui.ColorEdit4('##Main Color Editor', mainWindowColor, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel + imgui.ColorEditFlags.AlphaBar) then
-                Windows.colors.main.x = mainWindowColor[0]
-                Windows.colors.main.y = mainWindowColor[1]
-                Windows.colors.main.z = mainWindowColor[2]
-                Windows.colors.main.w = mainWindowColor[3]
-            end
-            imgui.SameLine()
-            imgui.Text("Main Window Color")
-
-            mainAltWindowColor[0] = Windows.colors.mainAlt.x
-            mainAltWindowColor[1] = Windows.colors.mainAlt.y
-            mainAltWindowColor[2] = Windows.colors.mainAlt.z
-            mainAltWindowColor[3] = Windows.colors.mainAlt.w
-            if imgui.ColorEdit4('##Main Alt Color Editor', mainAltWindowColor, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel + imgui.ColorEditFlags.AlphaBar) then
-                Windows.colors.mainAlt.x = mainAltWindowColor[0]
-                Windows.colors.mainAlt.y = mainAltWindowColor[1]
-                Windows.colors.mainAlt.z = mainAltWindowColor[2]
-                Windows.colors.mainAlt.w = mainAltWindowColor[3]
-            end
-            imgui.SameLine()
-            imgui.Text("Main Alt Window Color")
-
-            hoveredWindowColor[0] = Windows.colors.hovered.x
-            hoveredWindowColor[1] = Windows.colors.hovered.y
-            hoveredWindowColor[2] = Windows.colors.hovered.z
-            hoveredWindowColor[3] = Windows.colors.hovered.w
-            if imgui.ColorEdit4('##Hovered Color Editor', hoveredWindowColor, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel + imgui.ColorEditFlags.AlphaBar) then
-                Windows.colors.hovered.x = hoveredWindowColor[0]
-                Windows.colors.hovered.y = hoveredWindowColor[1]
-                Windows.colors.hovered.z = hoveredWindowColor[2]
-                Windows.colors.hovered.w = hoveredWindowColor[3]
-            end
-            imgui.SameLine()
-            imgui.Text("Hovered Window Color")
-
-            activeWindowColor[0] = Windows.colors.active.x
-            activeWindowColor[1] = Windows.colors.active.y
-            activeWindowColor[2] = Windows.colors.active.z
-            activeWindowColor[3] = Windows.colors.active.w
-            if imgui.ColorEdit4('##Active Color Editor', activeWindowColor, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel + imgui.ColorEditFlags.AlphaBar) then
-                Windows.colors.active.x = activeWindowColor[0]
-                Windows.colors.active.y = activeWindowColor[1]
-                Windows.colors.active.z = activeWindowColor[2]
-                Windows.colors.active.w = activeWindowColor[3]
-            end
-            imgui.SameLine()
-            imgui.Text("Active Window Color")
-
-            textWindowColor[0] = Windows.colors.text.x
-            textWindowColor[1] = Windows.colors.text.y
-            textWindowColor[2] = Windows.colors.text.z
-            textWindowColor[3] = Windows.colors.text.w
-            if imgui.ColorEdit4('##Text Color Editor', textWindowColor, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel + imgui.ColorEditFlags.AlphaBar) then
-                Windows.colors.text.x = textWindowColor[0]
-                Windows.colors.text.y = textWindowColor[1]
-                Windows.colors.text.z = textWindowColor[2]
-                Windows.colors.text.w = textWindowColor[3]
-            end
-            imgui.SameLine()
-            imgui.Text("Text Color")
+            editColor('##Main Color Editor', mainWindowColor, Windows.colors.main, "Main Window Color", true)
+            editColor('##Main Alt Color Editor', mainAltWindowColor, Windows.colors.mainAlt, "Main Alt Window Color", true)
+            editColor('##Hovered Color Editor', hoveredWindowColor, Windows.colors.hovered, "Hovered Window Color", true)
+            editColor('##Active Color Editor', activeWindowColor, Windows.colors.active, "Active Window Color", true)
+            editColor('##Text Color Editor', textWindowColor, Windows.colors.text, "Text Color", true)
         end
         imgui.End()
     end
@@ -9419,68 +9594,62 @@ function(self)
         imgui.PopStyleVar()
     end
 
-    for name, value in pairs(lockers) do
-        if menu[name].window[0] then
-            imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, windowPadding)
-            renderLockerWindow(name, value.name)
-            imgui.PopStyleVar()
-        end
-    end
-
     if menu.Wanted.window[0] and Wanted.Enabled[0] and wanted.lawyer and activeCheck(false, false, true, false, true) and sampGetChatDisplayMode() > 0 and not isKeyDown(VK_F10) and wanted.listReceived then
-        imgui.PushFont(fontData.font)
-        local textLines = {}
-        if Wanted.List and #Wanted.List > 0 then
-            for _, entry in ipairs(Wanted.List) do
-                table.insert(textLines, formatWantedString(entry, true, true))
-            end
-        else
-            textLines = {"No current wanted suspects."}
-        end
+        imgui.PushFont(fontData.xlarge.font)
 
-        local bgColor = colors.convertColor(Wanted.BackgroundColor, true, true, false)
-        local borderColor = colors.convertColor(Wanted.BorderColor, true, true, false)
         local borderSize = Wanted.BorderSize[0]
         local rounding = Wanted.Rounding[0]
         local padding = Wanted.Padding
 
-        imgui.PushStyleColor(imgui.Col.WindowBg, imgui.ImVec4(bgColor.r, bgColor.g, bgColor.b, Wanted.ShowBackground[0] and bgColor.a or 0))
-        imgui.PushStyleColor(imgui.Col.Border, imgui.ImVec4(borderColor.r, borderColor.g, borderColor.b, Wanted.ShowBorder[0] and borderColor.a or 0))
+        imgui.PushStyleColor(imgui.Col.WindowBg, Wanted.ShowBackground[0] and Wanted.BackgroundColor or noBackground)
+        imgui.PushStyleColor(imgui.Col.Border, Wanted.ShowBorder[0] and Wanted.BorderColor or noBackground)
         imgui.PushStyleVarFloat(imgui.StyleVar.WindowBorderSize, borderSize)
         imgui.PushStyleVarFloat(imgui.StyleVar.WindowRounding, rounding)
         imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, padding)
         imgui.PushStyleVarVec2(imgui.StyleVar.WindowMinSize, windowMinSize)
 
-        local windowSize = imgui_funcs.calculateWindowSize(textLines, padding)
-        local newPos, isDragging = imgui_funcs.handleWindowDragging("WantedList", Wanted.Pos, windowSize, Wanted.Pivot, true, windowSize.y)
-        if isDragging and menu.Settings.window[0] then
-            Wanted.Pos = newPos
+        local winSize = menu.Wanted.size
+        local textLines = {}
+        if Wanted.List and #Wanted.List > 0 then
+            for i, entry in ipairs(Wanted.List) do
+                table.insert(textLines, formatWantedString(entry, Wanted.Ping[0], Wanted.Stars[0]))
+            end
+        else
+            textLines = {"No current wanted suspects."}
+        end
+
+        local sizeX, sizeY = imgui_funcs.calculateWindowSize(textLines, padding)
+        if winSize.x ~= sizeX then
+            winSize.x = sizeX
+        end
+        if winSize.y ~= sizeY then
+            winSize.y = sizeY
+        end
+
+        local result, posX, posY = imgui_funcs.handleWindowDragging("WantedList", Wanted.Pos, winSize, Wanted.Pivot, borderSize, mousePos, screenRes, true, -1)
+        if result and menu.Settings.window[0] then
+            Wanted.Pos.x = posX
+            Wanted.Pos.y = posY
         end
         imgui.SetNextWindowPos(Wanted.Pos, imgui.Cond.Always, Wanted.Pivot)
-        imgui.SetNextWindowSize(windowSize, imgui.Cond.Always)
+        imgui.SetNextWindowSize(winSize, imgui.Cond.Always)
 
         if imgui.Begin("Wanted", menu.Wanted.window, menu.Wanted.flags) then
-            local lineHeight = imgui.GetTextLineHeightWithSpacing()
-            local totalTextHeight = #textLines * lineHeight
-            local startY = (windowSize.y - totalTextHeight) / 2
-            local offsetX = padding.x + borderSize * 0.25
-
             if (not isPlayerAFK[0] or not Wanted.ShowAFK[0]) or isPlayerSpectating[0] then
+                local lineHeight = imgui.GetTextLineHeightWithSpacing()
+                local totalTextHeight = #textLines * lineHeight
+                local startY = (winSize.y - totalTextHeight) / 2
                 for i, text in ipairs(textLines) do
-                    local textPosY = startY + (i - 1) * lineHeight + 1
-                    imgui.SetCursorPosX(offsetX)
-                    imgui.SetCursorPosY(textPosY)
+                    local textSize = imgui_funcs.calcTextSize(text)
+                    imgui.SetCursorPosX((winSize.x - textSize.x) / 2)
+                    imgui.SetCursorPosY((startY + (i - 1) * lineHeight) + 1)
                     imgui_funcs.TextColoredRGB(text)
                 end
             else
-                local afkText = string.format("{%06x}You are currently AFK.", Wanted.AFKTextColor)
+                local afkText = string.format("{%06x}You are AFK.", Wanted.AFKTextColor)
                 local textSize = imgui_funcs.calcTextSize(afkText)
-                local windowWidth = imgui.GetWindowWidth()
-                local windowHeight = imgui.GetWindowHeight()
-                local iconPosX = (windowWidth - textSize.x) / 2
-                local iconPosY = (windowHeight - textSize.y) / 2.2
-                imgui.SetCursorPosX(iconPosX)
-                imgui.SetCursorPosY(iconPosY)
+                imgui.SetCursorPosX((winSize.x - textSize.x) / 2)
+                imgui.SetCursorPosY((winSize.y - textSize.y) / 2.2)
                 imgui_funcs.TextColoredRGB(afkText)
             end
 
@@ -9489,10 +9658,8 @@ function(self)
                 if timeRemaining >= (Wanted.Timer[0] - 1) and timeRemaining <= Wanted.Timer[0] + 1 then
                     local icon = string.format("{%06x}%s", Wanted.RefreshColor, getImGuiFontIcon("CHECK"))
                     local iconSize = imgui_funcs.calcTextSize(icon)
-                    local iconPosX = windowSize.x - iconSize.x - (borderSize * 0.25 - 2)
-                    local iconPosY = borderSize * 0.25 + 2
-                    imgui.SetCursorPosX(iconPosX)
-                    imgui.SetCursorPosY(iconPosY)
+                    imgui.SetCursorPosX(winSize.x - iconSize.x - (borderSize * 0.25 - 2))
+                    imgui.SetCursorPosY((iconSize.y - borderSize) / 2)
                     imgui.PushFont(fontData.xsmall.font)
                     imgui_funcs.TextColoredRGB(icon)
                     imgui.PopFont()
@@ -9526,7 +9693,6 @@ function(self)
         if not playerName or not playerId then
             formattedAddChatMessage("Current playing player not found!")
             menu.VehicleStorage.window[0] = false
-            goto skipVehicleStorage
         end
 
         VehicleStorage.Vehicles[playerName] = VehicleStorage.Vehicles[playerName] or {}
@@ -9606,13 +9772,6 @@ function(self)
         imgui.End()
     end
 
-    ::skipVehicleStorage::
-
-    --[[
-    placeWaypoint(x, y, z)
-    removeWaypoint()
-    ]]
-
     if menu.FastMap.window[0] and FastMap.Enable[0] then
         imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, windowPadding)
         imgui.PushStyleVarVec2(imgui.StyleVar.ItemSpacing, windowSpacing)
@@ -9624,28 +9783,128 @@ function(self)
         imgui.PopStyleVar(2)
     end
 
-    --[[local atmKey = "ATM"
-    if menu[atmKey].window[0] then
-        setupWindowDraggingAndSize(atmKey)
-
+    if menu.ATM.window[0] then
         imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, imgui.ImVec2(0, 0))
-        if imgui.Begin(atmKey, menu[atmKey].window, menu[atmKey].flags) then
-            customTitleBar(atmKey, menu[atmKey].title())
+        setupWindowDraggingAndSize("ATM")
+        if imgui.Begin("ATM", menu.ATM.window, menu.ATM.flags) then
+            customTitleBar("ATM", menu.ATM.title())
 
-            if imgui.BeginChild("##atm_content", imgui.ImVec2(menu[atmKey].size.x, menu[atmKey].size.y - 35), false) then
-                imgui.SetCursorPos(imgui.ImVec2(10, 10))
-                imgui.PushFont(fontData.medium.font)
-                imgui_funcs.TextColoredRGB(menu[atmKey].title())
+            imgui.PushFont(fontData.large.font)
+            if imgui.BeginChild("##atm_content", imgui.ImVec2(menu.ATM.size.x, menu.ATM.size.y - 35), false) then
+                imgui.SetCursorPos(imgui.ImVec2(0, 0))
+
+                -- Modern Balance Display
+                local balance = 123456 -- Placeholder: replace with actual balance
+                local balanceText = string.format("{%06x}Balance:{STANDART} ${FFFFFF}%s", clr_REALGREEN, formatNumber(balance))
+                imgui.SetCursorPosX((menu.ATM.size.x - imgui_funcs.calcTextSize(balanceText).x) / 1.5)
+                imgui_funcs.TextColoredRGB(balanceText)
                 imgui.PopFont()
 
-                -- /awithdraw /adeposit /awiretransfer
+                imgui.SetCursorPosY(60)
+                imgui.PushFont(fontData.medium.font)
+
+                -- Input fields (placeholders)
+                imgui.SetCursorPosX(30)
+                imgui.AlignTextToFramePadding()
+                imgui.Text("Amount:")
+                imgui.SameLine()
+                imgui.PushItemWidth(160)
+                -- Placeholder: ATM amount input variable
+                imgui.InputText("##atm_amount", menu.ATM.inputAmount or new.char[16](""), 16)
+                imgui.PopItemWidth()
+
+                imgui.SetCursorPosY(imgui.GetCursorPosY() + 15)
+                imgui.SetCursorPosX(30)
+                renderATMTargetInput() -- Custom input for ID or Username
+
+                -- Modern Button Row
+                imgui.SetCursorPosY(imgui.GetCursorPosY() + 30)
+                imgui.SetCursorPosX((menu.ATM.size.x - 300) / 2)
+                local btnW, btnH = 90, 34
+                local spacing = 15
+                if imgui_funcs.CustomButton("Deposit", imgui.ImVec4(0.18,0.7,0.38,1), imgui.ImVec4(0.22,0.8,0.42,1), imgui.ImVec4(0.14,0.6,0.32,1), imgui.ImVec4(1,1,1,1), imgui.ImVec2(btnW, btnH)) then
+                    -- Placeholder: Deposit logic
+                    -- Example: triggerDeposit(menu.ATM.inputAmount)
+                end
+                imgui.SameLine(nil, spacing)
+                if imgui_funcs.CustomButton("Withdraw", imgui.ImVec4(0.18,0.38,0.7,1), imgui.ImVec4(0.22,0.42,0.8,1), imgui.ImVec4(0.14,0.32,0.6,1), imgui.ImVec4(1,1,1,1), imgui.ImVec2(btnW, btnH)) then
+                    -- Placeholder: Withdraw logic
+                end
+                imgui.SameLine(nil, spacing)
+                if imgui_funcs.CustomButton("Transfer", imgui.ImVec4(0.7,0.55,0.18,1), imgui.ImVec4(0.8,0.62,0.22,1), imgui.ImVec4(0.6,0.48,0.14,1), imgui.ImVec4(1,1,1,1), imgui.ImVec2(btnW, btnH)) then
+                    -- Placeholder: Transfer logic
+                end
             end
             imgui.EndChild()
+            imgui.PopFont()
+
+            -- Optionally, add more modern UI elements (history, icons, etc.)
         end
         imgui.End()
         imgui.PopStyleVar()
-    end]]
+    end
 end).HideCursor = true
+
+-- ATM Target Input: Accepts ID or Username, with feedback
+function renderATMTargetInput()
+    if not menu.ATM.inputTarget then
+        menu.ATM.inputTarget = new.char[32]("")
+    end
+    if not menu.ATM._targetPlaceholder then
+        menu.ATM._targetPlaceholder = ffi.new("char[32]", "ID or Username...")
+    end
+    if not menu.ATM._targetFocus then
+        menu.ATM._targetFocus = new.bool(true)
+    end
+    imgui.PushItemWidth(160)
+    local input_str = str(menu.ATM.inputTarget)
+    if input_str == "" then
+        imgui.PushStyleColor(imgui.Col.Text, imgui.ImVec4(0.5, 0.5, 0.5, 1.0))
+        imgui.InputText("##atm_target", menu.ATM._targetPlaceholder, 32)
+        imgui.PopStyleColor()
+    else
+        if menu.ATM._targetFocus[0] then
+            imgui.SetKeyboardFocusHere(0)
+            menu.ATM._targetFocus[0] = false
+        end
+        imgui.SetMouseCursor(imgui.MouseCursor.TextInput)
+        if imgui.InputText("##atm_target", menu.ATM.inputTarget, 32) then
+            -- Input updated, do nothing extra
+        end
+    end
+    imgui.PopItemWidth()
+    -- Feedback
+    imgui.SameLine()
+    if input_str == "" then
+        imgui.TextColored(imgui.ImVec4(1, 1, 1, 1), "ID or Username...")
+    else
+        local id = tonumber(input_str)
+        if id and id >= 0 and id <= 500 then
+            if sampIsPlayerConnected(id) then
+                local playerName = sampGetPlayerNickname(id):gsub("_", " ")
+                imgui.TextColored(imgui.ImVec4(0, 1, 0, 1), string.format("%s.", playerName))
+            else
+                imgui.TextColored(imgui.ImVec4(1, 0, 0, 1), "Disconnected.")
+            end
+        else
+            -- Try to resolve as username
+            local found = false
+            for i = 0, 500 do
+                if sampIsPlayerConnected(i) then
+                    local name = sampGetPlayerNickname(i)
+                    if name and name:lower():gsub("_", " ") == input_str:lower():gsub("_", " ") then
+                        imgui.TextColored(imgui.ImVec4(0, 1, 0, 1), string.format("ID %d: %s", i, name:gsub("_", " ")))
+                        found = true
+                        break
+                    end
+                end
+            end
+            if not found then
+                imgui.TextColored(imgui.ImVec4(1, 0, 0, 1), "Invalid ID/Name.")
+            end
+        end
+    end
+end
 
 function ImRotate(vec, cos_a, sin_a)
     return imgui.ImVec2(
