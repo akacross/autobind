@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.31b7")
+script_version("1.8.31b8")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 local resourceURL = "https://akacross.com/resource/"
@@ -129,7 +129,8 @@ local Files = {
     script = Paths.settings .. scriptName .. '.lua',
     branch = Paths.settings .. "branch.txt",
     fawesome5 = Paths.fonts .. 'fa-solid-900.ttf',
-    trebucbd = Paths.windowsFonts .. 'trebucbd.ttf'
+    trebucbd = Paths.windowsFonts .. 'trebucbd.ttf',
+    samsungSans = Paths.fonts .. 'SamsungSans-Medium.ttf'
 }
 
 local configFilesNames = {
@@ -279,6 +280,7 @@ local dependencies = {
         }
     },
     {required = true, name = 'fAwesome5', var = 'fa', localFile = "fAwesome5.lua", resourceFile = "fonts/fa-solid-900.ttf"},
+    {required = false, name = 'samsungSans', resourceFile = "fonts/SamsungSans-Medium.ttf"},
     {import = true, name = "mimtoasts", var = "mimtoasts", localFile = "mimtoasts.lua"},
     {required = true, name = 'samp.events', var = 'sampev',
         localFiles = {
@@ -370,29 +372,31 @@ local function checkAndDownloadDependencies(callback)
 
         if not filesMissing then
             if dep.import == nil then
-                local mod, err = safeRequire(dep.name)
-                if not mod then
-                    print("Missing dependency and no download info provided: " .. dep.name .. " (" .. err .. ")")
-                end
+                if dep.required then
+                    local mod, err = safeRequire(dep.name)
+                    if not mod then
+                        print("Missing dependency and no download info provided: " .. dep.name .. " (" .. err .. ")")
+                    end
 
-                if dep.version then
-                    if compareVersions(mod._VERSION, dep.version) == -1 then
-                        if dep.localFiles then
-                            for _, file in ipairs(dep.localFiles) do
-                                local fullPath = Paths.libraries .. file:gsub("/", "\\")
+                    if dep.version then
+                        if compareVersions(mod._VERSION, dep.version) == -1 then
+                            if dep.localFiles then
+                                for _, file in ipairs(dep.localFiles) do
+                                    local fullPath = Paths.libraries .. file:gsub("/", "\\")
+                                    filesMissing = true
+                                    table.insert(missingFiles, {
+                                        url = Urls.libraries() .. file,
+                                        path = fullPath
+                                    })
+                                end
+                            elseif dep.localFile then
+                                local fullPath = Paths.libraries .. dep.localFile:gsub("/", "\\")
                                 filesMissing = true
                                 table.insert(missingFiles, {
-                                    url = Urls.libraries() .. file,
+                                    url = Urls.libraries() .. dep.localFile,
                                     path = fullPath
                                 })
                             end
-                        elseif dep.localFile then
-                            local fullPath = Paths.libraries .. dep.localFile:gsub("/", "\\")
-                            filesMissing = true
-                            table.insert(missingFiles, {
-                                url = Urls.libraries() .. dep.localFile,
-                                path = fullPath
-                            })
                         end
                     end
                 end
@@ -1034,12 +1038,12 @@ DefaultWindows = {
         ATM = imgui.ImVec2(resX / 2, resY / 2)
     },
     colors = {
-        titleBar = imguiRGBA["TWPURPLE"],
-        main = imguiRGBA["TWPURPLEALT"],
-        mainAlt = imguiRGBA["DARKGREY"],
-        hovered = imguiRGBA["TWPURPLEALT2"],
-        active = imguiRGBA["TWPURPLEALT3"],
-        text = imguiRGBA["WHITE"]
+        titleBar = imgui.ImVec4(imguiRGBA.TWPURPLE.x, imguiRGBA.TWPURPLE.y, imguiRGBA.TWPURPLE.z, imguiRGBA.TWPURPLE.w),
+        main = imgui.ImVec4(imguiRGBA.TWPURPLEALT.x, imguiRGBA.TWPURPLEALT.y, imguiRGBA.TWPURPLEALT.z, imguiRGBA.TWPURPLEALT.w),
+        mainAlt = imgui.ImVec4(imguiRGBA.DARKGREY.x, imguiRGBA.DARKGREY.y, imguiRGBA.DARKGREY.z, imguiRGBA.DARKGREY.w),
+        hovered = imgui.ImVec4(imguiRGBA.TWPURPLEALT2.x, imguiRGBA.TWPURPLEALT2.y, imguiRGBA.TWPURPLEALT2.z, imguiRGBA.TWPURPLEALT2.w),
+        active = imgui.ImVec4(imguiRGBA.TWPURPLEALT3.x, imguiRGBA.TWPURPLEALT3.y, imguiRGBA.TWPURPLEALT3.z, imguiRGBA.TWPURPLEALT3.w),
+        text = imgui.ImVec4(imguiRGBA.WHITE.x, imguiRGBA.WHITE.y, imguiRGBA.WHITE.z, imguiRGBA.WHITE.w)
     }
 }
 Windows = deepCopyWithIgnoreKeys(DefaultWindows, {})
@@ -1069,9 +1073,9 @@ DefaultVehicleStorage = {
     chatInput = new.bool(true),
     chatInputText = new.bool(false),
     ShowBackground = new.bool(true),
-    BackgroundColor = colors.changeAlpha(clr_BLACK, 225),
+    BackgroundColor = imgui.ImVec4(imguiRGBA.BLACK.x, imguiRGBA.BLACK.y, imguiRGBA.BLACK.z, imguiRGBA.BLACK.w),
     ShowBorder = new.bool(true),
-    BorderColor = colors.changeAlpha(clr_WHITE, 255),
+    BorderColor = imgui.ImVec4(imguiRGBA.WHITE.x, imguiRGBA.WHITE.y, imguiRGBA.WHITE.z, imguiRGBA.WHITE.w),
     BorderSize = new.float[1](2.0),
     Pivot = imgui.ImVec2(0.5, 0.0),
     Padding = imgui.ImVec2(8.0, 8.0),
@@ -1096,9 +1100,9 @@ DefaultWanted = {
     Enabled = new.bool(true),
     List = {},
     Pos = imgui.ImVec2(500, 500),
-    BackgroundColor = imguiRGBA["BLACK"], --colors.changeAlpha(clr_BLACK, 225),
+    BackgroundColor = imgui.ImVec4(imguiRGBA.BLACK.x, imguiRGBA.BLACK.y, imguiRGBA.BLACK.z, imguiRGBA.BLACK.w),
     ShowBackground = new.bool(true),
-    BorderColor = imguiRGBA["WHITE"], --colors.changeAlpha(clr_WHITE, 255),
+    BorderColor = imgui.ImVec4(imguiRGBA.WHITE.x, imguiRGBA.WHITE.y, imguiRGBA.WHITE.z, imguiRGBA.WHITE.w),
     ShowBorder = new.bool(true),
     RefreshColor = clr_TEAM_GROVE_COLOR,
     ShowRefresh = new.bool(true),
@@ -1527,7 +1531,7 @@ factionData = {
             284,
             285
         },
-        color = clr_LSPD,
+        color = clr_TEAM_BLUE_COLOR,
         ranks = {
             [1] = "Cadet",
             [2] = "Officer",
@@ -1862,7 +1866,7 @@ currentContent = {
     version = "N/A",
     lastversion = "N/A",
     updatedBy = "N/A",
-    date = string.format("%02d/01/%02d", os.date("%m"), os.date("%Y")),
+    date = string.format("%02d/%02d/%02d", os.date("%m"), os.date("%d"), os.date("%Y")),
     time = string.format("%02d:%02d", os.date("%H"), os.date("%M")),
     commitURL = "N/A"
 }
@@ -1897,8 +1901,8 @@ titleBar = function(message)
     return ("{%06x}%s{%06x} %s - %s"):format(clr_GREEN, getImGuiFontIcon("CANNABIS"), clr_WHITE, shortName:upper(), message)
 end
 
-menuDefaultFlags = imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoTitleBar
-menuDefaultOverlayFlags = imgui.WindowFlags.NoDecoration + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoScrollWithMouse + imgui.WindowFlags.NoScrollbar
+menuDefaultFlags = imgui.WindowFlags.NoTitleBar + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoCollapse
+menuDefaultOverlayFlags = imgui.WindowFlags.NoMove + imgui.WindowFlags.NoDecoration
 menuInitialized = new.bool(false)
 menu = {
     Confirm = {
@@ -2234,7 +2238,7 @@ function updateCheck(callback)
                 version = "N/A",
                 lastversion = "N/A",
                 updatedBy = "N/A",
-                date = string.format("%02d/01/%02d", os.date("%m"), os.date("%Y")),
+                date = string.format("%02d/%02d/%02d", os.date("%m"), os.date("%d"), os.date("%Y")),
                 time = string.format("%02d:%02d", os.date("%H"), os.date("%M")),
                 commitURL = "N/A"
             }
@@ -6616,7 +6620,7 @@ local messageHandlers = {
             end
         end
     },
-    {   -- /families (Family)
+    {   -- /families or /gangs (Family)
         pattern = "^%*%s*(.-)%.%s*%{(.-)%}(.-){%x+}%s*|%s*Leader:%s*{%x+}(.-){%x+}%s*|%s*Members:%s*{%x+}(.-){%x+}%s*|%s*Online:%s*{%x+}(.-)$",
         color = clrRGBA["LIGHTGREY2"],
         action = function(id, color, family, leader, members, online)
@@ -7339,16 +7343,24 @@ end
 imgui.OnInitialize(function()
     imgui.GetIO().IniFilename = nil
 
-	assert(doesFileExist(Files.trebucbd), string.format('[%s] Font "%s" doesn\'t exist!', shortName:upper(), Files.trebucbd))
+    local defaultFont = Files.trebucbd
+    assert(doesFileExist(defaultFont), string.format('[%s] Font "%s" doesn\'t exist!', shortName:upper(), defaultFont))
+
+    if doesFileExist(Files.samsungSans) then
+        debugMessage("Font Samsung Sans found, using it as default font.", true, true)
+        defaultFont = Files.samsungSans
+    else
+        debugMessage("Font Samsung Sans not found, using default font.", true, true)
+    end
 
     if fa then
         for _, font in pairs(fontData) do
-            font.font = imgui.GetIO().Fonts:AddFontFromFileTTF(Files.trebucbd, font.size)
+            font.font = imgui.GetIO().Fonts:AddFontFromFileTTF(defaultFont, font.size)
             imgui_funcs.loadFontIcons(true, font.size, fa.min_range, fa.max_range, Files.fawesome5)
         end
     elseif not fa then
         for _, font in pairs(fontData) do
-            font.font = imgui.GetIO().Fonts:AddFontFromFileTTF(Files.trebucbd, font.size)
+            font.font = imgui.GetIO().Fonts:AddFontFromFileTTF(defaultFont, font.size)
         end
         debugMessage("Font Awesome not found, using default font.", true, true)
     end
@@ -7556,6 +7568,7 @@ keyEditorComboWidth = new.float(50.0)
 keyEditorAddBtnSize = imgui.ImVec2(35, 0)
 keyEditorRemoveBtnSize = imgui.ImVec2(14, 18.5)
 
+-- Charges
 chargeChildSize = imgui.ImVec2(menu.Charges.size.x - 20, menu.Charges.size.y - 30)
 chargeColumns = new.int(2)
 chargeColumnWidth = new.float(chargeChildSize.x / chargeColumns[0])
@@ -7567,14 +7580,16 @@ chargeFrameTextClr = imgui.ImVec4(0.200, 0.216, 0.259, 1.00)
 chargeDisabledCheckBox = new.bool(false)
 chargeWinPadding = imgui.ImVec2(8, 4)
 
-vehicleStorageBgClr = colors.convertColor(VehicleStorage.BackgroundColor, true, true)
-vehicleStorageBgColor = new.float[4](vehicleStorageBgClr.r, vehicleStorageBgClr.g, vehicleStorageBgClr.b, vehicleStorageBgClr.a)
-vehicleStorageBgAlpha = new.float[1](vehicleStorageBgColor[3] * 100)
-vehicleStorageBorderClr = colors.convertColor(VehicleStorage.BorderColor, true, true)
-vehicleStorageBorderColor = new.float[4](vehicleStorageBorderClr.r, vehicleStorageBorderClr.g, vehicleStorageBorderClr.b, vehicleStorageBorderClr.a)
-vehicleStorageBorderAlpha = new.float[1](vehicleStorageBorderColor[3] * 100)
+-- Vehicle Storage
+vehicleStorageBgClr = new.float[4](VehicleStorage.BackgroundColor.x, VehicleStorage.BackgroundColor.y, VehicleStorage.BackgroundColor.z, VehicleStorage.BackgroundColor.w)
+vehicleStorageBgAlpha = new.float[1](vehicleStorageBgClr[3] * 100)
+
+vehicleStorageBorderClr = new.float[4](VehicleStorage.BorderColor.x, VehicleStorage.BorderColor.y, VehicleStorage.BorderColor.z, VehicleStorage.BorderColor.w)
+vehicleStorageBorderAlpha = new.float[1](vehicleStorageBorderClr[3] * 100)
+
 vehicleStorageWinPadding = imgui.ImVec2(8, 4)
 
+-- Wanted
 wantedRefreshClrs = colors.convertColor(Wanted.RefreshColor, true, false)
 wantedRefreshClr = new.float[3](wantedRefreshClrs.r, wantedRefreshClrs.g, wantedRefreshClrs.b)
 
@@ -7620,6 +7635,7 @@ for _, state in ipairs({
     })
 end
 
+-- Font Menu
 fontMenuPadding = imgui.ImVec2(8, 4)
 fontMenuItemSpacing = imgui.ImVec2(8, 2)
 fontMenuColumnWidths = {
@@ -8134,8 +8150,24 @@ function renderGuard()
     end
 end
 
+currentLockerType = new.int(1)
 function renderLockers()
-    local name = "BlackMarket"
+    local lockerTypes = {"BlackMarket", "FactionLocker"}
+    if imgui_funcs.CustomButton("Black Market", currentLockerType[0] == 1 and imguiRGBA["ALTRED"] or imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], imgui.ImVec2(100, 0)) then
+        currentLockerType[0] = 1
+    end
+    imgui.SameLine()
+    if imgui_funcs.CustomButton("Faction Locker", currentLockerType[0] == 2 and imguiRGBA["ALTRED"] or imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], imgui.ImVec2(100, 0)) then
+        currentLockerType[0] = 2
+    end
+
+    local lockerType = lockerTypes[currentLockerType[0]]
+    if lockerType then
+        createLockerMenu(lockerType)
+    end
+end
+
+function createLockerMenu(name)
     local pageId = lockers[name].currentKit
     local totalPrice = calculateTotalKitPrice(Lockers[name]["Kit" .. pageId], lockers[name].Items)
     local kits = {}
@@ -8147,7 +8179,7 @@ function renderLockers()
         if pageId == id then
             keyEditor("Keybind", kit.key, nil)
 
-            imgui.SameLine(imgui.GetWindowWidth() - 96)
+            imgui.SameLine()
             imgui.BeginGroup()
             imgui.PushItemWidth(82)
             if imgui.BeginCombo("##" .. name .. "_preview", getImGuiFontIcon("SHOPPING_CART") .. " Kit " .. id) then
@@ -8177,6 +8209,7 @@ function renderLockers()
         end
     end
 end
+
 
 function showKeyTypeTooltip(keyType)
     local tooltips = {
@@ -8437,7 +8470,7 @@ function renderWanted()
 
     imgui.SameLine()
     imgui.PushItemWidth(20)
-    imgui.DragFloat('Rounding', Wanted.Rounding, 1, 1, 5, "%.f")
+    imgui.DragFloat('Rounding', Wanted.Rounding, 1, 0, 10, "%.f")
     imgui.PopItemWidth()
 
     imgui.SameLine()
@@ -8509,6 +8542,7 @@ function renderWanted()
     end
     imgui.PopItemWidth()
 
+    -- Most Wanted Color
     if imgui.ColorEdit3('##Most Wanted Color Wanted', mostWantedClr, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel) then
         Wanted.MostWantedColor = colors.joinARGB(0, mostWantedClr[0], mostWantedClr[1], mostWantedClr[2], true)
     end
@@ -8528,8 +8562,7 @@ function renderWanted()
         imgui.PushStyleColor(imgui.Col.Border, Wanted.ShowBorder[0] and Wanted.BorderColor or noBackground)
         imgui.PushStyleVarFloat(imgui.StyleVar.ChildBorderSize, Wanted.BorderSize[0])
         imgui.PushStyleVarFloat(imgui.StyleVar.ChildRounding, Wanted.Rounding[0])
-        imgui.PushStyleVarVec2(imgui.StyleVar.FramePadding, Wanted.Padding)
-        imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, wantedPreviewPadding)
+        imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, Wanted.Padding)
 
         imgui.SetCursorPos(wantedPreviewPos)
         if imgui.BeginChild("##prewviewwanted", wantedPreviewSize, true) then
@@ -8538,16 +8571,18 @@ function renderWanted()
                 imgui_funcs.TextColoredRGB(formattedWanted)
             end
 
-            local icon = string.format("{%06x}%s", Wanted.RefreshColor, getImGuiFontIcon("CHECK"))
-            imgui.SetCursorPosX(imgui.GetWindowWidth() - imgui_funcs.calcTextSize(icon).x - 4)
-            imgui.SetCursorPosY(4)
-            imgui.PushFont(fontData.xsmall.font)
-            imgui_funcs.TextColoredRGB(icon)
-            imgui.PopFont()
+            if Wanted.ShowRefresh[0] then
+                imgui.PushFont(fontData.xsmall.font)
+                local icon = string.format("{%06x}%s", Wanted.RefreshColor, getImGuiFontIcon("CHECK"))
+                imgui.SetCursorPosX(imgui.GetWindowWidth() - imgui_funcs.calcTextSize(icon).x * 1.5 - Wanted.BorderSize[0] / 2)
+                imgui.SetCursorPosY(imgui_funcs.calcTextSize(icon).y / 2 + Wanted.BorderSize[0] / 2)
+                imgui_funcs.TextColoredRGB(icon)
+                imgui.PopFont()
+            end
         end
         imgui.EndChild()
 
-        imgui.PopStyleVar(4)
+        imgui.PopStyleVar(3)
         imgui.PopStyleColor(2)
         imgui.PopFont()
     end
@@ -8591,7 +8626,7 @@ function renderVehicleStorage()
     imgui.PopItemWidth()
     imgui.SameLine()
     imgui.PushItemWidth(20)
-    imgui.DragFloat('Rounding##Vstorage', VehicleStorage.Rounding, 1, 1, 5, "%.f")
+    imgui.DragFloat('Rounding##Vstorage', VehicleStorage.Rounding, 1, 0, 10, "%.f")
     imgui.PopItemWidth()
     imgui.SameLine()
     imgui.PushItemWidth(125)
@@ -8611,42 +8646,40 @@ function renderVehicleStorage()
     imgui.Text("Colors")
     imgui.Indent()
 
+    -- Background
     imgui.Checkbox(string.format('%s##VehicleStorageBackground', VehicleStorage.ShowBackground[0] and "On" or "Off"), VehicleStorage.ShowBackground)
     imgui.SameLine()
-    
-    if imgui.ColorEdit4('##Background Color Vehicle Storage', vehicleStorageBgColor, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel + imgui.ColorEditFlags.AlphaBar) then
-        VehicleStorage.BackgroundColor = colors.joinARGB(vehicleStorageBgColor[3], vehicleStorageBgColor[0], vehicleStorageBgColor[1], vehicleStorageBgColor[2], true)
-        vehicleStorageBgAlpha[0] = vehicleStorageBgColor[3] * 100
+    if editColor('##VehicleStorage Background Color Editor', vehicleStorageBgClr, VehicleStorage.BackgroundColor, "Background", true) then
+        vehicleStorageBgAlpha[0] = vehicleStorageBgClr[3] * 100
     end
     imgui.SameLine()
-    imgui.Text("Background")
-    imgui.SameLine()
     imgui.PushItemWidth(70)
-    if imgui.SliderFloat('##Background Alpha', vehicleStorageBgAlpha, 1, 100, "Alpha: %.0f%%") then
-        vehicleStorageBgColor[3] = vehicleStorageBgAlpha[0] / 100
-        VehicleStorage.BackgroundColor = colors.joinARGB(vehicleStorageBgColor[3], vehicleStorageBgColor[0], vehicleStorageBgColor[1], vehicleStorageBgColor[2], true)
+    if imgui.SliderFloat('##Background Alpha', vehicleStorageBgAlpha, 0, 100, "Alpha: %.0f%%") then
+        vehicleStorageBgClr[3] = vehicleStorageBgAlpha[0] / 100
+        VehicleStorage.BackgroundColor.w = vehicleStorageBgClr[3]
     end
     imgui.PopItemWidth()
 
+    -- Border
     imgui.Checkbox(string.format('%s##VehicleStorageBorder', VehicleStorage.ShowBorder[0] and "On" or "Off"), VehicleStorage.ShowBorder)
     imgui.SameLine()
-    if imgui.ColorEdit4('##Border Color Vehicle Storage', vehicleStorageBorderColor, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel + imgui.ColorEditFlags.AlphaBar) then
-        VehicleStorage.BorderColor = colors.joinARGB(vehicleStorageBorderColor[3], vehicleStorageBorderColor[0], vehicleStorageBorderColor[1], vehicleStorageBorderColor[2], true)
-        vehicleStorageBorderAlpha[0] = vehicleStorageBorderColor[3] * 100
+    if editColor('##Test12345', vehicleStorageBorderClr, VehicleStorage.BorderColor, "Border2", true) then
+        vehicleStorageBorderAlpha[0] = vehicleStorageBorderClr[3] * 100
     end
     imgui.SameLine()
-    imgui.Text("Border")
-    imgui.SameLine()
     imgui.PushItemWidth(70)
-    if imgui.SliderFloat('##Border Alpha', vehicleStorageBorderAlpha, 1, 100, "Alpha: %.0f%%") then
-        vehicleStorageBorderColor[3] = vehicleStorageBorderAlpha[0] / 100
-        VehicleStorage.BorderColor = colors.joinARGB(vehicleStorageBorderColor[3], vehicleStorageBorderColor[0], vehicleStorageBorderColor[1], vehicleStorageBorderColor[2], true)
+    if imgui.SliderFloat('##Border Alpha', vehicleStorageBorderAlpha, 0, 100, "Alpha: %.0f%%") then
+        vehicleStorageBorderClr[3] = vehicleStorageBorderAlpha[0] / 100
+        VehicleStorage.BorderColor.w = vehicleStorageBorderClr[3]
     end
     imgui.PopItemWidth()
 
     imgui.Unindent()
-
     imgui.PopStyleVar(1)
+end
+
+function renderFastMapSettings()
+    imgui.Text("Fast Map")
 end
 
 topMenuButtonsPadding = imgui.ImVec2(10, 10)
@@ -8704,7 +8737,7 @@ topMenuButtons = {
         id = 8,
         icon = getImGuiFontIcon("MAP") .. " Fast Map",
         tooltip = "Open Fast Map",
-        render = function() --[[renderFast()]] end,
+        render = function() renderFastMapSettings() end,
         padding = topMenuButtonsPadding
     },
 }
@@ -8723,14 +8756,13 @@ function parseDateString(dateStr)
     }
 end
 
--- Returns a string like "2 days ago"
 function timeAgoString(pastTime)
     local now = os.time()
     local diff = os.difftime(now, pastTime)
     if diff < 60 then
-        return string.format("%d seconds ago", diff)
+        return string.format("%d secs ago", diff)
     elseif diff < 3600 then
-        return string.format("%d minutes ago", math.floor(diff / 60))
+        return string.format("%d mins ago", math.floor(diff / 60))
     elseif diff < 86400 then
         return string.format("%d hours ago", math.floor(diff / 3600))
     else
@@ -8831,6 +8863,12 @@ function renderConfirm()
             imgui.PopFont()
         end
         imgui.EndChild()
+    else
+        imgui.PushFont(fontData.medium.font)
+        if imgui.Button("Update") then
+            menu.Confirm.update[0] = true
+        end
+        imgui.PopFont()
     end
 end
 
@@ -9402,20 +9440,20 @@ function onWindowMessage(msg, wparam, lparam)
     end
 end
 
- function editColor(label, arr, colorVec, displayLabel, useAlpha)
+ function editColor(label, color, colorVec, displayLabel, useAlpha)
     local result = false
-    arr[0] = colorVec.x
-    arr[1] = colorVec.y
-    arr[2] = colorVec.z
+    color[0] = colorVec.x
+    color[1] = colorVec.y
+    color[2] = colorVec.z
     if useAlpha then
-        arr[3] = colorVec.w
+        color[3] = colorVec.w
     end
-    if imgui[useAlpha and "ColorEdit4" or "ColorEdit3"](label .. displayLabel, arr, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel + (useAlpha and imgui.ColorEditFlags.AlphaBar or 0)) then
-        colorVec.x = arr[0]
-        colorVec.y = arr[1]
-        colorVec.z = arr[2]
+    if imgui[useAlpha and "ColorEdit4" or "ColorEdit3"](label .. displayLabel, color, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel + (useAlpha and imgui.ColorEditFlags.AlphaBar or 0)) then
+        colorVec.x = color[0]
+        colorVec.y = color[1]
+        colorVec.z = color[2]
         if useAlpha then
-            colorVec.w = arr[3]
+            colorVec.w = color[3]
         end
         result = true
     end
@@ -9578,10 +9616,8 @@ function(self)
     end
 
     if menu.Confirm.window[0] then
-        setupWindowDraggingAndSize("Confirm")
-        imgui.SetNextWindowFocus()
-
         imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, windowPadding)
+        setupWindowDraggingAndSize("Confirm")
         if imgui.Begin("Confirm", menu.Confirm.window, menu.Confirm.flags) then
             customTitleBar("Confirm", menu.Confirm.title())
             
@@ -9602,7 +9638,7 @@ function(self)
         local padding = Wanted.Padding
 
         imgui.PushStyleColor(imgui.Col.WindowBg, Wanted.ShowBackground[0] and Wanted.BackgroundColor or noBackground)
-        imgui.PushStyleColor(imgui.Col.Border, Wanted.ShowBorder[0] and Wanted.BorderColor or noBackground)
+        imgui.PushStyleColor(imgui.Col.Border, Wanted.ShowBorder[0] and Wanted.BorderColor or (Wanted.ShowBackground[0] and Wanted.BackgroundColor or noBackground))
         imgui.PushStyleVarFloat(imgui.StyleVar.WindowBorderSize, borderSize)
         imgui.PushStyleVarFloat(imgui.StyleVar.WindowRounding, rounding)
         imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, padding)
@@ -9620,10 +9656,10 @@ function(self)
 
         local sizeX, sizeY = imgui_funcs.calculateWindowSize(textLines, padding)
         if winSize.x ~= sizeX then
-            winSize.x = sizeX
+            winSize.x = lerp(winSize.x, sizeX, 0.2)
         end
         if winSize.y ~= sizeY then
-            winSize.y = sizeY
+            winSize.y = lerp(winSize.y, sizeY, 0.2)
         end
 
         local result, posX, posY = imgui_funcs.handleWindowDragging("WantedList", Wanted.Pos, winSize, Wanted.Pivot, borderSize, mousePos, screenRes, true, -1)
@@ -9666,20 +9702,18 @@ function(self)
                 end
             end
         end
-        imgui.End()
         imgui.PopStyleVar(4)
         imgui.PopStyleColor(2)
         imgui.PopFont()
+        imgui.End()
     end
 
     if menu.VehicleStorage.window[0] then
-        local bgColor = colors.convertColor(VehicleStorage.BackgroundColor, true, true, false)
-        local borderColor = colors.convertColor(VehicleStorage.BorderColor, true, true, false)
         local borderSize = VehicleStorage.BorderSize[0]
         local rounding = VehicleStorage.Rounding[0]
 
-        imgui.PushStyleColor(imgui.Col.WindowBg, imgui.ImVec4(bgColor.r, bgColor.g, bgColor.b, VehicleStorage.ShowBackground[0] and bgColor.a or 0))
-        imgui.PushStyleColor(imgui.Col.Border, imgui.ImVec4(borderColor.r, borderColor.g, borderColor.b, VehicleStorage.ShowBorder[0] and borderColor.a or 0))
+        imgui.PushStyleColor(imgui.Col.WindowBg, VehicleStorage.ShowBackground[0] and VehicleStorage.BackgroundColor or noBackground)
+        imgui.PushStyleColor(imgui.Col.Border, VehicleStorage.ShowBorder[0] and VehicleStorage.BorderColor or noBackground)
         imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, windowPadding)
         imgui.PushStyleVarFloat(imgui.StyleVar.WindowBorderSize, borderSize)
         imgui.PushStyleVarFloat(imgui.StyleVar.WindowRounding, rounding)
@@ -9698,12 +9732,10 @@ function(self)
         VehicleStorage.Vehicles[playerName] = VehicleStorage.Vehicles[playerName] or {}
 
         for _, value in pairs(VehicleStorage.Vehicles[playerName]) do
-            if value.id and value.status and value.vehicle and value.location then
-                table.insert(vehText.id, string.format("%s", value.id and value.id + 1 or "N/A"))
-                table.insert(vehText.status, string.format("%s", value.status or "N/A"))
-                table.insert(vehText.vehicle, string.format("%s", value.vehicle or "N/A"))
-                table.insert(vehText.location, string.format("%s", value.location or "N/A"))
-            end
+            table.insert(vehText.id, value.id and tostring(value.id + 1) or "N/A")
+            table.insert(vehText.status, value.status and value.status or "N/A")
+            table.insert(vehText.vehicle, value.vehicle and value.vehicle or "N/A")
+            table.insert(vehText.location, value.location and value.location or "N/A")
         end
 
         if imgui.Begin("VehicleStorage", menu.VehicleStorage.window, menu.VehicleStorage.flags) then
