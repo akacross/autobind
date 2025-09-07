@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.31b8")
+script_version("1.8.32b2")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 local resourceURL = "https://akacross.com/resource/"
@@ -204,7 +204,7 @@ local Urls = {
 
 local function safeRequire(moduleName)
     local ok, result = pcall(require, moduleName)
-    return ok and result or nil, result
+    return ok, result
 end
 
 local dependencies = {
@@ -281,7 +281,7 @@ local dependencies = {
     },
     {required = true, name = 'fAwesome5', var = 'fa', localFile = "fAwesome5.lua", resourceFile = "fonts/fa-solid-900.ttf"},
     {required = false, name = 'samsungSans', resourceFile = "fonts/SamsungSans-Medium.ttf"},
-    {import = true, name = "mimtoasts", var = "mimtoasts", localFile = "mimtoasts.lua"},
+    {required = true, name = 'notifications', var = 'notification', localFile = "notifications.lua"},
     {required = true, name = 'samp.events', var = 'sampev',
         localFiles = {
             "samp/events.lua",
@@ -373,9 +373,9 @@ local function checkAndDownloadDependencies(callback)
         if not filesMissing then
             if dep.import == nil then
                 if dep.required then
-                    local mod, err = safeRequire(dep.name)
-                    if not mod then
-                        print("Missing dependency and no download info provided: " .. dep.name .. " (" .. err .. ")")
+                    local ok, mod = safeRequire(dep.name)
+                    if not ok then
+                        print("Missing dependency and no download info provided: " .. dep.name .. " (" .. mod .. ")")
                     end
 
                     if dep.version then
@@ -435,23 +435,20 @@ function main()
     wait(-1)
 end
 
-mainScript, scriptError = xpcall(checkAndDownloadDependencies, debug.traceback, function()
+local okScript, resultScript = pcall(checkAndDownloadDependencies, function()
 statusMessages = {success = {}, failed = {}}
 
 for _, dep in ipairs(dependencies) do
     if dep.required then
-        local mod, err = safeRequire(dep.name)
-        if mod and dep.callback then
-            local ok, result = pcall(dep.callback, mod)
-            if ok then
-                mod = result
-            else
-                mod = nil
-                err = result
+        local ok, mod = safeRequire(dep.name)
+        if ok and dep.callback then
+            local okCallback, callback = pcall(dep.callback, mod)
+            if okCallback then
+                -- Do nothing
             end
         end
 
-        if mod then
+        if ok then
             local depName = dep.name:gsub("^.-%.", "")
             table.insert(statusMessages.success, depName)
             _G[dep.var] = mod
@@ -462,17 +459,17 @@ for _, dep in ipairs(dependencies) do
                 end
             end
         else
-            table.insert(statusMessages.failed, ("%s (%s)"):format(dep.name, err))
+            table.insert(statusMessages.failed, ("%s (%s)"):format(dep.name, mod))
         end
     end
     
     if dep.import then
-        local result, mod, err = pcall(import, Paths.libraries .. dep.localFile)
-        if result and mod then
+        local ok, result = pcall(import, Paths.libraries .. dep.localFile)
+        if ok and result then
             table.insert(statusMessages.success, dep.name)
-            _G[dep.var] = mod
+            _G[dep.var] = result
         else
-            table.insert(statusMessages.failed, ("%s (%s)"):format(dep.name, err))
+            table.insert(statusMessages.failed, ("%s (%s)"):format(dep.name, result))
         end
     end
 end
@@ -500,22 +497,57 @@ function deepCopy(original)
     return copy
 end
 
-function deepCopyWithIgnoreKeys(original, ignoreKeys)
-    local isEmpty = true
-    for _ in pairs(ignoreKeys) do
-        isEmpty = false
-        break
-    end
-    if isEmpty then
-        local copy = deepCopy(original)
-        return copy
+function deepCopyCdata(original)
+    local function cloneCdata(v)
+        local okType, ctype = pcall(ffi.typeof, v)
+        if not okType then return v end
+        local tstr = tostring(ctype)
+
+        if tstr:find("ImVec2", 1, true) then
+            local okFields = pcall(function() return v.x, v.y end)
+            if okFields then
+                return imgui.ImVec2(v.x, v.y)
+            end
+            local okIdx = pcall(function() return v[0].x, v[0].y end)
+            if okIdx then
+                return imgui.ImVec2(v[0].x, v[0].y)
+            end
+            return imgui.ImVec2(0, 0)
+
+        elseif tstr:find("ImVec4", 1, true) then
+            local okFields = pcall(function() return v.x, v.y, v.z, v.w end)
+            if okFields then
+                return imgui.ImVec4(v.x, v.y, v.z, v.w)
+            end
+            local okIdx = pcall(function() return v[0].x, v[0].y, v[0].z, v[0].w end)
+            if okIdx then
+                return imgui.ImVec4(v[0].x, v[0].y, v[0].z, v[0].w)
+            end
+            return imgui.ImVec4(0, 0, 0, 0)
+        end
+
+        local okGeneric, cloned = pcall(function()
+            local ct = ctype
+            local obj = ffi.new(ct)
+            ffi.copy(obj, v, ffi.sizeof(ct))
+            return obj
+        end)
+        if okGeneric then
+            return cloned
+        end
+
+        print("Unknown type: " .. tstr, tostring(v))
+
+        return v
     end
 
     local copy = {}
     for k, v in pairs(original) do
-        if type(v) == "table" and not ignoreKeys[k] then
-            copy[k] = deepCopyWithIgnoreKeys(v, ignoreKeys)
-        elseif not ignoreKeys[k] then
+        if type(v) == "table" then
+            copy[k] = deepCopyCdata(v)
+        elseif type(v) == "cdata" then
+            copy[k] = cloneCdata(v)
+        else
             copy[k] = v
         end
     end
@@ -678,9 +710,8 @@ function formatTimeSeconds(seconds)
         timeString = timeString .. ("%d hr%s, "):format(hours, hours > 1 and "s" or "")
     end
     if minutes > 0 then
-        timeString = timeString .. ("%d min%s, "):format(minutes, minutes > 1 and "s" or "")
+        timeString = timeString .. ("%d min%s"):format(minutes, minutes > 1 and "s" or "")
     end
-    timeString = timeString .. ("%.1f sec%s"):format(seconds, seconds ~= 1 and "s" or "")
 
     return timeString
 end
@@ -865,7 +896,6 @@ for name, color in pairs(colors.list()) do
     imguiRGBA[name] = imgui.ImVec4(clrs.r, clrs.g, clrs.b, clrs.a)
 end
 
-
 new, str, sizeof, copy = imgui.new, ffi.string, ffi.sizeof, ffi.copy
 ped, h = playerPed, playerHandle
 
@@ -885,11 +915,22 @@ functionListeners_Callback = new.bool(false)
 autoReboot_Script = new.bool(false)
 PausedLength = new.int(0)
 statsCmdSent = new.bool(false)
+ATMObjectId = new.int(19324)
 
 resX, resY = getScreenResolution()
-chargeList = nil
+curX, curY = getCursorPos()
+screenRes = imgui.ImVec2(resX, resY)
+mousePos = imgui.ImVec2(curX, curY)
 
-DefaultSettings = {
+resX = nil
+resY = nil
+curX = nil
+curY = nil
+
+chargeList = {Charges = {}}
+
+-- Config Tables
+Settings = {
     enableDebugMessages = new.bool(false),
     checkForUpdatesAtStart = new.bool(false),
     updateInProgress = new.bool(false),
@@ -916,18 +957,16 @@ DefaultSettings = {
     friskOnlyInjured = new.bool(true),
     blankMessagesAtConnection = new.bool(true)
 }
-Settings = deepCopyWithIgnoreKeys(DefaultSettings, {})
 
-DefaultFamily = {
+Family = {
     name = new.char[32](""),
     frequency = new.int(0),
     turf = new.bool(false),
     point = new.bool(false),
     disableAfterCapturing = new.bool(true)
 }
-Family = deepCopyWithIgnoreKeys(DefaultFamily, {})
 
-DefaultFaction = {
+Faction = {
     type = new.char[32](""),
     frequency = new.int(0),
     turf = new.bool(true),
@@ -940,11 +979,17 @@ DefaultFaction = {
     showSpikes = new.bool(true),
     showSpikesLocal = new.bool(false),
     showFlares = new.bool(true),
-    showCones = new.bool(true)
+    showCones = new.bool(true),
+    activeFactions = {
+        LSPD = new.bool(true),
+        ARES = new.bool(true),
+        FBI = new.bool(true),
+        GOV = new.bool(false),
+        SASD = new.bool(true)
+    }
 }
-Faction = deepCopyWithIgnoreKeys(DefaultFaction, {})
 
-DefaultAutoVest = {
+AutoVest = {
     autoGuard = new.bool(true),
     guardFeatures = new.bool(true),
     acceptFeatures = new.bool(true),
@@ -960,12 +1005,11 @@ DefaultAutoVest = {
     skinsUrl = new.char[256](Urls.skins()),
     namesUrl = new.char[256](Urls.names())
 }
-AutoVest = deepCopyWithIgnoreKeys(DefaultAutoVest, doesFileExist(Files.autovest) and {"skins", "names"} or {})
 
-DefaultElements = {
+Elements = {
     offeredTo = {
         enable = new.bool(true),
-        pos = imgui.ImVec2(resX / 6.0, resY / 2 + 25),
+        pos = imgui.ImVec2(screenRes.x / 6.0, screenRes.y / 2 + 25),
         font = new.char[32]("Arial"),
         size = new.int(9),
         flags = {BOLD = new.bool(true), ITALICS = new.bool(false), BORDER = new.bool(true), SHADOW = new.bool(true), UNDERLINE = new.bool(false), STRIKEOUT = new.bool(false)},
@@ -974,7 +1018,7 @@ DefaultElements = {
     },
     offeredFrom = {
         enable = new.bool(true),
-        pos = imgui.ImVec2(resX / 6.0, resY / 2 + 50),
+        pos = imgui.ImVec2(screenRes.x / 6.0, screenRes.y / 2 + 50),
         font = new.char[32]("Arial"),
         size = new.int(9),
         flags = {BOLD = new.bool(true), ITALICS = new.bool(false), BORDER = new.bool(true), SHADOW = new.bool(true), UNDERLINE = new.bool(false), STRIKEOUT = new.bool(false)},
@@ -983,7 +1027,7 @@ DefaultElements = {
     },
     PedsCount = {
         enable = new.bool(true),
-        pos = imgui.ImVec2(resX / 6.0, resY / 2 + 75),
+        pos = imgui.ImVec2(screenRes.x / 6.0, screenRes.y / 2 + 75),
         font = new.char[32]("Arial"),
         size = new.int(9),
         flags = {BOLD = new.bool(true), ITALICS = new.bool(false), BORDER = new.bool(true), SHADOW = new.bool(true), UNDERLINE = new.bool(false), STRIKEOUT = new.bool(false)},
@@ -992,7 +1036,7 @@ DefaultElements = {
     },
     AutoFind = {
         enable = new.bool(true),
-        pos = imgui.ImVec2(resX / 6.0, resY / 2 + 100),
+        pos = imgui.ImVec2(screenRes.x / 6.0, screenRes.y / 2 + 100),
         font = new.char[32]("Arial"),
         size = new.int(9),
         flags = {BOLD = new.bool(true), ITALICS = new.bool(false), BORDER = new.bool(true), SHADOW = new.bool(true), UNDERLINE = new.bool(false), STRIKEOUT = new.bool(false)},
@@ -1001,7 +1045,7 @@ DefaultElements = {
     },
     LastBackup = {
         enable = new.bool(true),
-        pos = imgui.ImVec2(resX / 6.0, resY / 2 + 125),
+        pos = imgui.ImVec2(screenRes.x / 6.0, screenRes.y / 2 + 125),
         font = new.char[32]("Arial"),
         size = new.int(9),
         flags = {BOLD = new.bool(true), ITALICS = new.bool(false), BORDER = new.bool(true), SHADOW = new.bool(true), UNDERLINE = new.bool(false), STRIKEOUT = new.bool(false)},
@@ -1010,32 +1054,30 @@ DefaultElements = {
     },
     FactionBadge = {
         enable = new.bool(true),
-        pos = imgui.ImVec2(resX / 6.0, resY / 2 + 150),
+        pos = imgui.ImVec2(screenRes.x / 6.0, screenRes.y / 2 + 150),
         font = new.char[32]("Arial"),
         size = new.int(9),
         flags = {BOLD = new.bool(true), ITALICS = new.bool(false), BORDER = new.bool(true), SHADOW = new.bool(true), UNDERLINE = new.bool(false), STRIKEOUT = new.bool(false)},
         align = new.char[32]("left")
     }
 }
-Elements = deepCopyWithIgnoreKeys(DefaultElements, {})
 
-DefaultCurrentPlayer = {
+CurrentPlayer = {
     name = new.char[32](""),
     id = new.int(-1),
     welcomeMessage = new.bool(false)
 }
-CurrentPlayer = deepCopyWithIgnoreKeys(DefaultCurrentPlayer, {})
 
-DefaultWindows = {
+Windows = {
     positions = {
-        Confirm = imgui.ImVec2(resX / 2, resY / 2),
-        Settings = imgui.ImVec2(resX / 2, resY / 2),
-        VehicleStorage = imgui.ImVec2(resX / 2, resY / 2),
-        Skins = imgui.ImVec2(resX / 2, resY / 2),
-        Charges = imgui.ImVec2(resX / 2, resY / 2),
-        Names = imgui.ImVec2(resX / 2, resY / 2),
-        FastMap = imgui.ImVec2(resX / 2, resY / 2),
-        ATM = imgui.ImVec2(resX / 2, resY / 2)
+        Confirm = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
+        Settings = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
+        VehicleStorage = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
+        Skins = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
+        Charges = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
+        Names = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
+        FastMap = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
+        ATM = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2)
     },
     colors = {
         titleBar = imgui.ImVec4(imguiRGBA.TWPURPLE.x, imguiRGBA.TWPURPLE.y, imguiRGBA.TWPURPLE.z, imguiRGBA.TWPURPLE.w),
@@ -1046,9 +1088,9 @@ DefaultWindows = {
         text = imgui.ImVec4(imguiRGBA.WHITE.x, imguiRGBA.WHITE.y, imguiRGBA.WHITE.z, imguiRGBA.WHITE.w)
     }
 }
-Windows = deepCopyWithIgnoreKeys(DefaultWindows, {})
 
-DefaultLockers = {
+maxLockerKits = 6
+Lockers = {
     BlackMarket = {
         Kit1 = {1, 4, 11},
         Kit2 = {1, 4, 13},
@@ -1064,9 +1106,8 @@ DefaultLockers = {
         Locations = {}
     }
 }
-Lockers = deepCopyWithIgnoreKeys(DefaultLockers, doesFileExist(Files.lockers) and {"Kit1", "Kit2", "Kit3", "Locations"} or {})
 
-DefaultVehicleStorage = {
+VehicleStorage = {
     Vehicles = {},
     enable = new.bool(true),
     menu = new.bool(true),
@@ -1081,9 +1122,8 @@ DefaultVehicleStorage = {
     Padding = imgui.ImVec2(8.0, 8.0),
     Rounding = new.float[1](5.0)
 }
-VehicleStorage = deepCopyWithIgnoreKeys(DefaultVehicleStorage, doesFileExist(Files.vehiclestorage) and {"Vehicles"} or {})
 
-DefaultTimeAndWeather = {
+TimeAndWeather = {
     hour = new.int(12),
     minute = new.int(0),
     modifyTime = new.bool(true),
@@ -1094,9 +1134,8 @@ DefaultTimeAndWeather = {
     serverWeather = new.int(0),
     enableSun = new.bool(true)
 }
-TimeAndWeather = deepCopyWithIgnoreKeys(DefaultTimeAndWeather, {})
 
-DefaultWanted = {
+Wanted = {
     Enabled = new.bool(true),
     List = {},
     Pos = imgui.ImVec2(500, 500),
@@ -1124,19 +1163,16 @@ DefaultWanted = {
         cleared = new.float[1](10.0)
     }
 }
-Wanted = deepCopyWithIgnoreKeys(DefaultWanted, doesFileExist(Files.wanted) and {"List", "Pos"} or {})
 
-DefaultCharges = {
+Charges = {
     List = {}
 }
-Charges = deepCopyWithIgnoreKeys(DefaultCharges, doesFileExist(Files.charges) and {"List"} or {})
 
-DefaultFastMap = {
+FastMap = {
     Enable = new.bool(false)
 }
-FastMap = deepCopyWithIgnoreKeys(DefaultFastMap, {})
 
-DefaultKeybinds = {
+Keybinds = {
     Accept = {Toggle = new.bool(true), Keys = {VK_MENU, VK_V}, Types = {'KeyDown', 'KeyPressed'}},
     Offer = {Toggle = new.bool(true), Keys = {VK_MENU, VK_O}, Types = {'KeyDown', 'KeyPressed'}},
     BlackMarket1 = {Toggle = new.bool(false), Keys = {VK_MENU, VK_1}, Types = {'KeyDown', 'KeyPressed'}},
@@ -1158,7 +1194,41 @@ DefaultKeybinds = {
     FirstAid = {Toggle = new.bool(true), Keys = {VK_F1}, Types = {'KeyPressed'}},
     FastMap = {Toggle = new.bool(true), Keys = {VK_M}, Types = {'KeyPressed'}}
 }
-Keybinds = deepCopyWithIgnoreKeys(DefaultKeybinds, doesFileExist(Files.keybinds) and {"Keys", "Types"} or {})
+
+function clearConfigs()
+    if doesFileExist(Files.autovest) then
+        AutoVest.skins = {}
+        AutoVest.names = {}
+    end
+    
+    if doesFileExist(Files.lockers) then
+        for key in pairs(Lockers) do
+            if type(Lockers[key]) == "table" then
+                for i = 1, 3 do
+                    Lockers[key]["Kit" .. i] = {}
+                end
+                Lockers[key].Locations = {}
+            end
+        end
+    end
+    
+    if doesFileExist(Files.wanted) then
+        Wanted.List = {}
+    end
+    
+    if doesFileExist(Files.charges) then
+        Charges.List = {}
+    end
+    
+    if doesFileExist(Files.keybinds) then
+        for key in pairs(Keybinds) do
+            if type(Keybinds[key]) == "table" then
+                Keybinds[key].Keys = {}
+                Keybinds[key].Types = {}
+            end
+        end
+    end
+end
 
 function loadAllConfigs()
     cjc.load(Files.settings, Settings)
@@ -1176,23 +1246,6 @@ function loadAllConfigs()
     cjc.load(Files.fastmap, FastMap)
     cjc.load(Files.keybinds, Keybinds)
 end
-
-loadAllConfigs()
-
-settingsMeta = getmetatable(Settings)
-familyMeta = getmetatable(Family)
-factionMeta = getmetatable(Faction)
-autoVestMeta = getmetatable(AutoVest)
-elementsMeta = getmetatable(Elements)
-currentPlayerMeta = getmetatable(CurrentPlayer)
-windowsMeta = getmetatable(Windows)
-lockersMeta = getmetatable(Lockers)
-vehicleStorageMeta = getmetatable(VehicleStorage)
-timeAndWeatherMeta = getmetatable(TimeAndWeather)
-wantedMeta = getmetatable(Wanted)
-chargesMeta = getmetatable(Charges)
-fastMapMeta = getmetatable(FastMap)
-keybindsMeta = getmetatable(Keybinds)
 
 function saveAllConfigs()
     Settings()
@@ -1212,72 +1265,57 @@ function saveAllConfigs()
 end
 
 function resetAllConfigs()
-    Settings = deepCopy(DefaultSettings)
-    setmetatable(Settings, settingsMeta)
     Settings("reset")
-
-    Family = deepCopy(DefaultFamily)
-    setmetatable(Family, familyMeta)
     Family("reset")
-
-    Faction = deepCopy(DefaultFaction)
-    setmetatable(Faction, factionMeta)
     Faction("reset")
-
-    AutoVest = deepCopy(DefaultAutoVest)
-    setmetatable(AutoVest, autoVestMeta)
     AutoVest("reset")
-
-    Elements = deepCopy(DefaultElements)
-    setmetatable(Elements, elementsMeta)
     Elements("reset")
-
-    CurrentPlayer = deepCopy(DefaultCurrentPlayer)
-    setmetatable(CurrentPlayer, currentPlayerMeta)
     CurrentPlayer("reset")
-
-    Windows = deepCopy(DefaultWindows)
-    setmetatable(Windows, windowsMeta)
     Windows("reset")
-
-    Lockers = deepCopy(DefaultLockers)
-    setmetatable(Lockers, lockersMeta)
     Lockers("reset")
-
-    VehicleStorage = deepCopy(DefaultVehicleStorage)
-    setmetatable(VehicleStorage, vehicleStorageMeta)
     VehicleStorage("reset")
-
-    TimeAndWeather = deepCopy(DefaultTimeAndWeather)
-    setmetatable(TimeAndWeather, timeAndWeatherMeta)
     TimeAndWeather("reset")
-
-    Wanted = deepCopy(DefaultWanted)
-    setmetatable(Wanted, wantedMeta)
     Wanted("reset")
-
-    Charges = deepCopy(DefaultCharges)
-    setmetatable(Charges, chargesMeta)
     Charges("reset")
-
-    FastMap = deepCopy(DefaultFastMap)
-    setmetatable(FastMap, fastMapMeta)
     FastMap("reset")
-
-    Keybinds = deepCopy(DefaultKeybinds)
-    setmetatable(Keybinds, keybindsMeta)
     Keybinds("reset")
+end
+
+-- Default Configs
+DefaultSettings = deepCopyCdata(Settings)
+DefaultFamily = deepCopyCdata(Family)
+DefaultFaction = deepCopyCdata(Faction)
+DefaultAutoVest = deepCopyCdata(AutoVest)
+DefaultElements = deepCopyCdata(Elements)
+DefaultCurrentPlayer = deepCopyCdata(CurrentPlayer)
+DefaultWindows = deepCopyCdata(Windows)
+DefaultLockers = deepCopyCdata(Lockers)
+DefaultVehicleStorage = deepCopyCdata(VehicleStorage)
+DefaultTimeAndWeather = deepCopyCdata(TimeAndWeather)
+DefaultWanted = deepCopyCdata(Wanted)
+DefaultCharges = deepCopyCdata(Charges)
+DefaultFastMap = deepCopyCdata(FastMap)
+DefaultKeybinds = deepCopyCdata(Keybinds)
+
+-- Clear and Load Configs
+clearConfigs()
+loadAllConfigs()
+
+chatMessageTemp = function(message, color, prefixColor)
+    if isSampAvailable() then
+        sampAddChatMessage(("[%s] {%06x}%s"):format(shortName:upper(), color and color or clr_WHITE, message), prefixColor)
+    end
 end
 
 function formattedAddChatMessage(message, color)
     color = color or clr_WHITE
-    sampAddChatMessage(("[%s] {%06x}%s"):format(shortName:upper(), color, message), clr_GREY)
+    chatMessageTemp(message, color, clr_GREY)
 end
 
 function debugMessage(message, showChat, showPrint)
     if Settings.enableDebugMessages[0] then
         if showChat then
-            sampAddChatMessage(string.format("[AB] {%06x}%s", clr_WHITE, message), clr_GREEN)
+            chatMessageTemp(message, clr_WHITE, clr_GREEN)
         end
 
         if showPrint then
@@ -1516,7 +1554,7 @@ end
 
 factionData = {
     LSPD = {
-        enabled = true,
+        enabled = Faction.activeFactions.LSPD[0],
         skins = {
             71,
             306,
@@ -1543,7 +1581,7 @@ factionData = {
         }
     },
     ARES = {
-        enabled = true,
+        enabled = Faction.activeFactions.ARES[0],
         skins = {
             165,
             166,
@@ -1569,7 +1607,7 @@ factionData = {
         },
     },
     FBI = {
-        enabled = true,
+        enabled = Faction.activeFactions.FBI[0],
         skins = {
             286,
             294,
@@ -1589,8 +1627,8 @@ factionData = {
             [7] = "Director"
         }
     },
-    --[[GOV = {
-        enabled = false,
+    GOV = {
+        enabled = Faction.activeFactions.GOV[0],
         skins = {
             -- Already in other factions
         },
@@ -1604,9 +1642,9 @@ factionData = {
             [6] = "Commissioner",
             [7] = "Senator"
         }
-    },]]
+    },
     SASD = {
-        enabled = true,
+        enabled = Faction.activeFactions.SASD[0],
         skins = {
             309,
             282,
@@ -1764,7 +1802,6 @@ family = {
 }
 familyDefaults = deepCopy(family)
 
-maxLockerKits = 6
 lockers = {
     BlackMarket = {
         name = "Black Market",
@@ -1876,25 +1913,25 @@ updateStatusIcons = {
         return (showIcon and getImGuiFontIcon("CHECK") .. ' '  or '') .. 'Up to date' 
     end,
     new_version = function(showIcon) 
-        return (showIcon and getImGuiFontIcon("RETWEET") .. ' '  or '') .. 'Update\nNew Version' 
+        return (showIcon and getImGuiFontIcon("RETWEET") .. ' '  or '') .. 'New Version' 
     end,
     outdated = function(showIcon) 
-        return (showIcon and getImGuiFontIcon("EXCLAMATION_TRIANGLE") .. ' '  or '') .. 'Update\n Outdated' 
+        return (showIcon and getImGuiFontIcon("EXCLAMATION_TRIANGLE") .. ' '  or '') .. 'Outdated' 
     end,
     failed = function(showIcon)
-        return (showIcon and getImGuiFontIcon("EXCLAMATION_TRIANGLE") .. ' '  or '') .. 'Update\n    Failed' 
+        return (showIcon and getImGuiFontIcon("EXCLAMATION_TRIANGLE") .. ' '  or '') .. 'Failed' 
     end,
     beta_version = function(showIcon) 
-        return (showIcon and getImGuiFontIcon("RETWEET") .. ' ' or '') .. 'Update\nBeta Version' 
+        return (showIcon and getImGuiFontIcon("RETWEET") .. ' ' or '') .. 'Beta Version' 
     end
 }
 
 updateTypeStyles = {
-    up_to_date = 0,
-    new_version = 1,
-    outdated = 3,
-    failed = 2,
-    beta_version = 1
+    up_to_date = "success",
+    new_version = "info",
+    outdated = "warn",
+    failed = "error",
+    beta_version = "info"
 }
 
 titleBar = function(message)
@@ -1914,7 +1951,9 @@ menu = {
         update = new.bool(false),
         dragging = new.bool(true),
         titlebarHeight = new.int(30),
-        borderSize = new.float(1)
+        borderSize = new.float(1),
+        overlay = new.bool(false),
+        allowCursor = new.bool(true)
     },
 	Settings = {
         flags = menuDefaultFlags,
@@ -1927,7 +1966,9 @@ menu = {
 		pageId = 1,
         dragging = new.bool(true),
         titlebarHeight = new.int(30),
-        borderSize = new.float(1)
+        borderSize = new.float(1),
+        overlay = new.bool(false),
+        allowCursor = new.bool(true)
 	},
     Charges = {
         flags = menuDefaultFlags,
@@ -1937,7 +1978,9 @@ menu = {
         pivot = imgui.ImVec2(0.5, 0.5),
         dragging = new.bool(true),
         titlebarHeight = new.int(30),
-        borderSize = new.float(1)
+        borderSize = new.float(1),
+        overlay = new.bool(false),
+        allowCursor = new.bool(true)
     },
 	Names = {
         flags = menuDefaultFlags,
@@ -1947,7 +1990,9 @@ menu = {
         pivot = imgui.ImVec2(0.5, 0.5),
         dragging = new.bool(true),
         titlebarHeight = new.int(30),
-        borderSize = new.float(1)
+        borderSize = new.float(1),
+        overlay = new.bool(false),
+        allowCursor = new.bool(true)
 	},
 	Skins = {
         flags = menuDefaultFlags,
@@ -1959,7 +2004,9 @@ menu = {
         editingSkins = new.bool(false),
         dragging = new.bool(true),
         titlebarHeight = new.int(30),
-        borderSize = new.float(1)
+        borderSize = new.float(1),
+        overlay = new.bool(false),
+        allowCursor = new.bool(true)
 	},
     ATM = {
         flags = menuDefaultFlags,
@@ -1971,7 +2018,15 @@ menu = {
         pivot = imgui.ImVec2(0.5, 0.5),
         dragging = new.bool(true),
         titlebarHeight = new.int(30),
-        borderSize = new.float(1)
+        borderSize = new.float(1),
+        overlay = new.bool(false),
+        allowCursor = new.bool(true),
+        handBalance = new.int(0),
+        bankBalance = new.int(0),
+        inputAmount = new.char[24](""),
+        inputTarget = new.char[32](""),
+        _targetPlaceholder = new.char[32]("ID or Username..."),
+        _targetFocus = new.bool(true)
     },
     VehicleStorage = {
         title = function() 
@@ -1995,7 +2050,9 @@ menu = {
         size = imgui.ImVec2(338, 165),
         dragging = new.bool(false),
         titlebarHeight = new.int(-1),
-        borderSize = new.float(1)
+        borderSize = new.float(1),
+        overlay = new.bool(true),
+        allowCursor = new.bool(true)
     },
     Wanted = {
         flags = menuDefaultOverlayFlags,
@@ -2003,7 +2060,9 @@ menu = {
         window = new.bool(true),
         size = imgui.ImVec2(0, 0),
         titlebarHeight = new.int(-1),
-        borderSize = new.float(1)
+        borderSize = new.float(1),
+        overlay = new.bool(true),
+        allowCursor = new.bool(false)
     },
     FastMap = {
         flags = menuDefaultOverlayFlags,
@@ -2011,11 +2070,13 @@ menu = {
             return titleBar("Fast Map")
         end,
 		window = new.bool(false),
-        size = imgui.ImVec2(resX - 380, resY - 380),
+        size = imgui.ImVec2(screenRes.x - 380, screenRes.y - 380),
         pivot = imgui.ImVec2(0.5, 0.5),
         dragging = new.bool(true),
         titlebarHeight = new.int(-1),
-        borderSize = new.float(1)
+        borderSize = new.float(1),
+        overlay = new.bool(true),
+        allowCursor = new.bool(true)
 	}
 }
 
@@ -2321,7 +2382,7 @@ initFunctions = {
 
         if Settings.checkForUpdatesAtStart[0] then
             updateCheck(function()
-                mimtoasts.Show(updateStatusIcons[updateStatus](false) or "Update", updateTypeStyles[updateStatus] or 0, 8)
+                notification.Notification("Update", updateStatusIcons[updateStatus](false) or "Update", updateTypeStyles[updateStatus] or "error", 8.0)
             end)
         end
         debugMessage("Update Checks Finished", true, true)
@@ -2378,15 +2439,15 @@ initThread = nil
 function initializeFunctions()
     initThread = lua_thread.create(function()
         for index, func in ipairs(initFunctions) do
-            local success, errorMsg = pcall(func)
-            if not success then
-                formattedAddChatMessage(string.format("Error initializing function: %s, ID: %d", errorMsg:gsub(scriptPath .. ":", "at line "), index), clr_YELLOW)
+            local ok, result = pcall(func)
+            if not ok then
+                formattedAddChatMessage(string.format("Error initializing function: %s, ID: %d", result:gsub(scriptPath .. ":", "at line "), index), clr_YELLOW)
             end
             wait(150)
         end
 
         formattedAddChatMessage(("%s has initialized! {%06x}Type /%s or /ab help."):format(scriptVersion, clr_GREY, shortName))
-        mimtoasts.Show(("%s has initialized!"):format(scriptVersion), 0, 8)
+        notification.Notification(scriptName:upperFirst(), ("%s has initialized!"):format(scriptVersion), "success", 8.0)
 
         if CurrentPlayer.welcomeMessage[0] and sampGetGamestate() == 3 then
             formattedAddChatMessage("You can use '/ab detectmode' to resync the script.")
@@ -2418,6 +2479,10 @@ function main()
         for name in pairs(menu) do
             menu[name].window[0] = true
         end
+    end)
+
+    sampRegisterChatCommand("enablewanted", function()
+        wanted.listReceived = not wanted.listReceived
     end)
 
     lua_thread.create(function()
@@ -2453,7 +2518,7 @@ function main()
         debugMessage("Fast Map has initialized!", true, true)
     end)
 
-    while true do wait(1)
+    while true do wait(0)
         --[[for _, vehicle in pairs(getAllVehicles()) do
             local positionX, positionY, positionZ = getCarCoordinates(vehicle)
             local positionX2, positionY2, positionZ2 = getCharCoordinates(ped)
@@ -2468,9 +2533,12 @@ function main()
             end
         end]]
 
-        functionListeners(function(success)
+        local ok, result = pcall(functionListeners, function(success)
             initializeFunctions()
         end)
+        if not ok then
+            debugMessage("functionListeners error: " .. result, true, true)
+        end
     end
 end
 
@@ -3382,7 +3450,9 @@ function createKeybinds()
     
     local sortedKeybinds = {}
     for key, value in pairs(Keybinds) do
-        table.insert(sortedKeybinds, {key = key, value = value})
+        if value.Keys and value.Types then
+            table.insert(sortedKeybinds, {key = key, value = value})
+        end
     end
     
     table.sort(sortedKeybinds, function(a, b)
@@ -3409,15 +3479,12 @@ function createKeybinds()
                         goto skipKeybinds
                     end
 
-                    local success, errorMsg = pcall(keyFunctions[key])
-                    if not success then
-                        formattedAddChatMessage(string.format("Error in %s function: %s", key, errorMsg), clr_YELLOW)
+                    local ok, result = pcall(keyFunctions[key])
+                    if not ok then
+                        formattedAddChatMessage(string.format("Error in %s function: %s", key, result), clr_YELLOW)
                     end
 
                     timers.Binds.last[key] = currentTime
-                    if key ~= "BikeBind" and key ~= "Reconnect" then
-                        wanted.lastKeybindTime = currentTime
-                    end
                     if key:find("FactionLocker") or key:find("BlackMarket") then
                         break
                     end
@@ -3776,8 +3843,7 @@ function createWantedCommand()
 
     if PausedLength[0] >= 600 and PausedLength[0] ~= 0 then
         if PausedLength[0] >= currentTime - (timers.Pause.last + timers.Pause.timer) then
-            --formattedAddChatMessage(string.format("Wanted list cleared. (You were paused for %s)", formatTimeSeconds(PausedLength)))
-            mimtoasts.Show(string.format("Wanted list cleared. (You were paused for %s)", formatTimeSeconds(PausedLength[0])), 0, 8)
+            notification.Notification("Wanted list cleared", string.format("You were paused for %s", formatTimeSeconds(PausedLength[0])), "success", 8.0)
             PausedLength[0] = 0
             clearWantedList()
             wanted.lastUpdate = currentTime - Wanted.Timer[0] + 1
@@ -3811,10 +3877,6 @@ function createWantedCommand()
 
         if (lockers.FactionLocker.isProcessing or lockers.FactionLocker.isBindActive) or 
            (lockers.BlackMarket.isProcessing or lockers.BlackMarket.isBindActive) then
-            goto skipWantedTimer
-        end
-
-        if currentTime - wanted.lastKeybindTime < wanted.keyBindDelay then
             goto skipWantedTimer
         end
 
@@ -3874,7 +3936,7 @@ local functionsToRun = {
         id = 4,
         name = "Keybinds",
         func = createKeybinds,
-        interval = 50 / 1000,
+        interval = 0,
         lastRun = 0,
         enabled = true,
         serverOnly = false
@@ -3959,7 +4021,7 @@ local functionsToRun = {
                 menu.VehicleStorage.window[0] = showVehicleStorage
             end
         end,
-        interval = 200 / 1000,
+        interval = 50 / 1000,
         lastRun = 0,
         enabled = true,
         serverOnly = true
@@ -3972,7 +4034,7 @@ local functionsToRun = {
                 resetLockerProcessing(name, Lockers[name].Locations)
             end
         end,
-        interval = 1000 / 1000,
+        interval = 500 / 1000,
         lastRun = 0,
         enabled = true,
         serverOnly = true
@@ -3996,9 +4058,9 @@ function functionListeners(onFunctionsStatus)
     local currentTime = os.clock()
     for _, item in ipairs(functionsToRun) do
         if item.enabled and (item.serverOnly and sampGetGamestate() == 3 or not item.serverOnly) and (currentTime - item.lastRun >= item.interval) then
-            local success, err = pcall(item.func)
-            if not success then
-                logToFile(string.format("Error in %s function: %s", item.name, err), "error")
+            local ok, result = pcall(item.func)
+            if not ok then
+                logToFile(string.format("Error in %s function: %s", item.name, result), "error")
                 item.errorCount = (item.errorCount or 0) + 1
                 if item.errorCount >= 5 then
                     logToFile(string.format("%s function disabled after repeated errors.", item.name), "error")
@@ -4724,13 +4786,15 @@ local clientCommands = {
             for _, object in pairs(getAllObjects()) do
                 local modelId = getObjectModel(object)
                 local _, positionX, positionY, positionZ = getObjectCoordinates(object)
-                if modelId == 19324 and getDistanceBetweenCoords3d(x, y, z, positionX, positionY, positionZ) < 3.0 then
+                if modelId == ATMObjectId[0] and getDistanceBetweenCoords3d(x, y, z, positionX, positionY, positionZ) < 3.0 then
                     result = true
                 end
             end
 
             if result then
+                menu.ATM.handBalance[0] = getPlayerMoney()
                 menu.ATM.window[0] = not menu.ATM.window[0]
+                sampSendChat("/abalance")
             else
                 formattedAddChatMessage("You are not close enough to an ATM.", clr_YELLOW)
             end
@@ -4762,7 +4826,7 @@ local autobindCommands = {
     ["help"] = function(newParams, cmd, alias)
         if #newParams < 1 then
             formattedAddChatMessage(string.format("%s | Type '/%s %s desc' to display the description of all commands.", cmd:upperFirst(), alias, cmd), clr_GREY)
-            formattedAddChatMessage(string.format("/%s {%06x}cmds, detectmode, getskin, getanim, reload, debug", alias, clr_GREY))
+            formattedAddChatMessage(string.format("/%s {%06x}cmds, detectmode, getskin, getanim, reload, debug, saveall, loadall", alias, clr_GREY))
             formattedAddChatMessage(string.format("/%s {%06x}skins, names, bms, locker, charges", alias, clr_GREY))
         elseif newParams:match("^desc$") then
             local commandDescriptions = {
@@ -4778,13 +4842,15 @@ local autobindCommands = {
                 {cmd = "bms", desc = "Opens the black market menu"},
                 {cmd = "locker", desc = "Opens the faction locker menu"},
                 {cmd = "charges", desc = "Opens the charges menu"},
-                {cmd = "detectmode", desc = "Delects the mode"}
+                {cmd = "detectmode", desc = "Delects the mode"},
+                {cmd = "saveall", desc = "Saves all configs"},
+                {cmd = "loadall", desc = "Loads all configs"}
             }
             
             local dialogContent = ""
-            for _, command in ipairs(commandDescriptions) do
+            for index, command in ipairs(commandDescriptions) do
                 local cmdText = command.cmd ~= "" and string.format("%s '%s'", alias, command.cmd) or alias
-                dialogContent = dialogContent .. string.format("{%06x}/%s{%06x} - {%06x}%s.\n", clr_YELLOW, cmdText, clr_WHITE, clr_GREY, command.desc)
+                dialogContent = dialogContent .. string.format("{%06x}/%s{%06x} - {%06x}%s.%s", clr_YELLOW, cmdText, clr_WHITE, clr_GREY, command.desc, index == #commandDescriptions and "" or "\n")
             end
 
             sampShowDialog(
@@ -4886,6 +4952,14 @@ local autobindCommands = {
             formattedAddChatMessage(string.format("USAGE: '/%s %s [desc|alts]' for more information.", alias, cmd))
         end
     end,
+    ["saveall"] = function()
+        saveAllConfigs()
+        formattedAddChatMessage("All configs have been saved.")
+    end,
+    ["loadall"] = function()
+        loadAllConfigs()
+        formattedAddChatMessage("All configs have been loaded.")
+    end,
     ["getskin"] = function(newParams, cmd, alias)
         if #newParams < 1 then
             formattedAddChatMessage(string.format("USAGE: /%s %s [playerid/partofname]", alias, cmd))
@@ -4959,9 +5033,9 @@ function registerAutobindCommands()
     local function handleChatCommand(alias, params)
         local command, newParams = params:match("^(%S*)%s*(.*)")
         if autobindCommands[command] then
-            local success, err = pcall(autobindCommands[command], newParams, command, alias)
-            if not success then
-                formattedAddChatMessage(string.format("Error in command /%s: %s", command, err))
+            local ok, result = pcall(autobindCommands[command], newParams, command, alias)
+            if not ok then
+                formattedAddChatMessage(string.format("Error in command /%s: %s", command, result))
             end
         else
             formattedAddChatMessage(string.format("USAGE: '/%s help' for more information.", alias))
@@ -4992,18 +5066,18 @@ function registerClientCommands()
                 end
 
                 sampRegisterChatCommand(alt, function(params)
-                    local success, error = pcall(command.func, alt, params)
-                    if not success then
-                        logToFile(string.format("Error in alt command /%s: %s", alt, error), "error")
+                    local ok, result = pcall(command.func, alt, params)
+                    if not ok then
+                        logToFile(string.format("Error in alt command /%s: %s", alt, result), "error")
                     end
                 end)
             end
         end
 
         sampRegisterChatCommand(command.cmd, function(params)
-            local success, error = pcall(command.func, command.cmd, params)
-            if not success then
-                logToFile(string.format("Error in command /%s: %s", command.cmd, error), "error")
+            local ok, result = pcall(command.func, command.cmd, params)
+            if not ok then
+                logToFile(string.format("Error in command /%s: %s", command.cmd, result), "error")
             end
         end)
     end
@@ -5231,9 +5305,15 @@ local messageHandlers = {
         end
     },
     {   -- Line 3 Stats
-        pattern = "^%(Total%s*wealth%:%s*(.-)%)%s*-%s*%(Cash%:%s*(.-)%)%s*-%s*%(Bank%s*balance%:%s*(.-)%)%s*-%s*%(Insurance%:%s*(.-)%)%s*-%s*%(Married%s*to%:%s*(.-)%)?$",
+        pattern = "^%(Total%s*wealth%:%s*(.-)%)%s*-%s*%(Cash%:%s*(.-)%)%s*-%s*%(Bank%s*balance%:%s*$(.-)%)%s*-%s*%(Insurance%:%s*(.-)%)%s*-%s*%(Married%s*to%:%s*(.-)%)?$",
         color = clrRGBA["WHITE"],
         action = function(total, cash, bank, insurance, spouse)
+
+            if bank then
+                local numeric = tonumber((bank:gsub(",", "")))
+                menu.ATM.bankBalance[0] = numeric
+            end
+
             if statsCmdSent[0] then
                 return false
             end
@@ -6675,6 +6755,18 @@ local messageHandlers = {
         action = function()
             isPlayerStoned[0] = false
         end
+    },
+    {
+        pattern = "^%s*You have %$([%d,]+) in your account%.$",
+        color = clrRGBA["YELLOW"],
+        action = function(balance)
+            local numeric = tonumber((balance:gsub(",", "")))
+            menu.ATM.bankBalance[0] = numeric
+
+            if menu.ATM.window[0] then
+                return false
+            end
+        end
     }
 }
 
@@ -6683,14 +6775,19 @@ function sampev.onServerMessage(color, text)
         if color == handler.color or (color == handler.altColor and handler.altColor) then
             local captures = {text:match(handler.pattern)}
             if #captures > 0 then
-                local result = handler.action(table.unpack(captures))
+                local ok, result = pcall(handler.action, table.unpack(captures))
+                if not ok then
+                    debugMessage(string.format("onServerMessage handler error for pattern '%s': %s", handler.pattern, tostring(result):gsub(scriptPath..":", "")), true, true)
+                    goto skipMessage
+                end
+
                 if result ~= nil then
                     return result
                 end
-                break
             end
         end
     end
+    ::skipMessage::
 end
 
 --[[function sampev.onSendTakeDamage(senderID, damage, weapon, Bodypart)
@@ -6724,11 +6821,6 @@ end
 end]]
 
 function sampev.onSendCommand(command)
-    if command == "/stats" and statsCmdSent[0] then
-        formattedAddChatMessage("You must wait to use /stats until data has been fetched.")
-        return false
-    end
-
     if checkMuted() then
         debugMessage(string.format("Muted, skipping command: %s", command), true, true)
         return false
@@ -6750,18 +6842,16 @@ function sampev.onSendCommand(command)
             end)
         end
         return false
+    else
+        if command == "/stats" and statsCmdSent[0] then
+            formattedAddChatMessage("You must wait to use /stats until data has been fetched.")
+            return false
+        end
     end
 
     if isPlayerAFK[0] and not isPlayerSpectating[0] then
         debugMessage(string.format("Skipping '%s' due to player being AFK", command), true, true)
         return false
-    end
-
-    if command:match("^/wanted$") then
-        local currentTime = os.clock()
-        if currentTime - wanted.lastKeybindTime < wanted.keyBindDelay then
-            return false
-        end
     end
 end
 
@@ -6793,6 +6883,89 @@ function sampev.onCreate3DText(id, color, position, distance, testLOS, attachedP
     end
 end
 
+function DialogVehicleStorage(id, style, title, button1, button2, text)
+    if not vehicles.initialFetch then
+        local playerName, playerId = updateCurrentPlayer(false)
+        if not playerName or not playerId then
+            formattedAddChatMessage("Current playing player not found!")
+            return
+        end
+
+        VehicleStorage.Vehicles[playerName] = VehicleStorage.Vehicles[playerName] or {}
+
+        local function updateOrAddVehicle(playerVehicles, indexId, newVehicle, newStatus, newLocation)
+            for _, entry in ipairs(playerVehicles) do
+                if entry.vehicle and entry.vehicle == newVehicle and entry.id and entry.id == indexId then
+                    entry.status = newStatus
+                    entry.location = newLocation
+                    return
+                end
+            end
+            table.insert(playerVehicles, {
+                id = indexId,
+                vehicle = newVehicle,
+                status = newStatus,
+                location = newLocation
+            })
+        end
+
+        local currentId = 0
+        for line in text:gmatch("[^\n]+") do
+            local adjustedMessage = removeHexBrackets(line)
+            local vehicle, status, location = adjustedMessage:match("Vehicle:%s*(.-)%s*|%s*Status:%s*(.-)%s*|%s*Location:%s*(.+)")
+            if vehicle and status and location then
+                location = location:gsub("^Los Santos International", "LS International")
+
+                updateOrAddVehicle(VehicleStorage.Vehicles[playerName], currentId, vehicle, status, location)
+                currentId = currentId + 1
+            end
+        end
+
+        vehicles.initialFetch = true
+    end
+
+    if vehicles.populating then
+        sampSendDialogResponse(id, 0, nil, nil)
+        vehicles.populating = false
+        return false
+    end
+
+    if vehicles.spawning and vehicles.currentIndex ~= -1 then
+        sampSendDialogResponse(id, 1, vehicles.currentIndex, nil)
+        vehicles.spawning = false
+        return false
+    end
+
+    local indexId = 1
+    local newText = ""
+    for line in text:gmatch("[^\n]+") do
+        newText = newText .. string.format("%d: %s\n", indexId, line)
+        indexId = indexId + 1
+    end
+
+    return {id, style, title, button1, button2, newText}
+end
+
+function handleLockerDialog(id, title, locker, cfg)
+    if locker.getItemFrom > 0 then
+        if cfg.intermediateMenuPattern and title:find(cfg.intermediateMenuPattern) then
+            sampSendDialogResponse(id, 1, cfg.intermediateMenuIndex or 1, nil)
+            return false
+        end
+
+        if not title:find(cfg.mainPattern) then 
+            locker.getItemFrom = 0 
+            locker.gettingItem = false
+            locker.currentKey = nil
+            return false 
+        end
+
+        sampSendDialogResponse(id, 1, locker.currentKey, nil)
+        locker.gettingItem = false
+        return false
+    end
+end
+
 function sampev.onShowDialog(id, style, title, button1, button2, text)
     if title:find("Horizon Roleplay Points") then
         debugMessage(text, false, true)
@@ -6803,95 +6976,39 @@ function sampev.onShowDialog(id, style, title, button1, button2, text)
     end
 
     if title:find("Vehicle storage") and style == 2 then
-        if not vehicles.initialFetch then
-            local playerName, playerId = updateCurrentPlayer(false)
-            if not playerName or not playerId then
-                formattedAddChatMessage("Current playing player not found!")
-                return
-            end
-
-            VehicleStorage.Vehicles[playerName] = VehicleStorage.Vehicles[playerName] or {}
-
-            local function updateOrAddVehicle(playerVehicles, indexId, newVehicle, newStatus, newLocation)
-                for _, entry in ipairs(playerVehicles) do
-                    if entry.vehicle and entry.vehicle == newVehicle and entry.id and entry.id == indexId then
-                        entry.status = newStatus
-                        entry.location = newLocation
-                        return
-                    end
-                end
-                table.insert(playerVehicles, {
-                    id = indexId,
-                    vehicle = newVehicle,
-                    status = newStatus,
-                    location = newLocation
-                })
-            end
-
-            local currentId = 0
-            for line in text:gmatch("[^\n]+") do
-                local adjustedMessage = removeHexBrackets(line)
-                local vehicle, status, location = adjustedMessage:match("Vehicle:%s*(.-)%s*|%s*Status:%s*(.-)%s*|%s*Location:%s*(.+)")
-                if vehicle and status and location then
-                    location = location:gsub("^Los Santos International", "LS International")
-
-                    updateOrAddVehicle(VehicleStorage.Vehicles[playerName], currentId, vehicle, status, location)
-                    currentId = currentId + 1
-                end
-            end
-
-            vehicles.initialFetch = true
+        local ok, newText = pcall(DialogVehicleStorage, id, style, title, button1, button2, text)
+        if not ok then
+            debugMessage(newText, false, true)
+            goto skipDialog
         end
 
-        if vehicles.populating then
-            sampSendDialogResponse(id, 0, nil, nil)
-            vehicles.populating = false
-            return false
+        if newText ~= nil then
+            return newText
         end
-
-        if vehicles.spawning and vehicles.currentIndex ~= -1 then
-            sampSendDialogResponse(id, 1, vehicles.currentIndex, nil)
-            vehicles.spawning = false
-            return false
-        end
-
-        local indexId = 1
-        local newText = ""
-        for line in text:gmatch("[^\n]+") do
-            newText = newText .. string.format("%d: %s\n", indexId, line)
-            indexId = indexId + 1
-        end
-
-        return {id, style, title, button1, button2, newText}
     end
     
-    if lockers.BlackMarket.getItemFrom > 0 then
-        if not title:find("Black Market") then 
-            lockers.BlackMarket.getItemFrom = 0 
-            lockers.BlackMarket.gettingItem = false
-            lockers.BlackMarket.currentKey = nil
-            return false 
-        end
-        sampSendDialogResponse(id, 1, lockers.BlackMarket.currentKey, nil)
-        lockers.BlackMarket.gettingItem = false
-        return false
+    local okBM, handledBM = pcall(handleLockerDialog, id, title, lockers.BlackMarket, { 
+        mainPattern = "Black Market" 
+    })
+    if not okBM then
+        debugMessage(string.format("onShowDialog locker error (Black Market): %s", tostring(handledBM):gsub(scriptPath..":", "")), true, true)
+        goto skipDialog
+    end
+    if handledBM ~= nil then 
+        return handledBM
     end
 
-    if lockers.FactionLocker.getItemFrom > 0 then
-        if title:find('[LSPD|FBI|ARES] Menu') then
-            sampSendDialogResponse(id, 1, 1, nil)
-            return false
-        end
-
-        if not title:find("[LSPD|FBI|ARES] [Equipment|Weapons]") then
-            lockers.FactionLocker.getItemFrom = 0 
-            lockers.FactionLocker.gettingItem = false
-            lockers.FactionLocker.currentKey = nil
-            return false
-        end
-        sampSendDialogResponse(id, 1, lockers.FactionLocker.currentKey, nil)
-        lockers.FactionLocker.gettingItem = false
-        return false
+    local okFL, handledFL = pcall(handleLockerDialog, id, title, lockers.FactionLocker, {
+        mainPattern = "[LSPD|FBI|ARES] [Equipment|Weapons]",
+        intermediateMenuPattern = "[LSPD|FBI|ARES] Menu",
+        intermediateMenuIndex = 1
+    })
+    if not okFL then
+        debugMessage(string.format("onShowDialog locker error (Faction Locker): %s", tostring(handledFL):gsub(scriptPath..":", "")), true, true)
+        goto skipDialog
+    end
+    if handledFL ~= nil then 
+        return handledFL
     end
 
     ::skipDialog::
@@ -6986,36 +7103,28 @@ function sampev.onPlayerQuit(playerId, reason)
     end
 end
 
-function sampev.onConnectionRejected(reason)
+function reconnectMessage(type)
     if Settings.autoReconnect[0] then
-        formattedAddChatMessage("Connection rejected, attempting to reconnect...")
+        formattedAddChatMessage("Connection " .. type .. ", attempting to reconnect...")
         reconnectToServer()
         return false
     end
+end
+
+function sampev.onConnectionRejected(reason)
+    reconnectMessage("rejected")
 end
 
 function sampev.onConnectionClosed()
-    if Settings.autoReconnect[0] then
-        formattedAddChatMessage("Connection closed, attempting to reconnect...")
-        reconnectToServer()
-        return false
-    end
+    reconnectMessage("closed")
 end
 
 function sampev.onConnectionBanned()
-    if Settings.autoReconnect[0] then
-        formattedAddChatMessage("Connection banned, attempting to reconnect...")
-        reconnectToServer()
-        return false
-    end
+    reconnectMessage("banned")
 end
 
 function sampev.onConnectionLost()
-    if Settings.autoReconnect[0] then
-        formattedAddChatMessage("Connection lost, attempting to reconnect...")
-        reconnectToServer()
-        return false
-    end
+    reconnectMessage("lost")
 end
 
 function sampev.onSetPlayerTime(hour, minute)
@@ -7269,7 +7378,6 @@ end
 elementDragged = new.bool(false)
 function dragElements()
     if not isCursorActive() then return end
-    local cursorX, cursorY = getCursorPos()
 
     for name, element in pairs(elements) do
         if element.enable() then
@@ -7290,11 +7398,11 @@ function dragElements()
                 local pos = element.pos()
 
                 if isKeyJustPressed(VK_LBUTTON) and not elementDragged[0] then
-                    if cursorX >= pos.x - alignX and cursorX <= (pos.x - alignX + width) and
-                       cursorY >= pos.y and cursorY <= (pos.y + height) then
+                    if mousePos.x >= pos.x - alignX and mousePos.x <= (pos.x - alignX + width) and
+                       mousePos.y >= pos.y and mousePos.y <= (pos.y + height) then
                         dragState[name].dragging = true
-                        dragState[name].offsetX = cursorX - (pos.x - alignX)
-                        dragState[name].offsetY = cursorY - pos.y
+                        dragState[name].offsetX = mousePos.x - (pos.x - alignX)
+                        dragState[name].offsetY = mousePos.y - pos.y
                         elementDragged[0] = true
                     else
                         elementDragged[0] = false
@@ -7302,8 +7410,21 @@ function dragElements()
                 end
 
                 if dragState[name].dragging then
-                    pos.x = cursorX - dragState[name].offsetX + alignX
-                    pos.y = cursorY - dragState[name].offsetY
+                    local newX = mousePos.x - dragState[name].offsetX + alignX
+                    local newY = mousePos.y - dragState[name].offsetY
+
+                    local left = newX - alignX
+                    local top = newY
+                    local maxLeft = math.max(0, screenRes.x - width - 4)
+                    local maxTop = math.max(0, screenRes.y - height - 3)
+
+                    if left < 0 then left = 0 end
+                    if top < 0 then top = 0 end
+                    if left > maxLeft then left = maxLeft end
+                    if top > maxTop then top = maxTop end
+
+                    pos.x = left + alignX
+                    pos.y = top
                 end
 
                 if wasKeyReleased(VK_LBUTTON) then
@@ -7332,9 +7453,18 @@ function onD3DPresent()
         goto skipOnD3DPresent
     end
 
-    drawElements()
+    local ok, result = pcall(drawElements)
+    if not ok then
+        debugMessage(string.format("onD3DPresent drawElements error: %s", tostring(result):gsub(scriptPath..":", "")), true, true)
+        goto skipOnD3DPresent
+    end
+    
     if menu.Settings.window[0] then
-        dragElements()
+        local ok, result = pcall(dragElements)
+        if not ok then
+            debugMessage(string.format("onD3DPresent dragElements error: %s", tostring(result):gsub(scriptPath..":", "")), true, true)
+            goto skipOnD3DPresent
+        end
     end
 
     ::skipOnD3DPresent::
@@ -7424,6 +7554,7 @@ function apply_custom_style(color)
     local ImVec2 = imgui.ImVec2
     local style = imgui.GetStyle()
 	style.WindowRounding = 0
+    style.WindowBorderSize = 1
 	style.WindowPadding = ImVec2(8, 8)
 	style.WindowTitleAlign = ImVec2(0.5, 0.5)
 	style.FrameRounding = 0
@@ -7469,9 +7600,9 @@ function apply_custom_style(color)
     colors[clr.TextSelectedBg]         = ImVec4(0.98, 0.26, 0.26, 0.35)
     colors[clr.Text]                   = ImVec4(1.00, 1.00, 1.00, 1.00)
     colors[clr.TextDisabled]           = ImVec4(0.50, 0.50, 0.50, 1.00)
-    colors[clr.WindowBg]               = ImVec4(0.06, 0.06, 0.06, 0.94)
+    colors[clr.WindowBg]               = ImVec4(0.06, 0.06, 0.06, 0.98)
     colors[clr.PopupBg]                = ImVec4(0.08, 0.08, 0.08, 0.94)
-    colors[clr.Border]                 = ImVec4(color.x, color.y, color.z, 0.4)
+    colors[clr.Border]                 = ImVec4(color.x, color.y, color.z, 0.5)
     colors[clr.BorderShadow]           = ImVec4(0.00, 0.00, 0.00, 0.00)
     colors[clr.MenuBarBg]              = ImVec4(0.14, 0.14, 0.14, 1.00)
     colors[clr.ScrollbarBg]            = ImVec4(0.02, 0.02, 0.02, 0.53)
@@ -7483,9 +7614,6 @@ function apply_custom_style(color)
     colors[clr.PlotHistogram]          = ImVec4(0.90, 0.70, 0.00, 1.00)
     colors[clr.PlotHistogramHovered]   = ImVec4(1.00, 0.60, 0.00, 1.00)
 end
-
-screenRes = imgui.ImVec2(0, 0)
-mousePos = imgui.ImVec2(0, 0)
 
 windowPadding = imgui.ImVec2(0, 0)
 windowMinSize = imgui.ImVec2(0, 0)
@@ -7659,10 +7787,8 @@ recentLimit = 3
 
 menuData = {states = {}, previous = {}}
 for name, data in pairs(menu) do
-    if name ~= "Wanted" then
-        menuData.states[name] = data.window
-        menuData.previous[name] = data.window[0]
-    end
+    menuData.states[name] = data.window
+    menuData.previous[name] = data.window
 end
 
 function getRandomMessage(messages)
@@ -7735,7 +7861,7 @@ function customTitleBar(key, title)
     end
     imgui.PopFont()
     imgui.PushFont(fontData.small.font)
-    imgui_funcs.CustomTooltip("Close")
+    imgui_funcs.CustomTooltip("Close (ESC)")
     imgui.PopFont()
 end
 
@@ -7775,7 +7901,7 @@ sideMenuButtons = {
                 "Going green!",
                 "Light it up!"
             })
-            mimtoasts.Show(randomMessage, 1, 8)
+            notification.Notification(scriptName:upperFirst(), randomMessage, "success", math.random(5, 10))
         end
     },
     {   -- Save Button
@@ -7789,7 +7915,7 @@ sideMenuButtons = {
         font = "medium",
         action = function()
             saveAllConfigs()
-            mimtoasts.Show("All configurations saved successfully!", 1, 8)
+            notification.Notification(scriptName:upperFirst(), "All configurations saved successfully!", "success", 8.0)
         end
     },
     {   -- Reload Button
@@ -7802,8 +7928,9 @@ sideMenuButtons = {
         textColor = Windows.colors.text,
         font = "medium",
         action = function()
+            clearConfigs()
             loadAllConfigs()
-            mimtoasts.Show("All configurations reloaded successfully!", 1, 8)
+            notification.Notification(scriptName:upperFirst(), "All configurations reloaded successfully!", "success", 8.0)
         end
     },
     {   -- Reset Button
@@ -7829,12 +7956,12 @@ sideMenuButtons = {
 
             checkAutoFetches()
 
-            mimtoasts.Show("All configurations reset successfully!", 1, 8)
+            notification.Notification(scriptName:upperFirst(), "All configurations reset successfully!", "success", 8.0)
         end
     },
     {   -- Update Button
         id = 5,
-        icon = updateStatusIcons[updateStatus](true) or "Update",
+        icon = function() return updateStatusIcons[updateStatus](true) or "Update" end,
         tooltip = 'Update Menu',
         color = updateButtonColor(),
         hoveredColor = Windows.colors.hovered,
@@ -8223,15 +8350,15 @@ function keyEditor(title, index, description)
     local keyBinds = Keybinds[index]
 
     if not keyBinds then
-        Keybinds[index] = deepCopy(DefaultKeybinds[index])
+        --Keybinds[index] = deepCopy(DefaultKeybinds[index])
     end
 
     if not keyBinds.Keys then
-        Keybinds[index].Keys = deepCopy(DefaultKeybinds[index].Keys)
+        --Keybinds[index].Keys = deepCopy(DefaultKeybinds[index].Keys)
     end
 
     if not keyBinds.Types then
-        Keybinds[index].Types = deepCopy(DefaultKeybinds[index].Types)
+        --Keybinds[index].Types = deepCopy(DefaultKeybinds[index].Types)
     end
 
     imgui.BeginGroup()
@@ -8428,8 +8555,29 @@ end
 function renderWanted()
     imgui.Checkbox('Show Wanted List', Wanted.Enabled)
     imgui.SameLine()
-    if imgui.Button("Defaults") then
+    if imgui.Button("Reset Defaults") then
         Wanted("reset")
+
+        wantedRefreshClrs = colors.convertColor(DefaultWanted.RefreshColor, true, false)
+        wantedRefreshClr[0] = wantedRefreshClrs.r
+        wantedRefreshClr[1] = wantedRefreshClrs.g
+        wantedRefreshClr[2] = wantedRefreshClrs.b
+
+        wantedAFKClrs = colors.convertColor(DefaultWanted.AFKTextColor, true, false)
+        wantedAFKClr[0] = wantedAFKClrs.r
+        wantedAFKClr[1] = wantedAFKClrs.g
+        wantedAFKClr[2] = wantedAFKClrs.b
+
+        paddingWanted[0] = DefaultWanted.Padding.x
+        paddingWanted[1] = DefaultWanted.Padding.y
+
+        wantedBgAlpha[0] = DefaultWanted.BackgroundColor.w * 100
+        wantedBorderAlpha[0] = DefaultWanted.BorderColor.w * 100
+
+        mostWantedClrs = colors.convertColor(DefaultWanted.MostWantedColor, true, false)
+        mostWantedClr[0] = mostWantedClrs.r
+        mostWantedClr[1] = mostWantedClrs.g
+        mostWantedClr[2] = mostWantedClrs.b
     end
 
     imgui.Text("Refresh Settings")
@@ -8591,14 +8739,17 @@ end
 function renderVehicleStorage()
     imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, vehicleStorageWinPadding)
 
-    if imgui.Checkbox(string.format('Vehicle Storage %s', VehicleStorage.enable[0] and "Enabled" or "Disabled"), VehicleStorage.enable) then
+    if imgui.Checkbox('Show Vehicle Storage', VehicleStorage.enable) then
         if not VehicleStorage.enable[0] then
             menu.VehicleStorage.window[0] = false
         end
     end
     imgui.SameLine()
-    if imgui.Button("Defaults") then
+    if imgui.Button("Reset Defaults") then
         VehicleStorage("reset")
+
+        vehicleStorageBgAlpha[0] = VehicleStorage.BackgroundColor.w * 100
+        vehicleStorageBorderAlpha[0] = VehicleStorage.BorderColor.w * 100
     end
     imgui.SameLine()
     if imgui.Button("Reset Vehicle Storage") then
@@ -8663,7 +8814,7 @@ function renderVehicleStorage()
     -- Border
     imgui.Checkbox(string.format('%s##VehicleStorageBorder', VehicleStorage.ShowBorder[0] and "On" or "Off"), VehicleStorage.ShowBorder)
     imgui.SameLine()
-    if editColor('##Test12345', vehicleStorageBorderClr, VehicleStorage.BorderColor, "Border2", true) then
+    if editColor('##VehicleStorage Border Color Editor', vehicleStorageBorderClr, VehicleStorage.BorderColor, "Border", true) then
         vehicleStorageBorderAlpha[0] = vehicleStorageBorderClr[3] * 100
     end
     imgui.SameLine()
@@ -8834,7 +8985,7 @@ function renderConfirm()
                 if currentContent.commitURL then
                     os.execute('start ' .. currentContent.commitURL)
                 else
-                    mimtoasts.Show("Commit URL Not Found!", 0, 4)
+                    notification.Notification(scriptName:upperFirst(), "Commit URL Not Found!", "error", 4.0)
                 end
             end
             imgui_funcs.CustomTooltip(currentContent.commitURL or "Not fetched.")
@@ -8880,10 +9031,14 @@ function renderMainSettings()
             if button.font then
                 imgui.SetCursorPosY(cursor_positions_y_buttons1[i])
                 imgui.PushFont(fontData[button.font].font)
-                if imgui_funcs.CustomButton(button.icon, button.color, button.hoveredColor, button.activeColor, button.textColor, button_size_small) then
-                    local success, err = xpcall(button.action, debug.traceback)
-                    if not success then
-                        logToFile("Error in side menu action function: " .. err, "error")
+                local icon = button.icon
+                if type(icon) == "function" then
+                    icon = icon()
+                end
+                if imgui_funcs.CustomButton(icon, button.color, button.hoveredColor, button.activeColor, button.textColor, button_size_small) then
+                    local ok, result = pcall(button.action)
+                    if not ok then
+                        logToFile("Error in side menu action function: " .. result, "error")
                     end
                 end
                 imgui.PopFont()
@@ -8943,9 +9098,9 @@ function renderMainSettings()
                 imgui.SetCursorPos(button.padding)
                 imgui.PushFont(fontData.medium.font)
                 imgui.BeginGroup()
-                local success, err = xpcall(button.render, debug.traceback, _str(Settings.mode))
-                if not success then
-                    logToFile("Error in render page function: " .. err, "error")
+                local ok, result = pcall(button.render, _str(Settings.mode))
+                if not ok then
+                    logToFile("Error in render page function: " .. result, "error")
                 end
                 imgui.EndGroup()
                 imgui.PopFont()
@@ -9012,7 +9167,7 @@ function renderChargeMenu()
     imgui.PushFont(fontData.medium.font)
     imgui.SetCursorPosY(30)
     if imgui.BeginChild("charges", chargeChildSize, false) then
-        if chargeList then
+        if #chargeList.Charges > 0 then
             imgui.Columns(chargeColumns[0], "ChargesColumns", false)
             for i = 0, chargeColumns[0] - 1 do
                 imgui.SetColumnWidth(i, chargeColumnWidth[0])
@@ -9112,7 +9267,7 @@ function createCheckbox(label, index, tbl, exclusiveGroups, maxSelections)
                 end
                 table.insert(tbl, index)
             else
-                mimtoasts.Show("Maximum selection limit reached.", 0, 4)
+                notification.Notification("Lockers", "Maximum selection limit reached.", "error", 6.0)
             end
         end
     end
@@ -9405,7 +9560,49 @@ function renderNames()
     imgui.PopFont()
 end
 
+function decodeKeyLParam(lparam)
+    local repeatCount = bit.band(lparam, 0xFFFF)
+    local scanCode    = bit.band(bit.rshift(lparam, 16), 0xFF)
+    local extended    = bit.band(bit.rshift(lparam, 24), 0x1) ~= 0
+    local altDown     = bit.band(bit.rshift(lparam, 29), 0x1) ~= 0
+    local wasDown     = bit.band(bit.rshift(lparam, 30), 0x1) ~= 0
+    local released    = bit.band(bit.rshift(lparam, 31), 0x1) ~= 0
+    return repeatCount, scanCode, extended, altDown, wasDown, released
+end
+
+local function LOWORD(d) return bit.band(d, 0xFFFF) end
+local function HIWORD(d) return bit.band(bit.rshift(d, 16), 0xFFFF) end
+
 function onWindowMessage(msg, wparam, lparam)
+    if msg == wm.WM_MOUSEMOVE then
+        local x = LOWORD(lparam)
+        local y = HIWORD(lparam)
+        if mousePos.x ~= x or mousePos.y ~= y then
+            mousePos.x = x
+            mousePos.y = y
+        end
+    end
+
+    if msg == wm.WM_SIZE then
+        -- SIZE_MINIMIZED = 1; skip updating while minimized
+        if wparam ~= 1 then
+            local w = LOWORD(lparam)
+            local h = HIWORD(lparam)
+            if screenRes.x ~= w or screenRes.y ~= h then
+                screenRes.x, screenRes.y = w, h
+                debugMessage(string.format("WM_SIZE: %dx%d", w, h), true, true)
+            end
+        end
+    elseif msg == wm.WM_DISPLAYCHANGE then
+        local w = LOWORD(lparam)
+        local h = HIWORD(lparam)
+        if screenRes.x ~= w or screenRes.y ~= h then
+            screenRes.x, screenRes.y = w, h
+            debugMessage(string.format("WM_DISPLAYCHANGE: %dx%d", w, h), true, true)
+        end
+    end
+
+
     if msg == wm.WM_SETFOCUS then
         local currentTime = os.clock()
         PausedLength[0] = currentTime - timers.Pause.last   
@@ -9422,19 +9619,22 @@ function onWindowMessage(msg, wparam, lparam)
     end
 
     if wparam == VK_ESCAPE and msg ~= wm.WM_CHAR then
-        local anyMenuOpen = false
-        for _, state in pairs(menuData.states) do
-            if state[0] then
-                anyMenuOpen = true
-                break
+        local repeatCount, scanCode, extended, altDown, wasDown, released = decodeKeyLParam(lparam)
+        if scanCode == 1 then
+            local anyMenuOpen = false
+            for key, state in pairs(menuData.states) do
+                if state[0] and not menu[key].overlay[0] then
+                    anyMenuOpen = true
+                    break
+                end
             end
-        end
-        if anyMenuOpen then
-            if msg == wm.WM_KEYDOWN then
-                consumeWindowMessage(true, false)
-            end
-            if msg == wm.WM_KEYUP then
-                escapePressed = true
+            if anyMenuOpen then
+                if msg == wm.WM_KEYDOWN or msg == wm.WM_SYSKEYDOWN then
+                    if not wasDown then
+                        consumeWindowMessage(true, false)
+                        escapePressed = true
+                    end
+                end
             end
         end
     end
@@ -9462,6 +9662,23 @@ end
     return result
 end
 
+function undoColor(colorVec, defaultColorVec, label, useAlpha)
+    if colorVec.x ~= defaultColorVec.x or 
+        colorVec.y ~= defaultColorVec.y or 
+        colorVec.z ~= defaultColorVec.z or 
+        (useAlpha and colorVec.w ~= defaultColorVec.w) then
+        imgui.SameLine()
+        if imgui.Button(getImGuiFontIcon("UNDO") .. "##" .. label) then
+            colorVec.x = defaultColorVec.x
+            colorVec.y = defaultColorVec.y
+            colorVec.z = defaultColorVec.z
+            if useAlpha then
+                colorVec.w = defaultColorVec.w
+            end
+        end
+    end
+end
+
 noBackground = imgui.ImVec4(0, 0, 0, 0)
 imgui.OnFrame(function() return menuInitialized[0] end,
 function(self)
@@ -9469,12 +9686,15 @@ function(self)
 
     local io = imgui.GetIO()
     if loadingInProgress[0] then
-        loadTextures()
+        local ok, result = pcall(loadTextures)
+        if not ok then
+            debugMessage(result, true, true)
+        end
     end
 
     local anyMenuOpen = false
     for key, state in pairs(menuData.states) do
-        if state[0] then
+        if state[0] and menu[key].allowCursor[0] then
             anyMenuOpen = true
             break
         end
@@ -9486,27 +9706,29 @@ function(self)
 
     if escapePressed then
         for key, state in pairs(menuData.states) do
-            if state[0] then
-                state[0] = false
+            if not menu[key].overlay[0] then
+                if state[0] then
+                    state[0] = false
 
-                if key == "Settings" then
-                    
-                end
+                    if key == "Settings" then
+                        
+                    end
 
-                if key == "VehicleStorage" then
-                    menu[key].dragging[0] = false
-                end
+                    if key == "VehicleStorage" then
+                        menu[key].dragging[0] = false
+                    end
 
-                if key == "FastMap" then
-                    centerPlayerOnMap[0] = false
+                    if key == "FastMap" then
+                        centerPlayerOnMap[0] = false
+                    end
                 end
+                menuData.previous[key][0] = false
             end
-            menuData.previous[key] = false
         end
         escapePressed = false
     else
         for key, state in pairs(menuData.states) do
-            if menuData.previous[key] and not state[0] then
+            if menuData.previous[key][0] and not state[0] then
                 if key == "Settings" then
 
                 end
@@ -9524,42 +9746,49 @@ function(self)
                 end
             end
 
-            if not menuData.previous[key] and state[0] then
+            if not menuData.previous[key][0] and state[0] then
                 if key == "Settings" then
                     paddingWanted[0] = Wanted.Padding.x
                     paddingWanted[1] = Wanted.Padding.y
                 end
             end
-            menuData.previous[key] = state[0]
+            menuData.previous[key][0] = state[0]
         end
-    end
-
-    local mpos = imgui.GetMousePos()
-    local sres = io.DisplaySize
-
-    if mousePos.x ~= mpos.x or mousePos.y ~= mpos.y then
-        mousePos.x = mpos.x
-        mousePos.y = mpos.y
-    end
-
-    if screenRes.x ~= sres.x or screenRes.y ~= sres.y then
-        screenRes.x = sres.x
-        screenRes.y = sres.y
-        debugMessage(string.format("Screen resolution changed to %dx%d", screenRes.x, screenRes.y), true, true)
     end
 
     if colorEditor[0] then
         imgui.SetNextWindowPos(imgui.ImVec2(10, 10), imgui.Cond.FirstUseEver)
         imgui.SetNextWindowSize(imgui.ImVec2(200, 200), imgui.Cond.FirstUseEver)
         if imgui.Begin("Color Editor", colorEditor, imgui.WindowFlags.NoResize) then
-            if editColor('##Title Bar Color Editor', titleBarWindowColor, Windows.colors.titleBar, "Title Bar Color", true) then
-                print("Title Bar Color Editor")
-            end
+            imgui.PushFont(fontData.medium.font)
+
+            editColor('##Title Bar Color Editor', titleBarWindowColor, Windows.colors.titleBar, "Title Bar Color", true)
+            undoColor(Windows.colors.titleBar, DefaultWindows.colors.titleBar, "Title Bar", true)
+
             editColor('##Main Color Editor', mainWindowColor, Windows.colors.main, "Main Window Color", true)
+            undoColor(Windows.colors.main, DefaultWindows.colors.main, "Main", true)
+
+
             editColor('##Main Alt Color Editor', mainAltWindowColor, Windows.colors.mainAlt, "Main Alt Window Color", true)
+            undoColor(Windows.colors.mainAlt, DefaultWindows.colors.mainAlt, "Main Alt", true)
+
+
             editColor('##Hovered Color Editor', hoveredWindowColor, Windows.colors.hovered, "Hovered Window Color", true)
+            undoColor(Windows.colors.hovered, DefaultWindows.colors.hovered, "Hovered", true)
+
+
             editColor('##Active Color Editor', activeWindowColor, Windows.colors.active, "Active Window Color", true)
+            undoColor(Windows.colors.active, DefaultWindows.colors.active, "Active", true)
+
+
             editColor('##Text Color Editor', textWindowColor, Windows.colors.text, "Text Color", true)
+            undoColor(Windows.colors.text, DefaultWindows.colors.text, "Text", true)
+
+            if imgui.Button("Re-Apply Style") then
+                apply_custom_style(Windows.colors.main)
+            end
+
+            imgui.PopFont()
         end
         imgui.End()
     end
@@ -9570,7 +9799,10 @@ function(self)
         if imgui.Begin("Settings", menu.Settings.window, menu.Settings.flags) then
             customTitleBar("Settings", menu.Settings.title())
 
-            renderMainSettings()
+            local ok, result = pcall(renderMainSettings)
+            if not ok then
+                debugMessage(string.format("renderMainSettings error: %s", tostring(result):gsub(scriptPath..":", "")), true, true)
+            end
         end
         imgui.End()
         imgui.PopStyleVar()
@@ -9582,7 +9814,10 @@ function(self)
         if imgui.Begin("Charges", menu.Charges.window, menu.Charges.flags) then
             customTitleBar("Charges", menu.Charges.title())
 
-            renderChargeMenu()
+            local ok, result = pcall(renderChargeMenu)
+            if not ok then
+                debugMessage(string.format("renderChargeMenu error: %s", tostring(result):gsub(scriptPath..":", "")), true, true)
+            end
         end
         imgui.End()
         imgui.PopStyleVar()
@@ -9596,7 +9831,10 @@ function(self)
         if imgui.Begin("Skins", menu.Skins.window, menu.Skins.flags) then
             customTitleBar("Skins", menu.Skins.title())
 
-            renderSkins()
+            local ok, result = pcall(renderSkins)
+            if not ok then
+                debugMessage(string.format("renderSkins error: %s", tostring(result):gsub(scriptPath..":", "")), true, true)
+            end
         end
         imgui.End()
         imgui.PopStyleVar(2)
@@ -9609,7 +9847,10 @@ function(self)
         if imgui.Begin("Names", menu.Names.window, menu.Names.flags) then
             customTitleBar("Names", menu.Names.title())
             
-            renderNames()
+            local ok, result = pcall(renderNames)
+            if not ok then
+                debugMessage(string.format("renderNames error: %s", tostring(result):gsub(scriptPath..":", "")), true, true)
+            end
         end
         imgui.End()
         imgui.PopStyleVar()
@@ -9622,7 +9863,10 @@ function(self)
             customTitleBar("Confirm", menu.Confirm.title())
             
             imgui.PushStyleVarFloat(imgui.StyleVar.FrameRounding, 5)
-            renderConfirm()
+            local ok, result = pcall(renderConfirm)
+            if not ok then
+                debugMessage(string.format("renderConfirm error: %s", tostring(result):gsub(scriptPath..":", "")), true, true)
+            end
             imgui.PopStyleVar()
         end
 
@@ -9809,7 +10053,10 @@ function(self)
         imgui.PushStyleVarVec2(imgui.StyleVar.ItemSpacing, windowSpacing)
         setupWindowDraggingAndSize("FastMap")
         if imgui.Begin("FastMap", menu.FastMap.window, menu.FastMap.flags) then
-            renderFastMap()
+            local ok, result = pcall(renderFastMap)
+            if not ok then
+                debugMessage(string.format("renderFastMap error: %s", tostring(result):gsub(scriptPath..":", "")), true, true)
+            end
         end
         imgui.End()
         imgui.PopStyleVar(2)
@@ -9821,78 +10068,106 @@ function(self)
         if imgui.Begin("ATM", menu.ATM.window, menu.ATM.flags) then
             customTitleBar("ATM", menu.ATM.title())
 
-            imgui.PushFont(fontData.large.font)
-            if imgui.BeginChild("##atm_content", imgui.ImVec2(menu.ATM.size.x, menu.ATM.size.y - 35), false) then
-                imgui.SetCursorPos(imgui.ImVec2(0, 0))
-
-                -- Modern Balance Display
-                local balance = 123456 -- Placeholder: replace with actual balance
-                local balanceText = string.format("{%06x}Balance:{STANDART} ${FFFFFF}%s", clr_REALGREEN, formatNumber(balance))
-                imgui.SetCursorPosX((menu.ATM.size.x - imgui_funcs.calcTextSize(balanceText).x) / 1.5)
-                imgui_funcs.TextColoredRGB(balanceText)
-                imgui.PopFont()
-
-                imgui.SetCursorPosY(60)
-                imgui.PushFont(fontData.medium.font)
-
-                -- Input fields (placeholders)
-                imgui.SetCursorPosX(30)
-                imgui.AlignTextToFramePadding()
-                imgui.Text("Amount:")
-                imgui.SameLine()
-                imgui.PushItemWidth(160)
-                -- Placeholder: ATM amount input variable
-                imgui.InputText("##atm_amount", menu.ATM.inputAmount or new.char[16](""), 16)
-                imgui.PopItemWidth()
-
-                imgui.SetCursorPosY(imgui.GetCursorPosY() + 15)
-                imgui.SetCursorPosX(30)
-                renderATMTargetInput() -- Custom input for ID or Username
-
-                -- Modern Button Row
-                imgui.SetCursorPosY(imgui.GetCursorPosY() + 30)
-                imgui.SetCursorPosX((menu.ATM.size.x - 300) / 2)
-                local btnW, btnH = 90, 34
-                local spacing = 15
-                if imgui_funcs.CustomButton("Deposit", imgui.ImVec4(0.18,0.7,0.38,1), imgui.ImVec4(0.22,0.8,0.42,1), imgui.ImVec4(0.14,0.6,0.32,1), imgui.ImVec4(1,1,1,1), imgui.ImVec2(btnW, btnH)) then
-                    -- Placeholder: Deposit logic
-                    -- Example: triggerDeposit(menu.ATM.inputAmount)
-                end
-                imgui.SameLine(nil, spacing)
-                if imgui_funcs.CustomButton("Withdraw", imgui.ImVec4(0.18,0.38,0.7,1), imgui.ImVec4(0.22,0.42,0.8,1), imgui.ImVec4(0.14,0.32,0.6,1), imgui.ImVec4(1,1,1,1), imgui.ImVec2(btnW, btnH)) then
-                    -- Placeholder: Withdraw logic
-                end
-                imgui.SameLine(nil, spacing)
-                if imgui_funcs.CustomButton("Transfer", imgui.ImVec4(0.7,0.55,0.18,1), imgui.ImVec4(0.8,0.62,0.22,1), imgui.ImVec4(0.6,0.48,0.14,1), imgui.ImVec4(1,1,1,1), imgui.ImVec2(btnW, btnH)) then
-                    -- Placeholder: Transfer logic
-                end
+            local ok, result = pcall(renderATM)
+            if not ok then
+                debugMessage(string.format("renderATM error: %s", tostring(result):gsub(scriptPath..":", "")), true, true)
             end
-            imgui.EndChild()
-            imgui.PopFont()
-
-            -- Optionally, add more modern UI elements (history, icons, etc.)
         end
         imgui.End()
         imgui.PopStyleVar()
     end
 end).HideCursor = true
 
--- ATM Target Input: Accepts ID or Username, with feedback
+atmBtnSize = imgui.ImVec2(90, 34)
+atmBtnSpacing = new.float(15)
+atmDepositColor = imgui.ImVec4(0.18, 0.7, 0.38, 1)
+atmDepositHoverClr = imgui.ImVec4(0.22, 0.8, 0.42, 1)
+atmDepositActClr = imgui.ImVec4(0.14, 0.6, 0.32, 1)
+
+atmWithdrawColor = imgui.ImVec4(0.18, 0.38, 0.7, 1)
+atmWithdrawHoverClr = imgui.ImVec4(0.22, 0.42, 0.8, 1)
+atmWithdrawActClr = imgui.ImVec4(0.14, 0.32, 0.6, 1)
+
+atmTransferColor = imgui.ImVec4(0.7, 0.55, 0.18, 1)
+atmTransferHoverClr = imgui.ImVec4(0.8, 0.62, 0.22, 1)
+atmTransferActClr = imgui.ImVec4(0.6, 0.48, 0.14, 1)
+
+function renderATM()
+    imgui.PushFont(fontData.large.font)
+    if imgui.BeginChild("##atm_content", imgui.ImVec2(menu.ATM.size.x, menu.ATM.size.y - 35), false) then
+        imgui.SetCursorPos(imgui.ImVec2(0, 0))
+
+        local cashText = string.format("{%06x}Cash:{STANDART} ${FFFFFF}%s", clr_REALGREEN, formatNumber(menu.ATM.handBalance[0]))
+        imgui.SetCursorPosX((menu.ATM.size.x - imgui_funcs.calcTextSize(cashText).x) / 1.5)
+        imgui_funcs.TextColoredRGB(cashText)
+
+        local bankText = string.format("{%06x}Bank:{STANDART} ${FFFFFF}%s", clr_REALGREEN, formatNumber(menu.ATM.bankBalance[0]))
+        imgui.SetCursorPosX((menu.ATM.size.x - imgui_funcs.calcTextSize(bankText).x) / 1.5)
+        imgui_funcs.TextColoredRGB(bankText)
+
+        imgui.PopFont()
+
+        imgui.SetCursorPosY(60)
+        imgui.PushFont(fontData.medium.font)
+
+        imgui.SetCursorPosX(30)
+        imgui.AlignTextToFramePadding()
+        imgui.Text("Amount:")
+        imgui.SameLine()
+        imgui.PushItemWidth(160)
+        imgui.InputText("##atm_amount", menu.ATM.inputAmount, sizeof(menu.ATM.inputAmount))
+        imgui.PopItemWidth()
+
+        imgui.SetCursorPosY(imgui.GetCursorPosY() + 15)
+        imgui.SetCursorPosX(30)
+        renderATMTargetInput()
+
+        imgui.SetCursorPosY(imgui.GetCursorPosY() + 30)
+        imgui.SetCursorPosX((menu.ATM.size.x - 300) / 2)
+        if imgui_funcs.CustomButton("Deposit", atmDepositColor, atmDepositHoverClr, atmDepositActClr, imguiRGBA["WHITE"], atmBtnSize) then
+            local ammount = tonumber(_str(menu.ATM.inputAmount))
+            if ammount > 0 then
+                sampSendChat("/adeposit " .. ammount)
+            end
+        end
+        imgui.SameLine(nil, atmBtnSpacing[0])
+        if imgui_funcs.CustomButton("Withdraw", atmWithdrawColor, atmWithdrawHoverClr, atmWithdrawActClr, imguiRGBA["WHITE"], atmBtnSize) then
+            local ammount = tonumber(_str(menu.ATM.inputAmount))
+            if ammount > 0 then
+                sampSendChat("/awithdraw " .. ammount)
+            end
+        end
+        imgui.SameLine(nil, atmBtnSpacing[0])
+        if imgui_funcs.CustomButton("Transfer", atmTransferColor, atmTransferHoverClr, atmTransferActClr, imguiRGBA["WHITE"], atmBtnSize) then
+            local ammount = tonumber(_str(menu.ATM.inputAmount))
+            if ammount > 0 then
+                sampSendChat("/atransfer " .. ammount)
+            end
+        end
+        imgui.EndChild()
+        imgui.PopFont()
+    end
+end
+
 function renderATMTargetInput()
-    if not menu.ATM.inputTarget then
-        menu.ATM.inputTarget = new.char[32]("")
-    end
-    if not menu.ATM._targetPlaceholder then
-        menu.ATM._targetPlaceholder = ffi.new("char[32]", "ID or Username...")
-    end
-    if not menu.ATM._targetFocus then
-        menu.ATM._targetFocus = new.bool(true)
-    end
     imgui.PushItemWidth(160)
     local input_str = str(menu.ATM.inputTarget)
     if input_str == "" then
         imgui.PushStyleColor(imgui.Col.Text, imgui.ImVec4(0.5, 0.5, 0.5, 1.0))
-        imgui.InputText("##atm_target", menu.ATM._targetPlaceholder, 32)
+        if imgui.InputText("##atm_target", menu.ATM._targetPlaceholder, 32) then
+            if _str(menu.ATM._targetPlaceholder) == "" then
+                copy(menu.ATM._targetPlaceholder, "ID or Username...", sizeof(menu.ATM._targetPlaceholder))
+            else
+                copy(menu.ATM.inputTarget, menu.ATM._targetPlaceholder, sizeof(menu.ATM._targetPlaceholder))
+            end
+        end
+        if imgui.IsItemHovered() then
+            copy(menu.ATM._targetPlaceholder, "", sizeof(menu.ATM._targetPlaceholder))
+        else
+            if _str(menu.ATM._targetPlaceholder) ~= "ID or Username..." then
+                copy(menu.ATM._targetPlaceholder, "ID or Username...", sizeof(menu.ATM._targetPlaceholder))
+            end
+        end
         imgui.PopStyleColor()
     else
         if menu.ATM._targetFocus[0] then
@@ -9901,11 +10176,9 @@ function renderATMTargetInput()
         end
         imgui.SetMouseCursor(imgui.MouseCursor.TextInput)
         if imgui.InputText("##atm_target", menu.ATM.inputTarget, 32) then
-            -- Input updated, do nothing extra
         end
     end
     imgui.PopItemWidth()
-    -- Feedback
     imgui.SameLine()
     if input_str == "" then
         imgui.TextColored(imgui.ImVec4(1, 1, 1, 1), "ID or Username...")
@@ -9919,7 +10192,6 @@ function renderATMTargetInput()
                 imgui.TextColored(imgui.ImVec4(1, 0, 0, 1), "Disconnected.")
             end
         else
-            -- Try to resolve as username
             local found = false
             for i = 0, 500 do
                 if sampIsPlayerConnected(i) then
@@ -9958,14 +10230,6 @@ function getGameRadarOrientation()
     return rad
 end
 
-function getGameRadarCos()
-    return math.cos(getGameRadarOrientation())
-end
-
-function getGameRadarSin()
-    return math.sin(getGameRadarOrientation())
-end
-
 function convertGameCoordsToImGuiMapCoords(gameX, gameY)
     local totalMapWidth = baseSize * 12 * mapZoom
     local totalMapHeight = baseSize * 12 * mapZoom
@@ -9995,8 +10259,8 @@ function convertGameCoordsToRotatedMapCoords(gameX, gameY, centerX, centerY)
         local relX = mapX - centerMapX
         local relY = mapY - centerMapY
         
-        local cos_a = getGameRadarCos()
-        local sin_a = getGameRadarSin()
+        local cos_a = math.cos(getGameRadarOrientation())
+        local sin_a = math.sin(getGameRadarOrientation())
         local rotated = ImRotate(imgui.ImVec2(relX, relY), cos_a, sin_a)
         
         return centerMapX + rotated.x, centerMapY + rotated.y
@@ -10240,9 +10504,11 @@ end
 
 end) -- End of checkAndDownloadDependencies
 
-if scriptError then
-    print("scriptError:")
-    print(scriptError)
+if resultScript then
+    print("resultScript:")
+    print(resultScript)
 end
 
-print(("%s %s %s."):format(scriptName, scriptVersion, mainScript and "loaded successfully" or "failed to load"))
+if not okScript then
+    sampAddChatMessage(("%s %s %s."):format(scriptName, scriptVersion, "failed to load"), 0xBA4747) -- #BA4747
+end
