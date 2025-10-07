@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b2")
+script_version("1.8.32b3")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 local resourceURL = "https://akacross.com/resource/"
@@ -332,7 +332,6 @@ local function downloadFiles(table, onCompleteCallback)
 end
 
 local missingFiles = {}
-
 local function checkAndDownloadDependencies(callback)
     for _, dep in ipairs(dependencies) do
         local filesMissing = false
@@ -459,7 +458,7 @@ for _, dep in ipairs(dependencies) do
                 end
             end
         else
-            table.insert(statusMessages.failed, ("%s (%s)"):format(dep.name, mod))
+            table.insert(statusMessages.failed, ("%s (%s)"):format(dep.name, removeScriptPath(mod)))
         end
     end
     
@@ -469,7 +468,7 @@ for _, dep in ipairs(dependencies) do
             table.insert(statusMessages.success, dep.name)
             _G[dep.var] = result
         else
-            table.insert(statusMessages.failed, ("%s (%s)"):format(dep.name, result))
+            table.insert(statusMessages.failed, ("%s (%s)"):format(dep.name, removeScriptPath(result)))
         end
     end
 end
@@ -588,16 +587,16 @@ PressTypes = {KeyDown = isKeyDown, KeyPressed = wasKeyPressed}
 function keycheck(bind)
     local r = true
 
-    if not bind.type then
+    if not bind.Types then
         return false
     end
 
-    if not bind.keys then
+    if not bind.Keys then
         return false
     end
     
-    for i = 1, #bind.keys do
-        r = r and PressTypes[bind.type[i]](bind.keys[i])
+    for i = 1, #bind.Keys do
+        r = r and PressTypes[bind.Types[i]](bind.Keys[i])
     end
     return r
 end
@@ -742,6 +741,14 @@ function reconnectToServer()
         gameModeRestart()
     end
     sampSetGamestate(1)
+end
+
+function tapGameKey(key, reverse)
+    lua_thread.create(function()
+        setGameKeyState(key, reverse and -64 or 255)
+        wait(0)
+        setGameKeyState(key, 0)
+    end)
 end
 
 downloads = downloadManager:initialize({
@@ -905,7 +912,6 @@ end
 
 hzrpHealth = new.int(5000000)
 isLoadingObjects = new.bool(false)
-cursorActive = new.bool(false)
 chatInputActive = new.bool(false)
 isGameFocused = new.bool(true)
 isPlayerAFK = new.bool(false)
@@ -917,15 +923,11 @@ PausedLength = new.int(0)
 statsCmdSent = new.bool(false)
 ATMObjectId = new.int(19324)
 
-resX, resY = getScreenResolution()
-curX, curY = getCursorPos()
-screenRes = imgui.ImVec2(resX, resY)
-mousePos = imgui.ImVec2(curX, curY)
+screenRes = imgui.ImVec2(0, 0)
+screenRes.x, screenRes.y = getScreenResolution()
 
-resX = nil
-resY = nil
-curX = nil
-curY = nil
+mousePos = imgui.ImVec2(0, 0)
+mousePos.x, mousePos.y = getCursorPos()
 
 chargeList = {Charges = {}}
 
@@ -1007,7 +1009,7 @@ AutoVest = {
 }
 
 Elements = {
-    offeredTo = {
+    OfferedTo = {
         enable = new.bool(true),
         pos = imgui.ImVec2(screenRes.x / 6.0, screenRes.y / 2 + 25),
         font = new.char[32]("Arial"),
@@ -1016,7 +1018,7 @@ Elements = {
         align = new.char[32]("left"),
         colors = {text = clr_WHITE, value = clr_LIGHTBLUE}
     },
-    offeredFrom = {
+    OfferedFrom = {
         enable = new.bool(true),
         pos = imgui.ImVec2(screenRes.x / 6.0, screenRes.y / 2 + 50),
         font = new.char[32]("Arial"),
@@ -1554,7 +1556,7 @@ end
 
 factionData = {
     LSPD = {
-        enabled = Faction.activeFactions.LSPD[0],
+        enabled = Faction.activeFactions.LSPD,
         skins = {
             71,
             306,
@@ -1581,7 +1583,7 @@ factionData = {
         }
     },
     ARES = {
-        enabled = Faction.activeFactions.ARES[0],
+        enabled = Faction.activeFactions.ARES,
         skins = {
             165,
             166,
@@ -1607,7 +1609,7 @@ factionData = {
         },
     },
     FBI = {
-        enabled = Faction.activeFactions.FBI[0],
+        enabled = Faction.activeFactions.FBI,
         skins = {
             286,
             294,
@@ -1628,7 +1630,7 @@ factionData = {
         }
     },
     GOV = {
-        enabled = Faction.activeFactions.GOV[0],
+        enabled = Faction.activeFactions.GOV,
         skins = {
             -- Already in other factions
         },
@@ -1644,7 +1646,7 @@ factionData = {
         }
     },
     SASD = {
-        enabled = Faction.activeFactions.SASD[0],
+        enabled = Faction.activeFactions.SASD,
         skins = {
             309,
             282,
@@ -1674,32 +1676,45 @@ factions = {
     ranks = {}, 
     badges = {}, 
     active = {}, 
-    enteredTurf = false
+    enteredTurf = new.bool(false)
 }
 
+function updateFaction(name, clear)
+    if not factionData[name] then 
+        print("Faction " .. name .. " not found")
+        return 
+    end
+
+    if factions.active[name] then
+        print("Faction " .. name .. " already exists")
+        return 
+    end
+
+    factions.colors[factionData[name].color] = clear and nil or true
+
+    for _, skinId in pairs(factionData[name].skins) do
+        factions.skins[skinId] = clear and nil or true
+    end
+
+    factions.names[name] = clear and nil or name
+    factions.active[name] = clear and nil or true
+    factions.ranks[name] = clear and nil or factionData[name].ranks
+    factions.badges[factionData[name].color] = clear and nil or name
+end
+
 for name, faction in pairs(factionData) do
-    if faction.enabled then
-        factions.colors[faction.color] = true
-
-        for _, skinId in pairs(faction.skins) do
-            factions.skins[skinId] = true
-        end
-
-        table.insert(factions.names, name)
-        factions.active[name] = true
-
-        factions.ranks[name] = faction.ranks
-        factions.badges[faction.color] = name
+    if faction.enabled[0] then
+        updateFaction(name, false)
     end
 end
 
-gangZoneCount = #turfNames + 1 + #pointNames + 1
+gangZoneCount = new.int(#turfNames + 1 + #pointNames + 1)
 gangZoneData = nil
 gangZonePoolPtr = nil
-currentGangZone = -1
+currentGangZone = new.int(-1)
 radarTrace = nil
 centerPlayerOnMap = new.bool(false)
-turfAltColor = 0xAA3333AA
+turfAltColor = ffi.new("uint32_t[1]", 0xAA3333AA)
 
 autoCapture = new.bool(false)
 usingSprunk = new.bool(false)
@@ -1726,81 +1741,77 @@ timers = {
     AFK = {timer = 90.0, last = 0, sentTime = 0, timeOut = 5.0},
     Pause = {timer = 2.5, last = 0}
 }
-timersDefaults = deepCopy(timers)
+timersDefaults = deepCopyCdata(timers)
 
 accepter = {
 	enable = new.bool(false),
-	received = false,
-	playerName = "",
-	playerId = -1,
-    distance = 0,
-    price = 0,
+	received = new.bool(false),
+	playerName = new.char[24](""),
+	playerId = new.int(-1),
+    distance = new.float(0),
+    price = new.int(0),
     thread = nil
 }
-accepterDefaults = deepCopy(accepter)
+accepterDefaults = deepCopyCdata(accepter)
 
 bodyguard = {
-    enable = true,
-	received = false,
-	playerName = "",
-	playerId = -1,
-    price = 0,
-    namesList = {}
+    enable = new.bool(true),
+	received = new.bool(false),
+	playerName = new.char[24](""),
+	playerId = new.int(-1),
+    price = new.int(0)
 }
-bodyguardDefaults = deepCopy(bodyguard)
+bodyguardDefaults = deepCopyCdata(bodyguard)
 
-autofind ={
-	enable = false,
-    received = false,
-	playerName = "",
-	playerId = -1,
-    counter = 0,
-    location = ""
+autofind = {
+	enable = new.bool(false),
+    received = new.bool(false),
+	playerName = new.char[24](""),
+	playerId = new.int(-1),
+    counter = new.int(0),
+    location = new.char[32]("")
 }
-autofindDefaults = deepCopy(autofind)
+autofindDefaults = deepCopyCdata(autofind)
 
 backup = {
-    enable = false,
-    playerName = "",
-    playerId = -1,
-    location = ""
+    enable = new.bool(false),
+    playerName = new.char[24](""),
+    playerId = new.int(-1),
+    location = new.char[32]("")
 }
-backupDefaults = deepCopy(backup)
+backupDefaults = deepCopyCdata(backup)
 
 farmer = {
-    farming = false,
-    harvesting = false,
-    harvestingCount = 0
+    farming = new.bool(false),
+    harvesting = new.bool(false),
+    harvestingCount = new.int(0)
 }
-farmerDefaults = deepCopy(farmer)
+farmerDefaults = deepCopyCdata(farmer)
 
 wanted = {
     wantedTypes = {"disconnected", "lawyerd", "processed", "cleared"},
-    lawyer = true,
-    listReceived = false,
-    lastUpdate = 0,
-    lastKeybindTime = 0,
-    keyBindDelay = 1.5
+    lawyer = new.bool(true),
+    listReceived = new.bool(false),
+    lastUpdate = new.float(0)
 }
-wantedDefaults = deepCopy(wanted)
+wantedDefaults = deepCopyCdata(wanted)
 
 vehicles = {
-    populating = false,
-    spawning = false,
-    currentIndex = -1,
-    initialFetch = false
+    populating = new.bool(false),
+    spawning = new.bool(false),
+    currentIndex = new.int(-1),
+    initialFetch = new.bool(false)
 }
-vehiclesDefaults = deepCopy(vehicles)
+vehiclesDefaults = deepCopyCdata(vehicles)
 
 family = {
-    pointColor = 0x8C0000FF,
-    pointAltColor = 0x8C000080,
-    skins = {},
-    enteredPoint = false,
-    enteredTurf = false,
-    preventHealTimer = false
+    pointColor = ffi.new("uint32_t[1]", 0x8C0000FF),
+    pointAltColor = ffi.new("uint32_t[1]", 0x8C000080),
+    enteredPoint = new.bool(false),
+    enteredTurf = new.bool(false),
+    preventHealTimer = new.bool(false)
 }
-familyDefaults = deepCopy(family)
+familyDefaults = deepCopyCdata(family)
 
 lockers = {
     BlackMarket = {
@@ -1838,11 +1849,8 @@ lockers = {
             [5] = {12, 13}    -- Assault Rifles: AK-47, M4
         },
         combineGroups = {
-            {2, 3, 4},
-            {5, 6},
-            {7, 8, 9},
-            {10, 11},
-            {12, 13}
+            {2, 3, 4, 5, 6, 7, 8, 9},
+            {10, 11, 12, 13, 1}
         }
     },
     FactionLocker = {
@@ -1885,10 +1893,11 @@ lockers = {
         }
     }
 }
-lockersDefaults = deepCopy(lockers)
+lockersDefaults = deepCopyCdata(lockers)
 
 myFonts = {}
 dragState = {}
+elementDragged = new.bool(false)
 flagValues = {
     BOLD = 0x1, 
     ITALICS = 0x2,
@@ -1940,7 +1949,7 @@ end
 
 menuDefaultFlags = imgui.WindowFlags.NoTitleBar + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoCollapse
 menuDefaultOverlayFlags = imgui.WindowFlags.NoMove + imgui.WindowFlags.NoDecoration
-menuInitialized = new.bool(false)
+menuInitialized = new.bool(true)
 menu = {
     Confirm = {
         flags = menuDefaultFlags,
@@ -2083,6 +2092,7 @@ menu = {
 function lerp(a, b, t)
     return a + (b - a) * t
 end
+
 raceCheckpoints = {}
 mapMarkers = {}
 mapIcons = {}
@@ -2105,57 +2115,93 @@ keyEditors = {
     {label = "Fast Map", key = "FastMap", description = "Opens the fast map."}
 }
 
-skinTextureIndex = 0
-mapTextureIndex = 0
-mapIconTextureIndex = 2 
 loadingInProgress = new.bool(false)
-textureLoadDelay = 0.01
-lastTextureLoadTime = os.clock()
 
 fontData = {
     x2large = {
-        size = 18.0,
-        font = nil
+        size = new.float(18.0),
+        ptr = nil
     },
     xlarge = {
-        size = 16.0,
-        font = nil
+        size = new.float(16.0),
+        ptr = nil
     },
     large = {
-        size = 14.0,
-        font = nil
+        size = new.float(14.0),
+        ptr = nil
     },
     medium = {
-        size = 12.0,
-        font = nil
+        size = new.float(12.0),
+        ptr = nil
     },
     small = {
-        size = 10.0,
-        font = nil
+        size = new.float(10.0),
+        ptr = nil
     },
     xsmall = {
-        size = 8.0,
-        font = nil
+        size = new.float(8.0),
+        ptr = nil
     }
 }
 
-escapePressed = false
+escapePressed = new.bool(false)
 skinTextures = {}
 mapTextures = {}
 mapIconTextures = {}
-isMapRotating = false
-isDragging = false
-lastMouseX = 0
-lastMouseY = 0
-baseSize = 256
-mapZoom = 2.0
-targetZoom = mapZoom
-minZoom = 0.525
-maxZoom = 3.0
+isMapRotating = new.bool(false)
+isDragging = new.bool(false)
+lastMouseX = new.float(0)
+lastMouseY = new.float(0)
+baseSize = new.int(256)
+mapZoom = new.float(2.0)
+targetZoom = new.float(mapZoom)
+minZoom = new.float(0.525)
+maxZoom = new.float(3.0)
 
-zooming = false
+zooming = new.bool(false)
 zoomAnchorWorldX, zoomAnchorWorldY = nil, nil
 zoomAnchorCursorX, zoomAnchorCursorY = nil, nil
+
+textureLoadQueue = {}
+texturesPerFrame = new.int(200)
+
+function rebuildTextureQueue()
+    textureLoadQueue = {}
+
+    -- Skins: 0..311
+    for i = 0, 311 do
+        if skinTextures[i] == nil then
+            local path = string.format("%sSkin_%d.png", Paths.skins, i)
+            if doesFileExist(path) then
+                table.insert(textureLoadQueue, { category = "skin", index = i, path = path })
+            end
+        end
+    end
+
+    -- Map Icons: 2..63 (consistent with existing usage)
+    for i = 2, 63 do
+        if mapIconTextures[i] == nil then
+            local path = string.format("%sradar_%d.png", Paths.mapIcons, i)
+            if doesFileExist(path) then
+                table.insert(textureLoadQueue, { category = "icon", index = i, path = path })
+            end
+        end
+    end
+
+    -- Map tiles: 0..143
+    for i = 0, 143 do
+        if mapTextures[i] == nil then
+            local path = string.format("%smap_%d.png", Paths.maps, i)
+            if doesFileExist(path) then
+                table.insert(textureLoadQueue, { category = "map", index = i, path = path })
+            end
+        end
+    end
+
+    if #textureLoadQueue > 0 then
+        loadingInProgress[0] = true
+    end
+end
 
 ffi.cdef[[
     typedef struct { float x, y, z; } CVector;
@@ -2213,9 +2259,8 @@ function downloadSkinFiles()
         if result then
             formattedAddChatMessage("All skins files were downloaded successfully!")
             Settings.notifySkins[0] = false
-
-            skinTextureIndex = 0
-            loadingInProgress[0] = true
+            -- Rebuild the load queue to include newly available skin files
+            rebuildTextureQueue()
         else
             if not Settings.notifySkins[0] then
                 formattedAddChatMessage("No skins files were needed to be downloaded.")
@@ -2230,9 +2275,8 @@ function downloadMapFiles()
         if result then
             formattedAddChatMessage("All map tiles were downloaded successfully!")
             Settings.notifyMaps[0] = false
-
-            mapTextureIndex = 0
-            loadingInProgress[0] = true
+            -- Rebuild the load queue to include newly available map tiles
+            rebuildTextureQueue()
         else
             if not Settings.notifyMaps[0] then
                 formattedAddChatMessage("No maps tiles were needed to be downloaded.")
@@ -2245,9 +2289,8 @@ function downloadMapFiles()
         if result then
             formattedAddChatMessage("All map icons were downloaded successfully!")
             Settings.notifyMapIcons[0] = false
-
-            mapIconTextureIndex = 2
-            loadingInProgress[0] = true
+            -- Rebuild the load queue to include newly available map icons
+            rebuildTextureQueue()
         else
             if not Settings.notifyMapIcons[0] then
                 formattedAddChatMessage("No map icons were needed to be downloaded.")
@@ -2321,35 +2364,38 @@ function updateScript()
 
                 wait(1000)
 
-                local remove, error = pcall(os.remove, scriptPath)
-                if not remove then
-                    logToFile("Error removing file: " .. error, "error")
+                local okRemove, resultRemove = pcall(os.remove, scriptPath)
+                if not okRemove then
+                    logToFile("Error removing file: " .. resultRemove, "error")
                     return
                 end
 
-                local move, error = os.rename(Files.script, scriptPath)
-                if not move then
-                    logToFile("Error moving file: " .. error, "error")
+                local okMove, resultMove = os.rename(Files.script, scriptPath)
+                if not okMove then
+                    logToFile("Error moving file: " .. resultMove, "error")
                     return
                 end
 
                 wait(1000)
 
-                local file = io.open(scriptPath, "r")
-                if file then
-                    local content = file:read("*a")
-                    file:close()
+                local okFile, resultFile = io.open(scriptPath, "r")
+                if not okFile then
+                    logToFile("Error opening file: " .. resultFile, "error")
+                    return
+                end
 
-                    if content then
-                        if autoReboot_Script[0] then
-                            script.load(workingDir .. "\\AutoReboot.lua")
-                        end
+                local content = resultFile:read("*a")
+                resultFile:close()
 
-                        if currentContent and content:find(currentContent.version) then
-                            formattedAddChatMessage(string.format("Update has been validated! Please type '/%s reload' to finish the update.", shortName))
-                        else
-                            formattedAddChatMessage("Update was not validated! Please try again later.")
-                        end
+                if content then
+                    if autoReboot_Script[0] then
+                        script.load(workingDir .. "\\AutoReboot.lua")
+                    end
+
+                    if currentContent and content:find(currentContent.version) then
+                        formattedAddChatMessage(string.format("Update has been validated! Please type '/%s reload' to finish the update.", shortName))
+                    else
+                        formattedAddChatMessage("Update was not validated! Please try again later.")
                     end
                 end
             end)
@@ -2436,55 +2482,36 @@ initFunctions = {
 }
 
 initThread = nil
+functionsInitialized = new.bool(false)
 function initializeFunctions()
-    initThread = lua_thread.create(function()
-        for index, func in ipairs(initFunctions) do
-            local ok, result = pcall(func)
-            if not ok then
-                formattedAddChatMessage(string.format("Error initializing function: %s, ID: %d", result:gsub(scriptPath .. ":", "at line "), index), clr_YELLOW)
+    print("functionsInitialized:", functionsInitialized[0])
+    if not functionsInitialized[0] then
+        initThread = lua_thread.create(function()
+            for index, func in ipairs(initFunctions) do
+                local ok, result = pcall(func)
+                if not ok then
+                    formattedAddChatMessage(string.format("Error initializing function: %s, ID: %d", removeScriptPath(result), index), clr_YELLOW)
+                end
+                wait(150)
             end
-            wait(150)
-        end
 
-        formattedAddChatMessage(("%s has initialized! {%06x}Type /%s or /ab help."):format(scriptVersion, clr_GREY, shortName))
-        notification.Notification(scriptName:upperFirst(), ("%s has initialized!"):format(scriptVersion), "success", 8.0)
+            formattedAddChatMessage(("%s has initialized! {%06x}Type /%s or /ab help."):format(scriptVersion, clr_GREY, shortName))
+            notification.Notification(scriptName:upperFirst(), ("%s has initialized!"):format(scriptVersion), "success", 8.0)
 
-        if CurrentPlayer.welcomeMessage[0] and sampGetGamestate() == 3 then
-            formattedAddChatMessage("You can use '/ab detectmode' to resync the script.")
-        end
-        initThread:terminate()
-        initThread = nil
-    end)
+            if CurrentPlayer.welcomeMessage[0] and sampGetGamestate() == 3 then
+                formattedAddChatMessage("You can use '/ab detectmode' to resync the script.")
+            end
+
+            functionsInitialized[0] = true
+            initThread:terminate()
+            initThread = nil
+        end)
+    end
 end
 
 colorEditor = new.bool(false)
 
-function main()
-	if not isSampLoaded() or not isSampfuncsLoaded() then return end
-
-    while not isSampAvailable() do wait(500) end
-
-    registerAutobindCommands()
-
-    -- Disable F1 Key and Dialog
-    local pointer = getModuleHandle("samp.dll")
-    mem.fill(pointer + 0x713D6, 0x90, 28, true) -- F1KeyHandler = {['R1'] = 0x713D6, ['R3'] = 0x752C6}
-    mem.fill(pointer + 0x713F2, 0x90, 5, true) -- ShowHelpDialog = {['R1'] = 0x713F2, ['R3'] = 0x752E2}
-
-    sampRegisterChatCommand("editcolors", function()
-        colorEditor[0] = not colorEditor[0]
-    end)
-
-    sampRegisterChatCommand("test2", function()
-        for name in pairs(menu) do
-            menu[name].window[0] = true
-        end
-    end)
-
-    sampRegisterChatCommand("enablewanted", function()
-        wanted.listReceived = not wanted.listReceived
-    end)
-
+function setupRadio()
     lua_thread.create(function()
         if isCharInAnyCar(ped) and not Settings.noRadio[0] then
             setRadioChannel(12)
@@ -2498,6 +2525,38 @@ function main()
             setRadioChannel(Settings.favoriteRadio[0] or 0)
         end 
     end)
+end
+
+function main()
+    if not isSampLoaded() or not isSampfuncsLoaded() then print("SAMP not available [main]") return end
+
+    while not isSampAvailable() do wait(500) end
+
+    local unusedFiles = {
+        "blackmarket.json",
+        "factionlocker.json",
+        "windowpos.json",
+        "vehicles.json"
+    }
+    for _, file in ipairs(unusedFiles) do
+        if doesFileExist(Paths.settings .. file) then
+            os.remove(Paths.settings .. file)
+            debugMessage("Removed unused file: " .. file, true, true)
+        end
+    end
+    
+    registerAutobindCommands()
+
+    -- Disable F1 Key and Dialog
+    local pointer = getModuleHandle("samp.dll")
+    mem.fill(pointer + 0x713D6, 0x90, 28, true) -- F1KeyHandler = {['R1'] = 0x713D6, ['R3'] = 0x752C6}
+    mem.fill(pointer + 0x713F2, 0x90, 5, true) -- ShowHelpDialog = {['R1'] = 0x713F2, ['R3'] = 0x752E2}
+
+    sampRegisterChatCommand("editcolors", function()
+        colorEditor[0] = not colorEditor[0]
+    end)
+
+    setupRadio()
 
     lua_thread.create(function()
         while sampGetGamestate() ~= 3 do wait(500) end
@@ -2519,6 +2578,8 @@ function main()
     end)
 
     while true do wait(0)
+        if not isSampLoaded() or not isSampAvailable() or not isSampfuncsLoaded() then print("SAMP not available [main loop]") return end
+
         --[[for _, vehicle in pairs(getAllVehicles()) do
             local positionX, positionY, positionZ = getCarCoordinates(vehicle)
             local positionX2, positionY2, positionZ2 = getCharCoordinates(ped)
@@ -2537,7 +2598,7 @@ function main()
             initializeFunctions()
         end)
         if not ok then
-            debugMessage("functionListeners error: " .. result, true, true)
+            debugMessage("functionListeners error: " .. removeScriptPath(result), true, true)
         end
     end
 end
@@ -2785,8 +2846,8 @@ end
 
 function fetchVehicleStorage()
     formattedAddChatMessage("Your vehicle storage has been reset, populating vehicles...")
-    vehicles.initialFetch = false
-    vehicles.populating = true
+    vehicles.initialFetch[0] = false
+    vehicles.populating[0] = true
     sampSendChat("/vst")
 end
 
@@ -2831,9 +2892,9 @@ function updateVehicleStorage(status, vehName)
         return
     end
 
-    if vehicles.currentIndex ~= -1 then
+    if vehicles.currentIndex[0] ~= -1 then
         if playerName and playerName ~= "" then
-            local currentIndex = vehicles.currentIndex + 1
+            local currentIndex = vehicles.currentIndex[0] + 1
             VehicleStorage.Vehicles[playerName] = VehicleStorage.Vehicles[playerName] or {}
 
             if VehicleStorage.Vehicles[playerName][currentIndex] ~= nil then
@@ -2870,8 +2931,8 @@ function createFarmerDialog()
 end
 
 function resetAccepterAndBodyguard()
-    accepter = deepCopy(accepterDefaults)
-    bodyguard = deepCopy(bodyguardDefaults)
+    accepter = deepCopyCdata(accepterDefaults)
+    bodyguard = deepCopyCdata(bodyguardDefaults)
 end
 
 function checkAnimationCondition(playerId)
@@ -2893,7 +2954,7 @@ modeTypes = {
 }
 
 function vestModeConditions(playerData)
-    if (AutoVest.everyone[0]) or (AutoVest.useNames[0] and bodyguard.namesList[playerData.playerName]) or (modeTypes[_str(Settings.mode)](playerData)) then
+    if (AutoVest.everyone[0]) or (AutoVest.useNames[0] and AutoVest.names[playerData.playerName]) or (modeTypes[_str(Settings.mode)](playerData)) then
         return true
     end
     return false
@@ -2917,7 +2978,7 @@ function checkAndSendVest(skipArmorCheck)
         return false, "You cannot send a vest while frozen, please wait."
     end
 
-    if not (bodyguard.enable or AutoVest.donor[0]) then
+    if not (bodyguard.enable[0] or AutoVest.donor[0]) then
         return false, "You cannot send a vest while not a bodyguard."
     end
 
@@ -2925,9 +2986,9 @@ function checkAndSendVest(skipArmorCheck)
         return false, "You cannot send a vest while muted, please wait."
     end
 
-    if bodyguard.received then
+    if bodyguard.received[0] then
         if currentTime - timers.Vest.sentTime > timers.Vest.timeOut then
-            bodyguard.received = false
+            bodyguard.received[0] = false
         else
             return false, "Vest has been sent, please wait."
         end
@@ -2938,12 +2999,12 @@ function checkAndSendVest(skipArmorCheck)
         return false, string.format("You must wait %d seconds before sending vest.", timeLeft > 1 and timeLeft or 1)
     end
 
-    if not bodyguard.received then
+    if not bodyguard.received[0] then
         for _, player in ipairs(getVisiblePlayers(7, skipArmorCheck and "all" or "armor")) do
             if checkAnimationCondition(player.playerId) and vestModeConditions(player) then
                 debugMessage(string.format("Player: %s (ID: %d) - Color: 0x%X - Skin: %d", player.playerName, player.playerId, player.playerColor, player.skinId), true, true)
                 sampSendChat(AutoVest.donor[0] and '/guardnear' or string.format("/guard %d %d", player.playerId, AutoVest.price[0]))
-                bodyguard.received = true
+                bodyguard.received[0] = true
                 timers.Vest.sentTime = currentTime
                 return true, nil
             end
@@ -2981,8 +3042,8 @@ function checkAndAcceptVest(allowAutoAccept)
 
 	if getCharArmour(ped) < 49 and sampGetPlayerAnimationId(ped) ~= 746 then
 		for _, player in ipairs(getVisiblePlayers(5, "all")) do
-			if allowAutoAccept and accepter.received then
-				if player.playerName == accepter.playerName then
+			if allowAutoAccept and accepter.received[0] then
+				if player.playerName == _str(accepter.playerName) then
 					sampSendChat("/accept bodyguard")
 					timers.Accept.last = currentTime
 					return true
@@ -2992,16 +3053,16 @@ function checkAndAcceptVest(allowAutoAccept)
 
         local message = "No one has offered you bodyguard."
         local sameZone = false
-        if accepter.received and accepter.playerName and accepter.playerId then
+        if accepter.received[0] and _str(accepter.playerName) and accepter.playerId[0] then
             for _, player in ipairs(getVisiblePlayers(40.0, "all")) do
-                if player.playerName == accepter.playerName then
-                    accepter.distance = player.distance
+                if player.playerName == _str(accepter.playerName) then
+                    accepter.distance[0] = player.distance
                     sameZone = true
                     break
                 end
             end
-            local zoneMessage = sameZone and string.format(" - Dist: %d.", accepter.distance) or ""
-            message = string.format("You are not close enough to %s (%d).%s", accepter.playerName:gsub("_", " "), accepter.playerId, zoneMessage)
+            local zoneMessage = sameZone and string.format(" - Dist: %d.", accepter.distance[0]) or ""
+            message = string.format("You are not close enough to %s (%d).%s", _str(accepter.playerName):gsub("_", " "), accepter.playerId[0], zoneMessage)
         end
 
         return false, message
@@ -3082,11 +3143,16 @@ function resetLockerProcessing(name, locations)
     end
 end
 
-function handleLocker(kitNumber, name, label, command)
-    if name == "FactionLocker" then
-        if _str(Settings.mode) ~= "Faction" then
-           return false
-        end
+function handleLocker(kitNumber, name, label)
+    if not Lockers[name] then
+        debugMessage("Invalid locker name.", true, true)
+        return false
+    end
+
+    local kitItems = Lockers[name]["Kit" .. kitNumber]
+    if not kitItems then
+        formattedAddChatMessage("Invalid kit number.", clr_RED)
+        return false
     end
 
     if lockers[name].isBindActive then
@@ -3094,6 +3160,12 @@ function handleLocker(kitNumber, name, label, command)
     end
 
     lockers[name].isBindActive = true
+
+    if name == "FactionLocker" then
+        if _str(Settings.mode) ~= "Faction" then
+            return false
+        end
+    end
 
     if lockers[name].isProcessing then
         formattedAddChatMessage(("You are already getting items from %s, please wait."):format(label), clr_YELLOW)
@@ -3126,18 +3198,6 @@ function handleLocker(kitNumber, name, label, command)
         return false
     end
 
-    local kitItems = Lockers[name]["Kit" .. kitNumber]
-    local money = getPlayerMoney()
-    local totalPrice = calculateTotalKitPrice(kitItems, lockers[name].Items)
-    if totalPrice and money < totalPrice and totalPrice ~= 0 then
-        formattedAddChatMessage(("You do not have enough money to buy this kit, you need $%s more. Total price: $%s."):format(
-            formatNumber(totalPrice - money), 
-            formatNumber(totalPrice)), 
-        clr_YELLOW)
-        lockers[name].isBindActive = false
-        return false
-    end
-
     resetLocker(name)
 
     if lockers[name].thread then
@@ -3150,20 +3210,32 @@ function handleLocker(kitNumber, name, label, command)
     lockers[name].thread = lua_thread.create(function()
         local neededItems = {}
         local skippedItems = {}
+        local neededIds = {}
         for _, itemIndex in ipairs(kitItems) do
             local item = lockers[name].Items[itemIndex]
             if item then
                 if canObtainItem(item, lockers[name].Items) then
                     table.insert(neededItems, item)
+                    table.insert(neededIds, itemIndex)
                 else
                     table.insert(skippedItems, item.label)
                 end
             end
         end
 
+        local money = getPlayerMoney()
+        local totalPrice = calculateTotalKitPrice(neededIds, lockers[name].Items)
+        if totalPrice and money < totalPrice and totalPrice ~= 0 then
+            formattedAddChatMessage(("You do not have enough money to buy this kit, you need $%s more. Total price: $%s."):format(
+                formatNumber(totalPrice - money), 
+                formatNumber(totalPrice)), 
+            clr_YELLOW)
+            lockers[name].thread:terminate()
+        end
+
         for i, item in ipairs(neededItems) do
             if not lockers[name].isProcessing then
-                return false
+                break
             end
 
             if i == 1 then
@@ -3177,7 +3249,7 @@ function handleLocker(kitNumber, name, label, command)
 
             lockers[name].currentKey = item.index
             lockers[name].gettingItem = true
-            sampSendChat(command)
+            sampSendChat(lockers[name].command)
             
             repeat wait(0) until not lockers[name].gettingItem
             
@@ -3219,10 +3291,6 @@ function handleLocker(kitNumber, name, label, command)
 
         wait(200)
 
-        lockers[name].isProcessing = false
-        lockers[name].isBindActive = false
-        resetLocker(name)
-
         local notObtained = {}
         for _, item in ipairs(neededItems) do
             if canObtainItem(item, lockers[name].Items) then
@@ -3236,7 +3304,16 @@ function handleLocker(kitNumber, name, label, command)
                 table.concat(notObtained, ", ")
             ), clr_YELLOW)
         end
+
+        lockers[name].isProcessing = false
+        lockers[name].isBindActive = false
+        resetLocker(name)
+
+        lockers[name].thread:terminate()
     end)
+
+    lockers[name].isBindActive = false
+    return false
 end
 
 function toggleBind(name, bool)
@@ -3258,34 +3335,6 @@ local keyFunctions = {
         if message then
             formattedAddChatMessage(message)
         end
-    end,
-    BikeBind = function()
-        if not isCharOnAnyBike(ped) or not Keybinds.BikeBind.Toggle[0] then
-            goto skipBikeBind
-        end
-
-        local veh = storeCarCharIsInNoSave(ped)
-        if isCarInAirProper(veh) or getCarSpeed(veh) < 0.1 then
-            goto skipBikeBind
-        end
-
-        local model = getCarModel(veh)
-        if bikeIds[model] then
-            local vehKey = gkeys.vehicle.ACCELERATE
-            setGameKeyState(vehKey, 255)
-            wait(0)
-            setGameKeyState(vehKey, 0)
-        elseif motoIds[model] then
-            local vehKey = gkeys.vehicle.STEERUP_STEERDOWN
-            setGameKeyState(vehKey, -128)
-            wait(0)
-            setGameKeyState(vehKey, 0)
-        end
-
-        ::skipBikeBind::
-    end,
-    SprintBind = function()
-        Keybinds.SprintBind.Toggle[0] = toggleBind("SprintBind", Keybinds.SprintBind.Toggle[0])
     end,
     Frisk = function()
         if checkAdminDuty() or checkMuted() then
@@ -3329,7 +3378,7 @@ local keyFunctions = {
             goto skipRequestBackup
         end
 
-        if backup.enable then
+        if backup.enable[0] then
             sampSendChat("/nobackup")
             goto skipRequestBackup
         end
@@ -3421,18 +3470,34 @@ local keyFunctions = {
 
 function setupLockerKeyFunctions()
     for name, _ in pairs(lockers) do
-        setLockerKeyFunctions(name, lockers[name].name, lockers[name].command, Lockers[name].maxKits[0])
+        setLockerKeyFunctions(name)
     end
 end
 
-function setLockerKeyFunctions(name, label, command, maxKits)
+function setLockerKeyFunctions(name)
+    local label = lockers[name].name
+    local maxKits = Lockers[name].maxKits[0]
+
+    if not lockers[name] or not Lockers[name] then
+        goto skipSetLockerKeyFunctions
+    end
+
+    if not label or not maxKits then
+        goto skipSetLockerKeyFunctions
+    end
+
     for kitId = maxKits, 1, -1 do
         if keyFunctions[name .. kitId] == nil then
             keyFunctions[name .. kitId] = function()
-                handleLocker(kitId, name, label, command)
+                local success = handleLocker(kitId, name, label)
+                if not success then
+                    return
+                end
             end
         end
     end
+
+    ::skipSetLockerKeyFunctions::
 end
 
 function resetLockerKeyFunctions()
@@ -3461,10 +3526,15 @@ function createKeybinds()
 
     for _, entry in ipairs(sortedKeybinds) do
         local key = entry.key
+
+        if key == "BikeBind" or key == "SprintBind" then
+            goto skipKeybinds
+        end
+
         local value = entry.value
         local bind = {
-            keys = value.Keys,
-            type = value.Types
+            Keys = value.Keys,
+            Types = value.Types
         }
 
         if (key:find("FactionLocker") and (lockers.FactionLocker.isProcessing)) or 
@@ -3472,16 +3542,16 @@ function createKeybinds()
             goto skipKeybinds
         end
 
-        if keycheck(bind) and #bind.keys > 0 and #bind.type > 0 then
+        if keycheck(bind) and #bind.Keys > 0 and #bind.Types > 0 then
             if activeCheck(true, true, true, true, true) then
-                if key == "BikeBind" or not timers.Binds.last[key] or (currentTime - timers.Binds.last[key]) >= timers.Binds.timer then
-                    if not value.Toggle[0] and key ~= "SprintBind" then
+                if not timers.Binds.last[key] or (currentTime - timers.Binds.last[key]) >= timers.Binds.timer then
+                    if not keyFunctions[key] then
                         goto skipKeybinds
                     end
 
                     local ok, result = pcall(keyFunctions[key])
                     if not ok then
-                        formattedAddChatMessage(string.format("Error in %s function: %s", key, result), clr_YELLOW)
+                        formattedAddChatMessage(string.format("Error in %s function: %s", key, removeScriptPath(result)), clr_YELLOW)
                     end
 
                     timers.Binds.last[key] = currentTime
@@ -3493,7 +3563,7 @@ function createKeybinds()
         end
 
         if key == "FastMap" then
-            if wasKeyReleased(bind.keys[#bind.keys]) then
+            if wasKeyReleased(bind.Keys[#bind.Keys]) then
                 menu.FastMap.window[0] = false
             end
         end
@@ -3525,7 +3595,7 @@ function createGangZoneBounds()
         goto skipGangZoneBounds
     end
 
-    for i = 0, gangZoneCount do
+    for i = 0, gangZoneCount[0] do
         if gangZoneData.iIsListed[i] ~= 0 and gangZoneData.pGangzone[i] ~= nil then
             local pos = gangZoneData.pGangzone[i].fPosition
             local color = gangZoneData.pGangzone[i].dwColor
@@ -3536,42 +3606,42 @@ function createGangZoneBounds()
             local min2, max2 = math.min(pos[1], pos[3]), math.max(pos[1], pos[3])
             
             if x >= min1 and x <= max1 and y >= min2 and y <= max2 then
-                if color == family.pointColor and coloralt == family.pointAltColor then
-                    if not family.enteredPoint then
+                if color == family.pointColor[0] and coloralt == family.pointAltColor[0] then
+                    if not family.enteredPoint[0] then
                         debugMessage("Entered point", true, true)
-                        family.enteredPoint = true
-                        currentGangZone = i
+                        family.enteredPoint[0] = true
+                        currentGangZone[0] = i
                         break
                     end
                 else
-                    if not factions.enteredTurf then
-                        if coloralt == turfAltColor then
+                    if not factions.enteredTurf[0] then
+                        if coloralt == turfAltColor[0] then
                             debugMessage(string.format("Entered fashing turf %d", i), true, true)
                         else
                             debugMessage(string.format("Entered turf %d", i), true, true)
                         end
-                        factions.enteredTurf = true
-                        currentGangZone = i
+                        factions.enteredTurf[0] = true
+                        currentGangZone[0] = i
                         break
                     end
                 end
             else
-                if color == family.pointColor and coloralt == family.pointAltColor and currentGangZone == i then
-                    if family.enteredPoint then
+                if color == family.pointColor[0] and coloralt == family.pointAltColor[0] and currentGangZone[0] == i then
+                    if family.enteredPoint[0] then
                         debugMessage("Left point starting timer", true, true)
-                        family.enteredPoint = false
-                        currentGangZone = -1
+                        family.enteredPoint[0] = false
+                        currentGangZone[0] = -1
                         break
                     end
                 else
-                    if factions.enteredTurf and currentGangZone == i then
-                        if coloralt == turfAltColor then
+                    if factions.enteredTurf[0] and currentGangZone[0] == i then
+                        if coloralt == turfAltColor[0] then
                             debugMessage(string.format("Left fashing turf %d", i), true, true)
                         else
                             debugMessage(string.format("Left turf %d", i), true, true)
                         end
-                        factions.enteredTurf = false
-                        currentGangZone = -1
+                        factions.enteredTurf[0] = false
+                        currentGangZone[0] = -1
                         break
                     end
                 end
@@ -3587,7 +3657,7 @@ function createAutoFind()
         goto skipAutoFind
     end
 
-    if not autofind.enable or checkMuted() or isPlayerAFK[0] then
+    if not autofind.enable[0] or checkMuted() or isPlayerAFK[0] then
         goto skipAutoFind
     end
 
@@ -3595,26 +3665,26 @@ function createAutoFind()
         goto skipAutoFind
     end
 
-    if not sampIsPlayerConnected(autofind.playerId) then
+    if not sampIsPlayerConnected(autofind.playerId[0]) then
         formattedAddChatMessage("The player you were finding has disconnected, you are no longer finding anyone.")
-        autofind.enable = false
+        autofind.enable[0] = false
 
         raceCheckpoints = {}
         goto skipAutoFind
     end
 
     local currentTime = os.clock()
-    if autofind.received then
+    if autofind.received[0] then
         if currentTime - timers.Find.sentTime > timers.Find.timeOut then
-            autofind.received = false
+            autofind.received[0] = false
         end
     end
 
-    if not autofind.received then
+    if not autofind.received[0] then
         if currentTime - timers.Find.last >= timers.Find.timer then
-            sampSendChat(string.format("/find %d", autofind.playerId))
+            sampSendChat(string.format("/find %d", autofind.playerId[0]))
             timers.Find.sentTime = currentTime
-            autofind.received = true
+            autofind.received[0] = true
         end
     end
 
@@ -3633,10 +3703,7 @@ function createSprunkSpam()
 
     local health = getCharHealth(ped) - hzrpHealth[0]
     if health == 100 then
-        local key = gkeys.player.ENTERVEHICLE
-        setGameKeyState(key, 255)
-        wait(0)
-        setGameKeyState(key, 0)
+        tapGameKey(gkeys.player.ENTERVEHICLE, false)
         usingSprunk[0] = false
         goto skipSprunkSpam
     end
@@ -3652,10 +3719,7 @@ function createSprunkSpam()
     end
 
     if sampGetPlayerSpecialAction(playerId) == 23 then
-        local key = gkeys.player.FIREWEAPON
-        setGameKeyState(key, 255)
-        wait(0)
-        setGameKeyState(key, 0)
+        tapGameKey(gkeys.player.FIREWEAPON, false)
         timers.Sprunk.last = currentTime
     end
 
@@ -3743,20 +3807,20 @@ local dialogConfigs = {
         onButton0 = function()
             formattedAddChatMessage("You have disabled auto farming.")
             Settings.autoFarm[0] = false
-            farmer.farming = false
-            farmer.harvesting = false
-            farmer.harvestingCount = 0
+            farmer.farming[0] = false
+            farmer.harvesting[0] = false
+            farmer.harvestingCount[0] = 0
         end
     },
     {
         id = dialogIds.farmer.id2,
         onButton1 = function()
-            farmer.farming = false
-            farmer.harvesting = false
-            farmer.harvestingCount = 0
+            farmer.farming[0] = false
+            farmer.harvesting[0] = false
+            farmer.harvestingCount[0] = 0
         end,
         onButton0 = function()
-            farmer.farming = true
+            farmer.farming[0] = true
             Settings.autoFarm[0] = true
             formattedAddChatMessage("You have enabled auto farming.")
         end
@@ -3846,7 +3910,7 @@ function createWantedCommand()
             notification.Notification("Wanted list cleared", string.format("You were paused for %s", formatTimeSeconds(PausedLength[0])), "success", 8.0)
             PausedLength[0] = 0
             clearWantedList()
-            wanted.lastUpdate = currentTime - Wanted.Timer[0] + 1
+            wanted.lastUpdate[0] = currentTime - Wanted.Timer[0] + 1
         end
     end
 
@@ -3854,7 +3918,7 @@ function createWantedCommand()
         goto skipWantedCommand
     end
 
-    if Wanted.Enabled[0] and Wanted.Timer[0] <= currentTime - wanted.lastUpdate then
+    if Wanted.Enabled[0] and Wanted.Timer[0] <= currentTime - wanted.lastUpdate[0] then
         if sampGetGamestate() ~= 3 then
             goto skipWantedTimer
         end
@@ -3867,7 +3931,7 @@ function createWantedCommand()
             goto skipWantedTimer
         end
 
-        if not wanted.lawyer then
+        if not wanted.lawyer[0] then
             goto skipWantedTimer
         end
 
@@ -3881,7 +3945,7 @@ function createWantedCommand()
         end
 
         sampSendChat("/wanted")
-        wanted.lastUpdate = currentTime
+        wanted.lastUpdate[0] = currentTime
 
         ::skipWantedTimer::
     end
@@ -4008,7 +4072,6 @@ local functionsToRun = {
         id = 12,
         name = "VehicleStorage",
         func = function() 
-            cursorActive[0] = sampIsCursorActive()
             chatInputActive[0] = sampIsChatInputActive()
             
             if VehicleStorage.enable[0] and VehicleStorage.menu[0] and (VehicleStorage.chatInputText[0] or VehicleStorage.chatInput[0]) then
@@ -4060,7 +4123,7 @@ function functionListeners(onFunctionsStatus)
         if item.enabled and (item.serverOnly and sampGetGamestate() == 3 or not item.serverOnly) and (currentTime - item.lastRun >= item.interval) then
             local ok, result = pcall(item.func)
             if not ok then
-                logToFile(string.format("Error in %s function: %s", item.name, result), "error")
+                logToFile(string.format("Error in %s function: %s", item.name, removeScriptPath(result)), "error")
                 item.errorCount = (item.errorCount or 0) + 1
                 if item.errorCount >= 5 then
                     logToFile(string.format("%s function disabled after repeated errors.", item.name), "error")
@@ -4159,11 +4222,11 @@ local clientCommands = {
             end
     
             if string.len(params) < 1 then
-                if autofind.enable then
+                if autofind.enable[0] then
                     formattedAddChatMessage("You are no longer finding anyone.")
-                    autofind.enable = false
-                    autofind.playerName = ""
-                    autofind.playerId = -1
+                    autofind.enable[0] = false
+                    copy(autofind.playerName, "", sizeof(autofind.playerName))
+                    autofind.playerId[0] = -1
 
                     raceCheckpoints = {}
                 else
@@ -4183,22 +4246,22 @@ local clientCommands = {
                 return
             end
     
-            if playerid == autofind.playerId then
+            if playerid == autofind.playerId[0] then
                 formattedAddChatMessage("You are already finding this player.")
                 return
             end
     
-            autofind.playerId = playerid
-            autofind.playerName = name
-            if autofind.enable then
+            autofind.playerId[0] = playerid
+            copy(autofind.playerName, name, sizeof(autofind.playerName))
+            if autofind.enable[0] then
                 local displayName = name and name:gsub("_", " ") or "N/A"
                 formattedAddChatMessage(string.format("Now finding: {%06x}%s (ID %d).", clr_REALGREEN, displayName, playerid))
-                autofind.location = ""
+                copy(autofind.location, "", sizeof(autofind.location))
                 return
             end
     
-            autofind.enable = true
-            formattedAddChatMessage(string.format("Finding: {%06x}%s (ID %d). {%06x}Type /%s again to toggle off.", clr_REALGREEN, autofind.playerName:gsub("_", " "), autofind.playerId, clr_WHITE, cmd))
+            autofind.enable[0] = true
+            formattedAddChatMessage(string.format("Finding: {%06x}%s (ID %d). {%06x}Type /%s again to toggle off.", clr_REALGREEN, _str(autofind.playerName):gsub("_", " "), autofind.playerId[0], clr_WHITE, cmd))
         end
     },
 	autocap = {
@@ -4330,10 +4393,10 @@ local clientCommands = {
     
             if #vehsForPlayer == 0 then
                 formattedAddChatMessage("Your vehicles are not yet populated! Spawning selected vehicle if valid...")
-                vehicles.spawning = true
+                vehicles.spawning[0] = true
 
                 local possibleIndex = tonumber(params)
-                vehicles.currentIndex = (possibleIndex and possibleIndex > 0) and (possibleIndex - 1) or -1
+                vehicles.currentIndex[0] = (possibleIndex and possibleIndex > 0) and (possibleIndex - 1) or -1
                 sampSendChat("/vst")
                 return
             end
@@ -4352,8 +4415,8 @@ local clientCommands = {
                     for _, vehicleData in ipairs(vehsForPlayer) do
                         if vehicleData.id == serverIndex then
                             foundNumeric = true
-                            vehicles.spawning = true
-                            vehicles.currentIndex = serverIndex
+                            vehicles.spawning[0] = true
+                            vehicles.currentIndex[0] = serverIndex
                             sampSendChat("/vst")
                             break
                         end
@@ -4374,8 +4437,8 @@ local clientCommands = {
                 return
             elseif matchCount == 1 then
                 local matchedVehicle = nameMatches[1]
-                vehicles.spawning = true
-                vehicles.currentIndex = matchedVehicle.id
+                vehicles.spawning[0] = true
+                vehicles.currentIndex[0] = matchedVehicle.id
                 sampSendChat("/vst")
             else
                 formattedAddChatMessage(("Multiple matches for '%s' found:"):format(params))
@@ -4749,7 +4812,7 @@ local clientCommands = {
         desc = "Displays the wanted list in the chat",
         id = 30,
         func = function(cmd)
-            if not Wanted.Enabled[0] or not wanted.lawyer then
+            if not Wanted.Enabled[0] or not wanted.lawyer[0] then
                 sampSendChat("/wanted")
                 return
             end
@@ -5035,7 +5098,7 @@ function registerAutobindCommands()
         if autobindCommands[command] then
             local ok, result = pcall(autobindCommands[command], newParams, command, alias)
             if not ok then
-                formattedAddChatMessage(string.format("Error in command /%s: %s", command, result))
+                formattedAddChatMessage(string.format("Error in command /%s: %s", command, removeScriptPath(result)))
             end
         else
             formattedAddChatMessage(string.format("USAGE: '/%s help' for more information.", alias))
@@ -5068,7 +5131,7 @@ function registerClientCommands()
                 sampRegisterChatCommand(alt, function(params)
                     local ok, result = pcall(command.func, alt, params)
                     if not ok then
-                        logToFile(string.format("Error in alt command /%s: %s", alt, result), "error")
+                        logToFile(string.format("Error in alt command /%s: %s", alt, removeScriptPath(result)), "error")
                     end
                 end)
             end
@@ -5077,7 +5140,7 @@ function registerClientCommands()
         sampRegisterChatCommand(command.cmd, function(params)
             local ok, result = pcall(command.func, command.cmd, params)
             if not ok then
-                logToFile(string.format("Error in command /%s: %s", command.cmd, result), "error")
+                logToFile(string.format("Error in command /%s: %s", command.cmd, removeScriptPath(result)), "error")
             end
         end)
     end
@@ -5162,8 +5225,9 @@ function getKeybindKeys(bind)
 end
 
 local messageHandlers = {
-    {   -- Time Change (Auto Capture)
-        pattern = "^The time is now (%d+):(%d+)%.$", -- The time is now 22:00.
+    {
+        name = "Time Change",
+        pattern = "^The time is now (%d+):(%d+)%.$",
         color = clrRGBA["WHITE"],
         action = function(hour, minute)
             lua_thread.create(function()
@@ -5176,7 +5240,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Welcome to Horizon Roleplay, Firstname Lastname.
+    {
+        name = "Welcome Message",
         pattern = "^Welcome to Horizon Roleplay, (.-)%.$",
         color = clrRGBA["NEWS"],
         action = function(name)
@@ -5201,7 +5266,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- MOTD
+    {
+        name = "MOTD",
         pattern = "^([Family|" .. table.concat(factions.names, "|") .. "|LSFMD].+) MOTD: (.+)",
         color = clrRGBA["YELLOW"],
         action = function(type, motdMsg)
@@ -5210,14 +5276,16 @@ local messageHandlers = {
             return {clrRGBA["DEPTRADIO"], string.format("%s MOTD: %s", type, motdMsg)}
         end
     },
-    {   -- Set Frequency Message
+    {
+        name = "Set Freq Message",
         pattern = "You have set the frequency of your portable radio to (-?%d+) kHz.",
         color = clrRGBA["WHITE"],
         action = function(freq)
             
         end
     },
-    {   -- Radio Message
+    {
+        name = "Radio Message",
         pattern = "%*%* Radio %((%-?%d+) kHz%) %*%* (.-): (.+)",
         color = clrRGBA["PUBLICRADIO_COLOR"],
         action = function(freq, playerName, message)
@@ -5228,7 +5296,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Line 1 Stats
+    {
+        name = "Line 1 Stats",
         pattern = "(.-)%s*-%s*%(Level%:%s*(.-)%)%s*-%s*%(Playing%s*hours%:%s*(.-)%)%s*-%s*%(Gender%:%s*(.-)%)%s*-%s*%(Age%:%s*(.-)%)%s*-%s*%(Phone%s*number%:%s*(.-)%)%s*-%s*%(Warnings%:%s*(.-)%)?$",
         color = clrRGBA["WHITE"],
         action = function(name, level, hours, gender, age, number, warnings)
@@ -5237,7 +5306,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Line 2 Stats
+    {
+        name = "Line 2 Stats",
         pattern = "^%((.-)%)%s*-%s*%(Rank%:%s*(.-)%)%s*-%s*%((.-)%)%s*-%s*%(Job%:%s*(.-)%)%s*-%s*%(Job%s*2:%s*(.-)%)?$",
         color = clrRGBA["FORSTATS"],
         action = function(type, rank, division, job, job2)
@@ -5245,9 +5315,9 @@ local messageHandlers = {
                 local detectPattern = "^Lawyer %[lvl%: (.-)%]$"
                 local lawyerLevel = job:match(detectPattern) or job2:match(detectPattern)
                 if lawyerLevel then
-                    wanted.lawyer = true
+                    wanted.lawyer[0] = true
                 else
-                    wanted.lawyer = false
+                    wanted.lawyer[0] = false
                 end
 
                 local typeName = type:gsub("Faction: ", ""):gsub("Family: ", "")
@@ -5258,7 +5328,7 @@ local messageHandlers = {
                     copy(Settings.mode, "Faction")
                     copy(Faction.type, typeName)
 
-                    wanted.lawyer = true
+                    wanted.lawyer[0] = true
 
                     if typeName == "ARES" then
                         local aresPriceMapping = {
@@ -5304,7 +5374,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Line 3 Stats
+    {
+        name = "Line 3 Stats",
         pattern = "^%(Total%s*wealth%:%s*(.-)%)%s*-%s*%(Cash%:%s*(.-)%)%s*-%s*%(Bank%s*balance%:%s*$(.-)%)%s*-%s*%(Insurance%:%s*(.-)%)%s*-%s*%(Married%s*to%:%s*(.-)%)?$",
         color = clrRGBA["WHITE"],
         action = function(total, cash, bank, insurance, spouse)
@@ -5319,7 +5390,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Line 4 Stats
+    {
+        name = "Line 4 Stats",
         pattern = "^%(Respect%s*points%:%s*(.-)%)%s*-%s*%(Upgrades:%s*(.-)%)%s*-%s*%(Spawn%s*armor%:%s*(.-)%)%s*-%s*%(Health%:%s*(.-)%)%s*-%s*%(Armor%:%s*(.-)%)%s*-%s*%(Radio%:%s*(.-)%)?$",
         color = clrRGBA["FORSTATS"],
         action = function(points, upgrades, spawnarmor, health, armor, freq)
@@ -5328,7 +5400,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Line 5 Stats
+    {
+        name = "Line 5 Stats",
         pattern = "^%(Crimes%:%s*(.-)%)%s*-%s*%(Arrests%:%s*(.-)%)%s*-%s*%(Wanted%s*Level%:%s*(.-)%)%s*-%s*%(Materials%:%s*(.-)%)%s*-%s*%(Pot%:%s*(.-)%)%s*-%s*%(Crack%:%s*(.-)%)%s*-%s*%(Packages%:%s*(.-)%)%s*-%s*%(Crates%:%s*(.-)%)?$",
         color = clrRGBA["WHITE"],
         action = function(crimes, arrests, wantedlevel, materials, pot, crack, packages, crates)
@@ -5337,7 +5410,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Line 6 Stats
+    {
+        name = "Line 6 Stats",
         pattern = "^%(Rope%:%s*(.-)%)%s*-%s*%(Cigars%:%s*(.-)%)%s*-%s*%(Sprunk%:%s*(.-)%)%s*-%s*%(Spray%:%s*(.-)%)%s*-%s*%(Seeds%:%s*(.-)%)%s*-%s*%(Blindfolds%:%s*(.-)%)%s*-%s*%(Ref%s*Tokens%:%s*(.-)%)%s*-%s*%(Donator%:%s*(.-)%)?$",
         color = clrRGBA["FORSTATS"],
         action = function(rope, cigars, sprunk, spray, seeds, blindfolds, tokens, donator)
@@ -5346,7 +5420,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Stats Brackets
+    {
+        name = "Stats Brackets",
         pattern = "^___________________________________________________________________________________________________$",
         color = clrRGBA["NEWS"],
         action = function()
@@ -5355,28 +5430,16 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Muted Message
+    {
+        name = "Muted Message",
         pattern = "^You have been muted automatically for spamming%. Please wait 10 seconds and try again%.$",
         color = clrRGBA["YELLOW"],
         action = function()
             timers.Muted.last = os.clock()
         end
     },
-    {   -- Admin On-Duty
-        pattern = '^You are now on%-duty as admin and have access to all your commands, see /ah.$',
-        color = clrRGBA["YELLOW"],
-        action = function()
-            setSampfuncsGlobalVar("aduty", 1)
-        end
-    },
-    {   -- Admin Off-Duty
-        pattern = '^You are now off%-duty as admin, and only have access to /admins /check /jail /ban /sban /kick /skick /showflags /reports /nrn$',
-        color = clrRGBA["YELLOW"],
-        action = function()
-            setSampfuncsGlobalVar("aduty", 0)
-        end
-    },
-    {   -- ARES Radio
+    {
+        name = "Faction Radio",
         pattern = "^%*%*%s*(.-):%s*(.-)%s*%*%*$",
         color = clrRGBA["TEAM_FBI_COLOR"],
         action = function(header, message)
@@ -5431,7 +5494,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Autocap Disabled
+    {
+        name = "Already Attempting Capture",
         pattern = "^Your gang is already attempting to capture this turf%.$",
         color = clrRGBA["GRAD1"],
         action = function()
@@ -5442,14 +5506,16 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Turf Not Ready
+    {
+        name = "Turf Not Ready",
         pattern = "^This turf is not ready for takeover yet%.$",
         color = clrRGBA["GRAD1"],
         action = function()
             -- Nothing for now.
         end
     },
-    {   -- You are not high rank enough to capture!
+    {
+        name = "Not High Rank Enough",
         pattern = "^You are not high rank enough to capture!$",
         color = clrRGBA["GRAD1"],
         action = function()
@@ -5471,13 +5537,14 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Bodyguard Not Near (Same as other commands not sure what i wanna do yet)
+    {
+        name = "Bodyguard Not Near",
         pattern = "That player isn't near you%.$",
         color = clrRGBA["GREY"],
         action = function()
             if AutoVest.guardFeatures[0] then
-                if bodyguard.received then
-                    bodyguard.received = false
+                if bodyguard.received[0] then
+                    bodyguard.received[0] = false
                     setTimer(1.0, timers.Vest)
                 end
 
@@ -5485,13 +5552,14 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Can't Guard While Aiming
+    {
+        name = "Can't Guard While Aiming",
         pattern = "You can't /guard while aiming%.$",
         color = clrRGBA["GREY"],
         action = function()
             if AutoVest.guardFeatures[0] then
-                if bodyguard.received then
-                    bodyguard.received = false
+                if bodyguard.received[0] then
+                    bodyguard.received[0] = false
                     setTimer(1.0, timers.Vest)
 
                     return {clrRGBA["GREY"], "You can't /guard while aiming."}
@@ -5499,13 +5567,14 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Must Wait Before Selling Vest
+    {
+        name = "Must Wait Before Selling Vest",
         pattern = "You must wait (%d+) seconds? before selling another vest%.?",
         color = clrRGBA["GREY"],
         action = function(cooldown)
             if AutoVest.guardFeatures[0] then
                 cooldown = tonumber(cooldown)
-                bodyguard.received = false
+                bodyguard.received[0] = false
                 setTimer(cooldown + 0.5, timers.Vest)
 
                 if cooldown > 1 then
@@ -5515,86 +5584,89 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Offered Protection
+    {
+        name = "Offered Protection",
         pattern = "%* You offered protection to (.+) for %$([%d,]+)%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function(nickname, price)
             if AutoVest.guardFeatures[0] then
-                bodyguard.playerName = nickname:gsub("%s+", "_")
-                bodyguard.playerId = sampGetPlayerIdByNickname(bodyguard.playerName)
+                copy(bodyguard.playerName, nickname:gsub("%s+", "_"), sizeof(bodyguard.playerName))
+                bodyguard.playerId[0] = sampGetPlayerIdByNickname(_str(bodyguard.playerName))
 
-                -- Remove commas from the price string
                 local cleanPrice = price:gsub(",", "")
-                bodyguard.price = tonumber(cleanPrice)
+                bodyguard.price[0] = tonumber(cleanPrice)
 
-                if bodyguard.received then
-                    bodyguard.received = false
+                if bodyguard.received[0] then
+                    bodyguard.received[0] = false
                     timers.Vest.last = os.clock()
                 end
 
-                if bodyguard.playerName ~= "" and bodyguard.playerId ~= -1 then
-                    return {clrRGBA["LIGHTBLUE"], string.format("* You offered protection to %s (%d) for $%s.", nickname, bodyguard.playerId, price)}
+                if _str(bodyguard.playerName) ~= "" and bodyguard.playerId[0] ~= -1 then
+                    return {clrRGBA["LIGHTBLUE"], string.format("* You offered protection to %s (%d) for $%s.", nickname, bodyguard.playerId[0], price)}
                 end
             end
         end
     },
-    {   -- Not a Bodyguard
+    {
+        name = "Not a Bodyguard",
         pattern = "You are not a bodyguard%.$",
         color = clrRGBA["GREY"],
         action = function()
-            if AutoVest.guardFeatures[0] and bodyguard.enable then
-                bodyguard.enable = false
-                bodyguard.playerName = ""
-                bodyguard.playerId = -1
-                bodyguard.received = false
+            if AutoVest.guardFeatures[0] and bodyguard.enable[0] then
+                bodyguard.enable[0] = false
+                copy(bodyguard.playerName, "", sizeof(bodyguard.playerName))
+                bodyguard.playerId[0] = -1
+                bodyguard.received[0] = false
 
                 return {clrRGBA["GREY"], "You are not a bodyguard, temporarily disabling autovest until you are a bodyguard again."}
             end
         end
     },
-    {   -- Now a Bodyguard
+    {
+        name = "Now a Bodyguard",
         pattern = "%* You are now a Bodyguard, type %/help to see your new commands%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function()
-            if AutoVest.guardFeatures[0] and not bodyguard.enable then
-                bodyguard.enable = true
-                bodyguard.received = false
+            if AutoVest.guardFeatures[0] and not bodyguard.enable[0] then
+                bodyguard.enable[0] = true
+                bodyguard.received[0] = false
 
                 return {clrRGBA["LIGHTBLUE"], "You are now a bodyguard, enabling autovest."}
             end
         end
     },
-    {   -- Accept Vest
+    {
+        name = "Not near accepter",
         pattern = "You are not near the person offering you guard!",
         color = clrRGBA["GRAD2"],
         action = function()
             if AutoVest.acceptFeatures[0] then
-                if accepter.received and accepter.playerName ~= "" and accepter.playerId ~= -1 then
+                if accepter.received[0] and _str(accepter.playerName) ~= "" and accepter.playerId[0] ~= -1 then
                     if accepter.enable[0] then
-                        accepter.received = false
+                        accepter.received[0] = false
                     end
 
-                    return {clrRGBA["GRAD2"], string.format("You are not close enough to %s (%d).", accepter.playerName:gsub("_", " "), accepter.playerId)}
+                    return {clrRGBA["GRAD2"], string.format("You are not close enough to %s (%d).", _str(accepter.playerName):gsub("_", " "), accepter.playerId[0])}
                 end
             end
         end
     },
-    {   -- Protection Offer
+    {
+        name = "Protection Offer",
         pattern = "^%* Bodyguard (.+) wants to protect you for %$([%d,]+)%, type %/accept bodyguard to accept%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function(nickname, price)
             if AutoVest.acceptFeatures[0] then
-                accepter.playerName = nickname:gsub("%s+", "_")
-                accepter.playerId = sampGetPlayerIdByNickname(accepter.playerName)
+                copy(accepter.playerName, nickname:gsub("%s+", "_"), sizeof(accepter.playerName))
+                accepter.playerId[0] = sampGetPlayerIdByNickname(_str(accepter.playerName))
                 
-                -- Remove commas from the price string
                 local cleanPrice = price:gsub(",", "")
-                accepter.price = tonumber(cleanPrice)
+                accepter.price[0] = tonumber(cleanPrice)
 
                 accepter.thread = lua_thread.create(function()
                     wait(0)
-                    if accepter.price ~= 200 then
-                        accepter.received = true
+                    if accepter.price[0] ~= 200 then
+                        accepter.received[0] = true
                         accepter.thread = nil
                         return
                     end
@@ -5604,64 +5676,68 @@ local messageHandlers = {
                         wait(1000)
                     end
 
-                    accepter.received = true
+                    accepter.received[0] = true
                     accepter.thread = nil
                 end)
 
-                if accepter.playerName ~= "" and accepter.playerId ~= -1 then
+                if _str(accepter.playerName) ~= "" and accepter.playerId[0] ~= -1 then
                     local accept = Keybinds.Accept
                     local acceptType = accept.Toggle[0] and string.format("press %s to accept", getKeybindKeys("Accept")) or "type /accept bodyguard to accept"
-                    return {clrRGBA["LIGHTBLUE"], string.format("* %s (%d) wants to protect you for $%s, %s.", nickname, accepter.playerId, price, acceptType)}
+                    return {clrRGBA["LIGHTBLUE"], string.format("* %s (%d) wants to protect you for $%s, %s.", nickname, accepter.playerId[0], price, acceptType)}
                 end
             end
         end
     },
-    {   -- You Accepted Protection
+    {
+        name = "You Accepted Protection",
         pattern = "^%* You accepted the protection for %$(%d+) from (.+)%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function(price, nickname)
             if AutoVest.acceptFeatures[0] then
-                local playerId = accepter.playerId
+                local playerId = accepter.playerId[0]
 
-                if accepter.thread and accepter.enable then
+                if accepter.thread and accepter.enable[0] then
                     accepter.thread:terminate()
                     accepter.thread = nil
                 end
 
-                accepter.playerName = ""
-                accepter.playerId = -1
-                accepter.received = false
-                accepter.price = 0
+                copy(accepter.playerName, "", sizeof(accepter.playerName))
+                accepter.playerId[0] = -1
+                accepter.received[0] = false
+                accepter.price[0] = 0
                 return {clrRGBA["LIGHTBLUE"], string.format("* You accepted the protection for $%d from %s (%d).", price, nickname, playerId)}
             end
         end
     },
-    {   -- They Accepted Protection
+    {
+        name = "They Accepted Protection",
         pattern = "%* (.+) accepted your protection, and the %$(%d+) was added to your money.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function(nickname, price)
             if AutoVest.acceptFeatures[0] then
-                local playerId = bodyguard.playerId
+                local playerId = bodyguard.playerId[0]
                     
-                bodyguard.playerName = ""
-                bodyguard.playerId = -1
-                bodyguard.received = false
+                copy(bodyguard.playerName, "", sizeof(bodyguard.playerName))
+                bodyguard.playerId[0] = -1
+                bodyguard.received[0] = false
                 return {clrRGBA["LIGHTBLUE"], string.format("* %s (%d) accepted your protection, and the $%d was added to your money.", nickname, playerId, price)}
             end
         end
     },
-    {   -- Can't Afford Protection
+    {
+        name = "Can't Afford Protection",
         pattern = "You can't afford the Protection!",
         color = clrRGBA["GREY"],
         action = function()
             if AutoVest.acceptFeatures[0] then
-                accepter.received = false
+                accepter.received[0] = false
 
                 return {clrRGBA["GREY"], "You can't afford the protection!"}
             end
         end
     },
-    {   -- Can't Use Locker Recently Shot
+    {
+        name = "Can't Use Locker Recently Shot",
         pattern = "You can't use your lockers if you were recently shot.",
         color = clrRGBA["WHITE"],
         action = function()
@@ -5678,7 +5754,8 @@ local messageHandlers = {
             return false
         end
     },
-    {   -- Heal Timer Extended
+    {
+        name = "Heal Timer Extended",
         pattern = "^You can't heal if you were recently shot, except within points, events, minigames, and paintball%.$",
         color = clrRGBA["WHITE"],
         action = function()
@@ -5687,7 +5764,8 @@ local messageHandlers = {
             return false
         end
     },
-    {   -- Not Diamond Donator
+    {
+        name = "Not Diamond Donator",
         pattern = "^You are not a Diamond Donator%!",
         color = clrRGBA["GREY"],
         action = function()
@@ -5695,7 +5773,8 @@ local messageHandlers = {
             timers.Vest.timer = setDonorGuardTime(AutoVest.donor[0])
         end
     },
-    {   -- Not Sapphire or Diamond Donator
+    {
+        name = "Not Sapphire or Diamond Donator",
         pattern = "^You are not a Sapphire or Diamond Donator%!",
         color = clrRGBA["GREY"],
         action = function()
@@ -5705,7 +5784,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Not at Black Market
+    {
+        name = "Not at Black Market",
         pattern = "^%s*You are not at the black market%!",
         color = clrRGBA["GRAD2"],
         action = function()
@@ -5715,7 +5795,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Already Searched for Someone
+    {
+        name = "Already Searched for Someone",
         pattern = "^You have already searched for someone %- wait a little%.$",
         color = clrRGBA["GREY"],
         action = function()
@@ -5723,16 +5804,17 @@ local messageHandlers = {
                 return
             end
 
-            if autofind.enable then
-                autofind.received = false
-                if autofind.counter > 0 then
-                    autofind.counter = 0
+            if autofind.enable[0] then
+                autofind.received[0] = false
+                if autofind.counter[0] > 0 then
+                    autofind.counter[0] = 0
                 end
                 setTimer(5.0, timers.Find)
             end
         end
     },
-    {   -- Can't Find Person Hidden in Turf
+    {
+        name = "Can't Find Person Hidden in Turf",
         pattern = "^You can't find that person as they're hidden in one of their turfs%.$",
         color = clrRGBA["GREY"],
         action = function()
@@ -5740,18 +5822,19 @@ local messageHandlers = {
                 return
             end
 
-            if autofind.enable and autofind.playerName ~= "" and autofind.playerId ~= -1 then
-                autofind.received = false
-                if autofind.counter > 0 then
-                    autofind.counter = 0
+            if autofind.enable[0] and _str(autofind.playerName) ~= "" and autofind.playerId[0] ~= -1 then
+                autofind.received[0] = false
+                if autofind.counter[0] > 0 then
+                    autofind.counter[0] = 0
                 end
-                formattedAddChatMessage(string.format("%s (ID: %d) is hidden in a turf. Autofind will try again in 5 seconds.", autofind.playerName:gsub("_", " "), autofind.playerId))
+                formattedAddChatMessage(string.format("%s (ID: %d) is hidden in a turf. Autofind will try again in 5 seconds.", _str(autofind.playerName):gsub("_", " "), autofind.playerId[0]))
                 setTimer(5.0, timers.Find)
                 return false
             end
         end
     },
-    {   -- Not a Detective
+    {
+        name = "Not a Detective",
         pattern = "^You are not a detective%.$",
         color = clrRGBA["GREY"],
         action = function()
@@ -5759,12 +5842,12 @@ local messageHandlers = {
                 return
             end
 
-            if autofind.enable then
-                autofind.received = false
-                if autofind.counter > 0 then
-                    autofind.counter = 0
+            if autofind.enable[0] then
+                autofind.received[0] = false
+                if autofind.counter[0] > 0 then
+                    autofind.counter[0] = 0
                 end
-                autofind.enable = false
+                autofind.enable[0] = false
 
                 raceCheckpoints = {}
                 formattedAddChatMessage("You are no longer finding anyone because you are not a detective.")
@@ -5772,7 +5855,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Now a Detective
+    {
+        name = "Now a Detective",
         pattern = "^%* You are now a Detective, type %/help to see your new commands%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function()
@@ -5780,19 +5864,20 @@ local messageHandlers = {
                 return
             end
 
-            if autofind.playerName ~= "" and autofind.playerId ~= -1 then
-                autofind.received = false
-                if autofind.counter > 0 then
-                    autofind.counter = 0
+            if _str(autofind.playerName) ~= "" and autofind.playerId[0] ~= -1 then
+                autofind.received[0] = false
+                if autofind.counter[0] > 0 then
+                    autofind.counter[0] = 0
                 end
-                autofind.enable = true
+                autofind.enable[0] = true
                 setTimer(0.1, timers.Find)
-                formattedAddChatMessage(string.format("You are now a detective and re-enabling autofind on %s (ID: %d).", autofind.playerName:gsub("_", " "), autofind.playerId))
+                formattedAddChatMessage(string.format("You are now a detective and re-enabling autofind on %s (ID: %d).", _str(autofind.playerName):gsub("_", " "), autofind.playerId[0]))
                 return false
             end
         end
     },
-    {   -- Unable to Find Person
+    {
+        name = "Unable to Find Person",
         pattern = "^You are unable to find this person%.$",
         color = clrRGBA["GREY"],
         action = function()
@@ -5800,14 +5885,14 @@ local messageHandlers = {
                 return
             end
 
-            if autofind.enable then
-                autofind.received = false
-                autofind.counter = autofind.counter + 1
-                if autofind.counter >= 5 then
-                    autofind.enable = false
-                    autofind.playerId = -1
-                    autofind.playerName = ""
-                    autofind.counter = 0
+            if autofind.enable[0] then
+                autofind.received[0] = false
+                autofind.counter[0] = autofind.counter[0] + 1
+                if autofind.counter[0] >= 5 then
+                    autofind.enable[0] = false
+                    autofind.playerId[0] = -1
+                    copy(autofind.playerName, "", sizeof(autofind.playerName))
+                    autofind.counter[0] = 0
 
                     raceCheckpoints = {}
                     formattedAddChatMessage("You are no longer finding anyone because you are unable to find this person.")
@@ -5817,7 +5902,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Cross Devil has been last seen at <optional location>.
+    {
+        name = "Last Seen Location",
         pattern = "^(.+) has been last seen at%s*(.-)%.$",
         color = clrRGBA["GRAD2"],
         action = function(nickname, location)
@@ -5827,18 +5913,19 @@ local messageHandlers = {
 
             local cleanLocation = location:match("^%s*(.-)%s*$") or ""
 
-            if autofind.enable then
+            if autofind.enable[0] then
                 timers.Find.last = os.clock()
-                autofind.received = false
-                if autofind.playerName:gsub("_", " "):match(nickname) then
-                    autofind.location = cleanLocation
+                autofind.received[0] = false
+                if _str(autofind.playerName):gsub("_", " "):match(nickname) then
+                    copy(autofind.location, cleanLocation, sizeof(autofind.location))
                 end
 
-                return {clrRGBA["GRAD2"], string.format("%s (%d) has been last seen %s.", nickname, autofind.playerId, (cleanLocation == "" and "out of the map or no location was provided" or string.format("at {%06x}%s", clr_YELLOW, cleanLocation)))}
+                return {clrRGBA["GRAD2"], string.format("%s (%d) has been last seen %s.", nickname, autofind.playerId[0], (cleanLocation == "" and "out of the map or no location was provided" or string.format("at {%06x}%s", clr_YELLOW, cleanLocation)))}
             end
         end
     },
-    {   -- SMS: I need the where-abouts of Player Name, Sender: Player Name (Phone Number)
+    {
+        name = "Need whereabouts",
         pattern = "^SMS: I need the where%-abouts of ([^,]+), Sender: ([^%(]+)%((%d+)%)$",
         color = clrRGBA["YELLOW"],
         action = function(nickname, sender, phonenumber)
@@ -5846,45 +5933,50 @@ local messageHandlers = {
                 return
             end
 
-            if autofind.enable then
+            if autofind.enable[0] then
                 timers.Find.last = os.clock()
-                autofind.received = false
+                autofind.received[0] = false
             end
         end
     },
-    {   -- Your backup request has been cleared.
+    {
+        name = "Backup request cleared",
         pattern = "^Your backup request has been cleared%.$",
         color = clrRGBA["GRAD2"],
         action = function()
-            backup.enable = false
+            backup.enable[0] = false
             return {clrRGBA["GRAD2"], "Your backup request has been cleared."}
         end
     },
-    {   -- You already have an active backup request!
+    {
+        name = "Backup request already active",
         pattern = "^You already have an active backup request!$",
         color = clrRGBA["GREY"],
         action = function()
-            backup.enable = true
+            backup.enable[0] = true
             return {clrRGBA["GRAD2"], "You already have an active backup request!"}
         end
     },
-    {   -- You don't have an active backup request!
+    {
+        name = "Backup request not active",
         pattern = "^You don't have an active backup request!$",
         color = clrRGBA["GRAD2"],
         action = function()
-            backup.enable = false
+            backup.enable[0] = false
             return {clrRGBA["GRAD2"], "You don't have an active backup request!"}
         end
     },
-    {   -- Your backup request has been cleared automatically.
+    {
+        name = "Backup request cleared automatically",
         pattern = "^Your backup request has been cleared automatically.$",
         color = clrRGBA["GRAD2"],
         action = function()
-            backup.enable = false
+            backup.enable[0] = false
             return {clrRGBA["GRAD2"], "Your backup request has been cleared automatically."}
         end
     },
-    {   -- Requesting immediate backup
+    {
+        name = "Requesting immediate backup",
         pattern = "^(.+) is requesting immediate backup at%s*(.-)%.$",
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(nickname, location)
@@ -5894,33 +5986,36 @@ local messageHandlers = {
             if playerId and cleanLocation then
                 local _, localPlayerId = sampGetPlayerIdByCharHandle(ped)
                 if localPlayerId == playerId then
-                    backup.enable = true
+                    backup.enable[0] = true
                 else
-                    backup.playerName = nickname
-                    backup.playerId = playerId
-                    backup.location = location
+                    copy(backup.playerName, nickname, sizeof(backup.playerName))
+                    backup.playerId[0] = playerId
+                    copy(backup.location, location, sizeof(backup.location))
                 end
                 return {clrRGBA["WHITE"], string.format("{%06x}%s (%d) {%06x}is requesting immediate backup %s.", colors.changeAlpha(playerColor, 0), nickname, playerId, clr_GREY, (cleanLocation == "" and "out of the map or no location was provided" or string.format("at {%06x}%s", clr_YELLOW, cleanLocation)))}
             end
         end
     },
-    {   -- You have cleared your beacon.
+    {
+        name = "You have cleared your beacon",
         pattern = "^You have cleared your beacon.$",
         color = clrRGBA["GRAD2"],
         action = function()
-            backup.enable = false
+            backup.enable[0] = false
             return {clrRGBA["GRAD2"], "You have cleared your beacon."}
         end
     },
-    {   -- Your beacon has been cleared automatically.
+    {
+        name = "Beacon cleared automatically",
         pattern = "^Your beacon has been cleared automatically.$",
         color = clrRGBA["GRAD2"],
         action = function()
-            backup.enable = false
+            backup.enable[0] = false
             return {clrRGBA["GRAD2"], "Your beacon has been cleared automatically."}
         end
     },
-    {   -- Requesting help
+    {
+        name = "Requesting help",
         pattern = "^(.+) is requesting help at (.+).$",
         color = clrRGBA["YELLOW"],
         action = function(nickname, location)
@@ -5928,17 +6023,18 @@ local messageHandlers = {
             if playerId and location then
                 local _, localPlayerId = sampGetPlayerIdByCharHandle(ped)
                 if localPlayerId == playerId then
-                    backup.enable = true
+                    backup.enable[0] = true
                 else
-                    backup.playerName = nickname
-                    backup.playerId = playerId
-                    backup.location = location
+                    copy(backup.playerName, nickname, sizeof(backup.playerName))
+                    backup.playerId[0] = playerId
+                    copy(backup.location, location, sizeof(backup.location))
                 end
                 return {clrRGBA["YELLOW"], string.format("%s (%d) is requesting help at %s.", nickname, playerId, location)}
             end
         end
     },
-    {   -- Accept Repair
+    {
+        name = "Offered Repair",
         pattern = "^%* Car Mechanic (.+) wants to repair your car for %$1, %(type %/accept repair%) to accept%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function()
@@ -5950,12 +6046,13 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Auto Badge (ARES)
+    {
+        name = "Insurance Bill",
         pattern = "^Your hospital bill [comes to %%$%%d+%%%. Have a nice day%!$|was paid for by your faction insurance%.$]",
         color = clrRGBA["TEAM_MED_COLOR"],
         action = function()
-            if backup.enable then
-                backup.enable = false
+            if backup.enable[0] then
+                backup.enable[0] = false
             end
 
             if Faction.autoBadge[0] and not checkMuted() and not checkAdminDuty() then
@@ -5968,59 +6065,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Help Command Additions
-        pattern = "^%*%*%* OTHER %*%*%* /cellphonehelp /carhelp /househelp /toyhelp /renthelp /jobhelp /leaderhelp /animhelp /fishhelp /insurehelp /businesshelp /bankhelp",
-        color = clrRGBA["WHITE"],
-        action = function()
-            lua_thread.create(function()
-                wait(0)
-                local cmds = clientCommands
-                
-                local allCommands = {}
-                for cmdName, cmdData in pairs(cmds) do
-                    if cmdData.cmd then
-                        table.insert(allCommands, cmdData.cmd)
-                    end
-                end
-                
-                table.insert(allCommands, 1, shortName)
-                table.insert(allCommands, 2, shortName .. " help")
-                
-                local maxMessageLength = 128
-                local prefixFormat = "*** AUTOBIND *** "
-                
-                local messages = {}
-                local currentMessage = {}
-                local currentLength = 0
-                
-                for _, cmd in ipairs(allCommands) do
-                    local cmdWithSlash = "/" .. cmd
-                    local cmdLength = string.len(cmdWithSlash) + 1
-                    if currentLength + cmdLength > maxMessageLength - string.len(prefixFormat) then
-                        if #currentMessage > 0 then
-                            table.insert(messages, currentMessage)
-                            currentMessage = {}
-                            currentLength = 0
-                        end
-                    end
-                    
-                    table.insert(currentMessage, cmdWithSlash)
-                    currentLength = currentLength + cmdLength
-                end
-                
-                if #currentMessage > 0 then
-                    table.insert(messages, currentMessage)
-                end
-                
-                local totalMessages = #messages
-                for i, msgCommands in ipairs(messages) do
-                    local message = prefixFormat .. table.concat(msgCommands, " ")
-                    sampAddChatMessage(message, clr_WHITE)
-                end
-            end)
-        end
-    },
-    {   -- * (.+) opens a can of sprunk.
+    {
+        name = "Sprunk Opened",
         pattern = "^%* (.+) opens a can of sprunk.$",
         color = clrRGBA["PURPLE"],
         action = function(nickname)
@@ -6028,7 +6074,8 @@ local messageHandlers = {
             return {clrRGBA["PURPLE"], string.format("%s opens a can of sprunk.", nickname)}
         end
     },
-    {   -- Dropped Sprunk
+    {
+        name = "Dropped Sprunk",
         pattern = "^(.+) drops their sprunk onto the floor.$",
         color = clrRGBA["PURPLE"],
         action = function(nickname)
@@ -6036,7 +6083,8 @@ local messageHandlers = {
             return {clrRGBA["PURPLE"], string.format("%s drops their sprunk onto the floor.", nickname)}
         end
     },
-    {   -- You already have full health.
+    {
+        name = "Full Health",
         pattern = "^You already have full health.$",
         color = clrRGBA["GREY"],
         action = function()
@@ -6045,7 +6093,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- "You have stored your (.-)%. The vehicle has been (.-)%."
+    {
+        name = "Vehicle Stored",
         pattern = "You have stored your (.-)%. The vehicle has been despawned%.",
         color = clrRGBA["WHITE"],
         action = function(vehName)
@@ -6053,7 +6102,8 @@ local messageHandlers = {
             return {clrRGBA["WHITE"], string.format("* You have stored your %s. The vehicle has been despawned.", vehName)}
         end
     },
-    {   -- "You have taken your (.-) out of storage%. The vehicle has been (.-) at the last parking location%."
+    {
+        name = "Vehicle Spawned",
         pattern = "You have taken your (.-) out of storage%. The vehicle has been spawned at the last parking location%.",
         color = clrRGBA["WHITE"],
         action = function(vehName)
@@ -6061,7 +6111,8 @@ local messageHandlers = {
             return {clrRGBA["WHITE"], string.format("* You have taken your %s out of storage. The vehicle has been spawned at the last parking location.", vehName)}
         end
     },
-    {   -- Your (.-) has been sent to the location at which you last parked it.
+    {
+        name = "Vehicle Respawned",
         pattern = "Your (.-) has been sent to the location at which you last parked it%.$",
         color = clrRGBA["GRAD1"],
         action = function(vehName)
@@ -6069,7 +6120,8 @@ local messageHandlers = {
             return {clrRGBA["GRAD1"], string.format("* Your %s has been sent to the location at which you last parked it.", vehName)}
         end
     },
-    {   -- You cannot store this vehicle as someone is currently occupying it.
+    {
+        name = "Vehicle Occupied",
         pattern = "You can not store this vehicle as someone is currently occupying it%.$",
         color = clrRGBA["GREY"],
         action = function()
@@ -6077,7 +6129,8 @@ local messageHandlers = {
             return {clrRGBA["GREY"], "* You cannot store this vehicle as someone is currently occupying it."}
         end
     },
-    {   -- This vehicle is too damaged to be stored.
+    {
+        name = "Vehicle Damaged",
         pattern = "This vehicle is too damaged to be stored%.$",
         color = clrRGBA["GREY"],
         action = function()
@@ -6085,7 +6138,8 @@ local messageHandlers = {
             return {clrRGBA["GREY"], "* This vehicle is too damaged to be stored."}
         end
     },
-    {   -- You can't spawn a disabled vehicle. It is disabled due to your Donator level (vehicle restrictions).
+    {
+        name = "Vehicle Disabled",
         pattern = "^You can't spawn a disabled vehicle. It is disabled due to your Donator level %(vehicle restrictions%)%.$",
         color = clrRGBA["WHITE"],
         action = function()
@@ -6093,7 +6147,8 @@ local messageHandlers = {
             return {clrRGBA["WHITE"], "* You can't spawn a disabled vehicle. It is disabled due to your Donator level (vehicle restrictions)."}
         end
     },
-    {   -- You can't spawn an impounded vehicle. If you wish to reclaim it, do so at the DMV in Dillimore.
+    {
+        name = "Vehicle Impounded",
         pattern = "^You can't spawn an impounded vehicle. If you wish to reclaim it, do so at the DMV in Dillimore%.$",
         color = clrRGBA["WHITE"],
         action = function()
@@ -6101,7 +6156,8 @@ local messageHandlers = {
             return {clrRGBA["WHITE"], "* You can't spawn an impounded vehicle. If you wish to reclaim it, do so at the DMV in Dillimore."}
         end
     },
-    {   -- You have failed to pick the lock!
+    {
+        name = "Picklock Failed",
         pattern = "^You have failed to pick the lock%!$",
         color = clrRGBA["WHITE"],
         action = function()
@@ -6113,7 +6169,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- You have successfully picked the lock of this vehicle.
+    {
+        name = "Picklock Success",
         pattern = "^You have successfully picked the lock of this vehicle%.$",
         color = clrRGBA["WHITE"],
         action = function()
@@ -6127,18 +6184,20 @@ local messageHandlers = {
             end
         end
     },
-    {   -- * You have now started farming. You must load up this vehicle with the harvest.
+    {
+        name = "Farm Started",
         pattern = "^%* You have now started farming%. You must load up this vehicle with the harvest%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function()
             if Settings.autoFarm[0] then
-                farmer.farming = true
+                farmer.farming[0] = true
             else
                 sampShowDialog(dialogIds.farmer.id2, string.format("{%06x}%s{%06x} - Auto Farming", clr_GREY, shortName:upper(), clr_WHITE), "Do you want to enable auto farming?\nThis will automatically type /farm and /harvest for you.", "Close", "Enable", 0)
             end
         end
     },
-    {   -- * You received $225 for delivering the harvest.
+    {
+        name = "Farm Harvested",
         pattern = "^%* You received (.-) for delivering the harvest%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function(amount)
@@ -6146,14 +6205,15 @@ local messageHandlers = {
                 lua_thread.create(function()
                     wait(0)
 
-                    farmer.farming = false
+                    farmer.farming[0] = false
                     sampSendChat("/farm")
-                    farmer.harvestingCount = 0
+                    farmer.harvestingCount[0] = 0
                 end)
             end
         end
     },
-    {   -- * You harvested X out of the 8 needed crops. Type /harvest to harvest some more crops.
+    {
+        name = "Farm Harvested",
         pattern = "^%* You harvested (.-) out of the 8 needed crops%. Type /harvest to harvest some more crops%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function(cropsHarvested)
@@ -6161,12 +6221,13 @@ local messageHandlers = {
                 lua_thread.create(function()
                     wait(0)
                     sampSendChat("/harvest")
-                    farmer.harvestingCount = cropsHarvested
+                    farmer.harvestingCount[0] = cropsHarvested
                 end)
             end
         end
     },
-    {   -- * You harvested 8 out of the 8 needed crops. Get inside your truck.
+    {
+        name = "Farm Harvested Full",
         pattern = "^%* You harvested 8 out of the 8 needed crops%. Get inside your truck%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function()
@@ -6177,8 +6238,8 @@ local messageHandlers = {
                     setGameKeyState(key, 255)
                     wait(0)
                     setGameKeyState(key, 0)
-                    farmer.harvesting = false
-                    farmer.harvestingCount = 8
+                    farmer.harvesting[0] = false
+                    farmer.harvestingCount[0] = 8
                     if sampGetCurrentDialogId() == dialogIds.farmer.id then
                         sampCloseCurrentDialogWithButton(1)
                     end
@@ -6186,7 +6247,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- * You have arrived at your designated farming spot. Type /harvest to harvest some crops.
+    {
+        name = "Farm Arrived",
         pattern = "^%* You have arrived at your designated farming spot%. Type /harvest to harvest some crops%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function()
@@ -6194,8 +6256,8 @@ local messageHandlers = {
                 lua_thread.create(function()
                     wait(0)
 
-                    if not farmer.farming then
-                        farmer.farming = true
+                    if not farmer.farming[0] then
+                        farmer.farming[0] = true
                     end
                     createFarmerDialog()
                     while isCharInAnyCar(ped) do
@@ -6210,7 +6272,7 @@ local messageHandlers = {
                             setGameKeyState(gkeys.vehicle.EXITVEHICLE, 0)
                         end
                     end
-                    farmer.harvesting = true
+                    farmer.harvesting[0] = true
                     wait(500)
                     if isCharOnFoot(ped) then
                         sampSendChat("/harvest")
@@ -6219,25 +6281,28 @@ local messageHandlers = {
             end
         end
     },
-    {   -- All current checkpoints, trackers and accepted fares have been reset.
+    {
+        name = "Checkpoints Reset",
         pattern = "^All current checkpoints, trackers and accepted fares have been reset%.$",
         color = clrRGBA["WHITE"],
         action = function()
-            if farmer.farming then
-                farmer.farming = false
-                farmer.harvesting = false
-                farmer.harvestingCount = 0
+            if farmer.farming[0] then
+                farmer.farming[0] = false
+                farmer.harvesting[0] = false
+                farmer.harvestingCount[0] = 0
             end
         end
     },
-    {   -- * You sold your (.+) to (.+) for %$([%d,]+)%.$
+    {
+        name = "Vehicle Sold",
         pattern = "^%* You sold your (.+) to (.+) for %$([%d,]+)%.$",
         color = clrRGBA["WHITE"],
         action = function(vehicle, buyer, price)
             debugMessage(string.format("You sold your %s to %s for $%s.", vehicle, buyer, price), false, true)
         end
     },
-    {   -- DIAMOND DONATOR: You have purchased an? (.-) for %$([%d,]+)%.
+    {
+        name = "Donator Purchase",
         pattern = "^DIAMOND DONATOR: You have purchased an? (.-) for %$([%d,]+)%.$",
         color = clrRGBA["BLUE"],
         action = function(item, price)
@@ -6246,7 +6311,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- DIAMOND DONATOR: You have purchased full health and armor for %$350%.
+    {
+        name = "Donator Purchase (HP/Armor)",
         pattern = "^DIAMOND DONATOR: You have purchased full health and armor for %$350%.$",
         color = clrRGBA["BLUE"],
         action = function()
@@ -6255,7 +6321,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- You have purchased an? (.+) for %$([%d,]+)%.$
+    {
+        name = "Faction Purchase",
         pattern = "^You have purchased an? (.-) for %$([%d,]+)%.$",
         color = clrRGBA["WHITE"],
         action = function(item, price)
@@ -6264,7 +6331,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- HQ: All units APB - Reporter: Player Name
+    {
+        name = "Faction APB",
         pattern = "^HQ:%s*All%s*units%s*APB%s*-%s*Reporter:%s*%{%x+%}(.-)$",
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(reporter)
@@ -6274,7 +6342,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- HQ: Suspect: Player Name - Crime: Crime
+    {
+        name = "Faction APB (Suspect)",
         pattern = "^HQ:%s*Suspect:%s*%{%x+%}(.-)%{%x+%}%s*-%s*Crime:%s*%{%x+%}(.-)$",
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(suspect, crime)
@@ -6294,7 +6363,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- HQ: (.-) has returned to town and still has %d+ outstanding charge[s]?%.$
+    {
+        name = "Faction APB (Return)",
         pattern = "^HQ:%s*(.-)%s*has%s*returned%s*to%s*town%s*and%s*still%s*has%s*(%d+)%s*outstanding%s*charge[s]?%.$",
         color = clrRGBA["DEPTRADIO"],
         action = function(name, charges)
@@ -6303,7 +6373,8 @@ local messageHandlers = {
             updateWantedList("returned", "set", name, id, charges)
         end
     },
-    {   -- HQ: (.-) has been reported for a robbery on a (.-) in (.-)%.$
+    {
+        name = "Faction APB (Robbery)",
         pattern = "^HQ:%s*(.-)%s*has been reported for a robbery on a%s*(.-)%s*in%s*(.-)%.$",
         color = clrRGBA["DEPTRADIO"],
         action = function(name, store, location)
@@ -6311,7 +6382,8 @@ local messageHandlers = {
             updateWantedList("robbery", "add", name, id, 1)
         end
     },
-    {   -- HQ: All units, officer Wajahat Bukhari has completed their assignment.
+    {
+        name = "Completed Assignment",
         pattern = "^HQ:%s*All%s*units,%s*officer%s*(.-)%s*has completed their assignment%.$",
         color = clrRGBA["ARRESTED"],
         action = function(name)
@@ -6321,7 +6393,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- HQ: Greg Ross has been processed, was arrested.
+    {
+        name = "Arrested",
         pattern = "^HQ:%s*(.-)%s*has been processed, was arrested%.$",
         color = clrRGBA["ARRESTED"],
         action = function(suspect)
@@ -6341,19 +6414,21 @@ local messageHandlers = {
             end
         end
     },
-    {   -- * LEO (.-) has cleared (.+)'s records and outstanding charges%.$
+    {
+        name = "Cleared Records",
         pattern = "^%*%s*LEO%s*(.+)%s*has%s*cleared%s*(.+)'s%s*records%s*and%s*outstanding%s*charges%.$",
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(name, suspect)
             checkWantedList("cleared", suspect, nil)
         end
     },
-    {   -- Beginning of wanted list
+    {
+        name = "Wanted List",
         pattern = "^__________WANTED LIST__________$",
         color = clrRGBA["ORANGE"],
         action = function()
-            if not wanted.listReceived then
-                wanted.listReceived = true
+            if not wanted.listReceived[0] then
+                wanted.listReceived[0] = true
             end
 
             checkWantedList("update", nil, nil)
@@ -6364,7 +6439,8 @@ local messageHandlers = {
             return false
         end
     },
-    {   -- No current wanted suspects.
+    {
+        name = "No Current Suspects",
         pattern = "^No current wanted suspects%.$",
         color = clrRGBA["WHITE"],
         action = function()
@@ -6374,7 +6450,8 @@ local messageHandlers = {
             return false
         end
     },
-    {   -- Charged Players
+    {
+        name = "Charged Players",
         pattern = "^(.+) %((%d+)%): %{%x+%}(%d+) outstanding charge[s]?%.$",
         color = clrRGBA["WHITE"],
         action = function(name, id, charges)
@@ -6386,7 +6463,8 @@ local messageHandlers = {
             return false
         end
     },
-    {   -- End of wanted list
+    {
+        name = "End of List",
         pattern = "^________________________________$",
         color = clrRGBA["ORANGE"],
         action = function()
@@ -6396,30 +6474,34 @@ local messageHandlers = {
             return false
         end
     },
-    {   -- You are now a Lawyer, type /help to see your new commands.
+    {
+        name = "Lawyer",
         pattern = "^* You are now a Lawyer, type /help to see your new commands%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function()
-            wanted.lawyer = true
+            wanted.lawyer[0] = true
             clearWantedList()
         end
     },
-    {   -- You're not a Lawyer / Cop / FBI!
+    {
+        name = "Not Lawyer",
         pattern = "^%s*You're not a Lawyer / Cop / FBI!$",
         color = clrRGBA["GREY"],
         action = function()
-            wanted.lawyer = false
+            wanted.lawyer[0] = false
             clearWantedList()
         end
     },
-    {   -- Your first aid kit has been stopped, because you were damaged by another player.
+    {
+        name = "Firstaid Stopped",
         pattern = "^Your first aid kit has been stopped, because you were damaged by another player%.$",
         color = clrRGBA["WHITE"],
         action = function()
             setTimer(timers.Heal.timer, timers.Heal)
         end
     },
-    {   -- HQ: A barricade has been deployed by Player Name at Location (Cade: X).
+    {
+        name = "Barricade Deployed",
         pattern = "^HQ:%s*A barricade has been deployed by%s*(.-)%s*at%s*(.-)%s*%(Cade:%s*(%d+)%)%.$",
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(name, location, cade)
@@ -6450,7 +6532,8 @@ local messageHandlers = {
             return false
         end
     },
-    {   -- HQ: A barricade has been destroyed by Player Name at Location.
+    {
+        name = "Barricade Destroyed",
         pattern = "^HQ:%s*A barricade has been destroyed by%s*(.-)%s*at%s*(.-)%.$",
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(name, location)
@@ -6480,7 +6563,8 @@ local messageHandlers = {
             return false
         end
     },
-    {   -- HQ: A spike has been (deployed, destroyed) by Player Name at Location.
+    {
+        name = "Spike Deployed",
         pattern = "^HQ:%s*A spike has been%s*(.-)%s*by%s*(.-)%s*at%s*(.-)%.$",
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(type, name, location)
@@ -6516,7 +6600,8 @@ local messageHandlers = {
             return false
         end
     },
-    {   -- HQ: All (barricades, spikes, flares, cones, sirens) have been destroyed by Player Name.
+    {
+        name = "All Destroyed",
         pattern = "^HQ:%s*All%s*(.-)%s*have been destroyed by%s*(.-)%.$",
         color = clrRGBA["DEPTRADIO"],
         altColor = clrRGBA["TEAM_BLUE_COLOR"],
@@ -6559,7 +6644,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- You can remove a (barricade, spike) by typing (/destroycade, /destroyspike).
+    {
+        name = "Remove (Barricade, Spike)",
         pattern = "^You can remove a%s*(.-)%s*by typing%s*(.-)%.$",
         color = clrRGBA["YELLOW"],
         action = function(type, command)
@@ -6576,7 +6662,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Turf or Point Available
+    {
+        name = "Turf or Point Available",
         pattern = "^(.-)%s*has become available for capture%.$",
         color = clrRGBA["YELLOW"],
         action = function(location)
@@ -6590,14 +6677,16 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Point Start (Player Name, Location, Capture By)
+    {
+        name = "Point Start",
         pattern = "^(.-)%s*is attempting to take over of the%s*(.-)%s*for%s*(.-)%, they'll own it in 10 minutes%.$",
         color = clrRGBA["YELLOW"],
         action = function(name, location, captureBy)
             debugMessage("Point Started", true, true)
         end
     },
-    {   -- Turf Start (Player Name, Location, Capture By)
+    {
+        name = "Turf Start",
         pattern = "^(.-)%s*is attempting to take control of%s*(.-)%s*for%s*(.-)%s*%(15 minutes remaining%)%.$",
         color = clrRGBA["YELLOW"],
         action = function(name, location, captureBy)
@@ -6608,7 +6697,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Turf or Point Ended (Player Name, Location, Capture By)
+    {
+        name = "Turf or Point Ended",
         pattern = "^(.-)%s*has taken control of%s*(.-)%s*for%s*(.-)%.$",
         color = clrRGBA["YELLOW"],
         action = function(name, location, capturedBy)
@@ -6642,7 +6732,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Turf or Point Info (Location, Capper, Capture By, Time Left)
+    {
+        name = "Turf or Point Info",
         pattern = "^%*%s*(.-)%s*%|%s*Capper:%s*(.-)%s*%|%s*([By:|Family:].-)%s*%|%s*Time left:%s*([Less than%s*].-)%s*minutes?$",
         color = clrRGBA["WHITE"],
         action = function(location, capper, capturedBy, time)
@@ -6666,7 +6757,8 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Turf Info:
+    {
+        name = "Turf Info",
         pattern = "^([Turf|Point].-) Info:%s*",
         color = clrRGBA["NEWS"],
         action = function(type)
@@ -6677,21 +6769,24 @@ local messageHandlers = {
             end
         end
     },
-    {   -- Nobody is attempting to capture any turfs or no turfs are available for capture yet.
+    {
+        name = "No Turf Info",
         pattern = "^Nobody is attempting to capture any turfs or no turfs are available for capture yet%.$",
         color = clrRGBA["GRAD2"],
         action = function()
             debugMessage("No turf info available", true, true)
         end
     },
-    {   -- No family has capped the point or the point is not ready to be capped.
+    {
+        name = "No Point Info",
         pattern = "^No family has capped the point or the point is not ready to be capped%.$",
         color = clrRGBA["GRAD2"],
         action = function()
             debugMessage("No point info available", true, true)
         end
     },
-    {   -- Disable Blank Messages
+    {
+        name = "Disable Blank Messages",
         pattern = "^%s*$",
         color = clrRGBA["BLACK"],
         action = function()
@@ -6700,21 +6795,24 @@ local messageHandlers = {
             end
         end
     },
-    {   -- /families or /gangs (Family)
+    {
+        name = "/families or /gangs (Family)",
         pattern = "^%*%s*(.-)%.%s*%{(.-)%}(.-){%x+}%s*|%s*Leader:%s*{%x+}(.-){%x+}%s*|%s*Members:%s*{%x+}(.-){%x+}%s*|%s*Online:%s*{%x+}(.-)$",
         color = clrRGBA["LIGHTGREY2"],
         action = function(id, color, family, leader, members, online)
             debugMessage(string.format("%s %s %s %s %s %s", id, color, family, leader, members, online), false, true)
         end 
     },
-    {   -- Members Online:
+    {
+        name = "Members Online",
         pattern = "^Members%s*Online%:$",
         color = clrRGBA["NEWS"],
         action = function()
             debugMessage("Members Online:", false, true)
         end
     },
-    {   -- /members (Faction/Family)
+    {
+        name = "/members (Faction/Family)",
         pattern = "^%*%s*(.-)%s*{%x+}(.-){%x+}%s*%((.-)%)%s*%(?(.-)%)?%s*{%x+}A?F?K?$",
         color = clrRGBA["WHITE"],
         action = function(begin, name, rank, crew)
@@ -6722,6 +6820,7 @@ local messageHandlers = {
         end 
     },
     {
+        name = "You used 2 grams of pot",
         pattern = "^%s*You used 2 grams of pot%!$",
         color = clrRGBA["GREY"],
         action = function()
@@ -6729,6 +6828,7 @@ local messageHandlers = {
         end
     },
     {
+        name = "You used 2 grams of crack",
         pattern = "^%s*You used 2 grams of crack%!$",
         color = clrRGBA["GREY"],
         action = function()
@@ -6736,6 +6836,7 @@ local messageHandlers = {
         end
     },
     {
+        name = "You are too stoned to use pot",
         pattern = "^You are too stoned to use pot%.$",
         color = clrRGBA["GRAD1"],
         action = function()
@@ -6743,6 +6844,7 @@ local messageHandlers = {
         end
     },
     {
+        name = "You are too stoned to use crack",
         pattern = "^You are too stoned to use crack%.$",
         color = clrRGBA["GRAD1"],
         action = function()
@@ -6750,6 +6852,7 @@ local messageHandlers = {
         end
     },
     {
+        name = "You are no longer stoned",
         pattern = "^You are no longer stoned%!$",
         color = clrRGBA["GRAD1"],
         action = function()
@@ -6757,6 +6860,7 @@ local messageHandlers = {
         end
     },
     {
+        name = "You have $X in your account",
         pattern = "^%s*You have %$([%d,]+) in your account%.$",
         color = clrRGBA["YELLOW"],
         action = function(balance)
@@ -6770,6 +6874,10 @@ local messageHandlers = {
     }
 }
 
+function removeScriptPath(msg)
+    return tostring(msg):gsub(scriptPath .. ":", "")
+end
+
 function sampev.onServerMessage(color, text)
     for _, handler in ipairs(messageHandlers) do
         if color == handler.color or (color == handler.altColor and handler.altColor) then
@@ -6777,7 +6885,7 @@ function sampev.onServerMessage(color, text)
             if #captures > 0 then
                 local ok, result = pcall(handler.action, table.unpack(captures))
                 if not ok then
-                    debugMessage(string.format("onServerMessage handler error for pattern '%s': %s", handler.pattern, tostring(result):gsub(scriptPath..":", "")), true, true)
+                    debugMessage(string.format("onServerMessage handler error for pattern '%s': %s", handler.name, removeScriptPath(result)), true, true)
                     goto skipMessage
                 end
 
@@ -6804,9 +6912,9 @@ end
 
     local currentTime = os.clock()
 	if _str(Settings.mode) == "Family" then
-		if family.preventHealTimer then
+		if family.preventHealTimer[0] then
 			if currentTime - timers.Point.last >= timers.Point.timer then
-				family.preventHealTimer = false
+				family.preventHealTimer[0] = false
 			else
 				debugMessage("Heal timer is prevented for 3 minutes after leaving the pointbounds.", true, true)
 				goto skipHealTimer
@@ -6853,6 +6961,10 @@ function sampev.onSendCommand(command)
         debugMessage(string.format("Skipping '%s' due to player being AFK", command), true, true)
         return false
     end
+
+    if command == "/time" then
+        clearThisPrintBigNow(2)
+    end
 end
 
 function sampev.onTogglePlayerSpectating(state)
@@ -6884,7 +6996,7 @@ function sampev.onCreate3DText(id, color, position, distance, testLOS, attachedP
 end
 
 function DialogVehicleStorage(id, style, title, button1, button2, text)
-    if not vehicles.initialFetch then
+    if not vehicles.initialFetch[0] then
         local playerName, playerId = updateCurrentPlayer(false)
         if not playerName or not playerId then
             formattedAddChatMessage("Current playing player not found!")
@@ -6921,18 +7033,18 @@ function DialogVehicleStorage(id, style, title, button1, button2, text)
             end
         end
 
-        vehicles.initialFetch = true
+        vehicles.initialFetch[0] = true
     end
 
-    if vehicles.populating then
+    if vehicles.populating[0] then
         sampSendDialogResponse(id, 0, nil, nil)
-        vehicles.populating = false
+        vehicles.populating[0] = false
         return false
     end
 
-    if vehicles.spawning and vehicles.currentIndex ~= -1 then
-        sampSendDialogResponse(id, 1, vehicles.currentIndex, nil)
-        vehicles.spawning = false
+    if vehicles.spawning[0] and vehicles.currentIndex[0] ~= -1 then
+        sampSendDialogResponse(id, 1, vehicles.currentIndex[0], nil)
+        vehicles.spawning[0] = false
         return false
     end
 
@@ -6991,7 +7103,7 @@ function sampev.onShowDialog(id, style, title, button1, button2, text)
         mainPattern = "Black Market" 
     })
     if not okBM then
-        debugMessage(string.format("onShowDialog locker error (Black Market): %s", tostring(handledBM):gsub(scriptPath..":", "")), true, true)
+        debugMessage(string.format("onShowDialog locker error (Black Market): %s", removeScriptPath(handledBM)), true, true)
         goto skipDialog
     end
     if handledBM ~= nil then 
@@ -7004,7 +7116,7 @@ function sampev.onShowDialog(id, style, title, button1, button2, text)
         intermediateMenuIndex = 1
     })
     if not okFL then
-        debugMessage(string.format("onShowDialog locker error (Faction Locker): %s", tostring(handledFL):gsub(scriptPath..":", "")), true, true)
+        debugMessage(string.format("onShowDialog locker error (Faction Locker): %s", removeScriptPath(handledFL)), true, true)
         goto skipDialog
     end
     if handledFL ~= nil then 
@@ -7017,8 +7129,12 @@ end
 function sampev.onSendDialogResponse(dialogId, button, listboxId, input)
     local vehicle, status, location = input:match("Vehicle: ([^|]+) | Status: ([^|]+) | Location: (.+)")
     if vehicle and status and location and button == 1 then
-        vehicles.currentIndex = listboxId
+        vehicles.currentIndex[0] = listboxId
     end
+end
+
+local function AddS(time)
+    return time ~= 1 and "s" or ""
 end
 
 function sampev.onDisplayGameText(style, time, text)
@@ -7028,78 +7144,62 @@ function sampev.onDisplayGameText(style, time, text)
 
     if style == 1 and time == 5000 and text:find("Jail Time Left") then
         local seconds = tonumber(text:match("Jail Time Left: (%d+)")) or 0
-        local currentTime = string.match(text, "~n~~w~([0-9]+:[0-9]+)")
-        
-        if currentTime and seconds >= 1 then
+        if seconds >= 1 then
             local hours = math.floor(seconds / 3600)
             local remainingSeconds = seconds % 3600
             local minutes = math.floor(remainingSeconds / 60)
             local secs = remainingSeconds % 60
             
-            local timeStr = string.format(" %d sec", secs)
+            local timeStr = string.format(" %d sec%s~n~~w~ ", secs, AddS(secs))
             if hours > 0 then
-                timeStr = string.format("~n~~y~%d hour%s ~w~%d min", hours, hours ~= 1 and "s" or "", minutes)
+                timeStr = string.format("~n~~y~%d hour%s ~w~%d min%s~n~~w~ ", hours, AddS(hours), minutes, AddS(minutes))
             elseif minutes > 0 then
-                timeStr = string.format(" %d min", minutes)
+                timeStr = string.format(" %d min%s~n~~w~%d sec%s~n~~w~ ", minutes, AddS(minutes), secs, AddS(secs))
             end
             
-            text = text:gsub("Jail Time Left: %d+ sec", "Jail Time Left:" .. timeStr)
-            
-            local currentHour, currentMin, currentSec = currentTime:match("(%d+):(%d+):?(%d*)")
-            currentHour, currentMin = tonumber(currentHour), tonumber(currentMin)
-            currentSec = tonumber(currentSec) or 0
-            local totalSeconds = currentSec + secs + (currentMin * 60) + (hours * 3600) + (minutes * 60)
-            
-            local releaseTotalSec = totalSeconds % 60
-            local totalMinutes = math.floor(totalSeconds / 60)
-            local releaseMin = totalMinutes % 60
-            local releaseHour = (math.floor(totalMinutes / 60) + currentHour) % 24
-            
-            local releaseTime = string.format("%02d:%02d", releaseHour, releaseMin)
-            
-            text = text .. "~n~~w~Released at: ~g~" .. releaseTime
-            
-            return {style, time + 1000, text}
+            local newText = text:gsub("Jail Time Left: %d+ sec", "Jail Time Left:" .. timeStr)
+            printStyledString(newText, time, 2)
+            return false
         end
     end
 end
 
 function sampev.onSendClientJoin()
-	setSampfuncsGlobalVar("aduty", 0)
-
     resetAccepterAndBodyguard()
 
     clearWantedList()
 
     CurrentPlayer.welcomeMessage[0] = false
-    backup.enable = false
+    backup.enable[0] = false
     statsCmdSent[0] = false
 end
 
 function sampev.onPlayerQuit(playerId, reason)
-    if playerId == accepter.playerId then
-        accepter.playerName = ""
-        accepter.playerId = -1
+    if playerId == accepter.playerId[0] then
+        copy(accepter.playerName, "", sizeof(accepter.playerName))
+        accepter.playerId[0] = -1
     end
 
-    if playerId == bodyguard.playerId then
-        bodyguard.playerName = ""
-        bodyguard.playerId = -1
+    if playerId == bodyguard.playerId[0] then
+        copy(bodyguard.playerName, "", sizeof(bodyguard.playerName))
+        bodyguard.playerId[0] = -1
     end
 
-    if playerId == autofind.playerId and Settings.autoFind[0] then
-        formattedAddChatMessage("The player you were finding has disconnected, you are no longer finding anyone.")
-        autofind.enable = false
-        autofind.playerName = ""
-        autofind.playerId = -1
+    if Settings.autoFind[0] then
+        if playerId == autofind.playerId[0] then
+            formattedAddChatMessage("The player you were finding has disconnected, you are no longer finding anyone.")
+            autofind.enable[0] = false
+            copy(autofind.playerName, "", sizeof(autofind.playerName))
+            autofind.playerId[0] = -1
 
-        raceCheckpoints = {}
+            raceCheckpoints = {}
+        end
     end
 
-    if playerId == backup.playerId then
-        backup.playerName = ""
-        backup.playerId = -1
-        backup.location = ""
+    if playerId == backup.playerId[0] then
+        copy(backup.playerName, "", sizeof(backup.playerName))
+        backup.playerId[0] = -1
+        copy(backup.location, "", sizeof(backup.location))
     end
 end
 
@@ -7199,7 +7299,7 @@ function sampev.onSetCheckpoint(position, radius)
 end
 
 function sampev.onSetRaceCheckpoint(type, position, nextPosition, size)
-    if autofind.enable then
+    if autofind.enable[0] then
         table.insert(raceCheckpoints, {
             type = type,
             position = position,
@@ -7216,102 +7316,57 @@ end
 
 local elements = {
     OfferedTo = {
-        enable = function() return Elements.offeredTo.enable[0] end,
-        pos = function() return Elements.offeredTo.pos end,
-        colors = function() return Elements.offeredTo.colors end,
-        align = function() return _str(Elements.offeredTo.align) end,
-        fontName = function() return _str(Elements.offeredTo.font) end,
-        fontSize = function() return Elements.offeredTo.size[0] end,
-        flags = function() return Elements.offeredTo.flags end,
-        textFunc = function(self)
-            local offeredTo = string.format("%s (%d)", bodyguard.playerName:gsub("_", " "), bodyguard.playerId)
+        textFunc = function()
+            local offeredTo = string.format("%s (%d)", _str(bodyguard.playerName):gsub("_", " "), bodyguard.playerId[0])
             local timeLeft = math.ceil(timers.Vest.timer - (os.clock() - timers.Vest.last))
-            return string.format("{%06x}Offered To: {%06x}%s; $%s; (%02d)", self.colors().text, self.colors().value, menu.Settings.window[0] and "Player_Name (ID)" or offeredTo, formatNumber(bodyguard.price), (timeLeft > 0 and timeLeft or 0) or 0)
+            return string.format("{%06x}Offered To: {%06x}%s [%s] [%02d]", Elements.OfferedTo.colors.text, Elements.OfferedTo.colors.value, menu.Settings.window[0] and "Player_Name (ID)" or offeredTo, formatNumber(bodyguard.price[0]), (timeLeft > 0 and timeLeft or 0) or 0)
         end,
         isVisible = function()
-            return (bodyguard.playerName and bodyguard.playerName ~= "" and bodyguard.playerId and bodyguard.playerId ~= -1) or menu.Settings.window[0]
+            return (_str(bodyguard.playerName) and _str(bodyguard.playerName) ~= "" and bodyguard.playerId[0] and bodyguard.playerId[0] ~= -1) or menu.Settings.window[0]
         end
     },
     OfferedFrom = {
-        enable = function() return Elements.offeredFrom.enable[0] end,
-        pos = function() return Elements.offeredFrom.pos end,
-        colors = function() return Elements.offeredFrom.colors end,
-        align = function() return _str(Elements.offeredFrom.align) end,
-        fontName = function() return _str(Elements.offeredFrom.font) end,
-        fontSize = function() return Elements.offeredFrom.size[0] end,
-        flags = function() return Elements.offeredFrom.flags end,
-        textFunc = function(self)
-            local offeredFrom = string.format("%s (%d)", accepter.playerName:gsub("_", " "), accepter.playerId)
-            return string.format("{%06x}Offered From: {%06x}%s; $%s", self.colors().text, self.colors().value, menu.Settings.window[0] and "Player_Name (ID)" or offeredFrom, formatNumber(accepter.price))
+        textFunc = function()
+            local offeredFrom = string.format("%s (%d)", _str(accepter.playerName):gsub("_", " "), accepter.playerId[0])
+            return string.format("{%06x}Offered From: {%06x}%s [%s]", Elements.OfferedFrom.colors.text, Elements.OfferedFrom.colors.value, menu.Settings.window[0] and "Player_Name (ID)" or offeredFrom, formatNumber(accepter.price[0]))
         end,
         isVisible = function()
-            return (accepter.playerName and accepter.playerName ~= "" and accepter.playerId and accepter.playerId ~= -1) or menu.Settings.window[0]
+            return (_str(accepter.playerName) and _str(accepter.playerName) ~= "" and accepter.playerId[0] and accepter.playerId[0] ~= -1) or menu.Settings.window[0]
         end
     },
     PedsCount = {
-        enable = function() return Elements.PedsCount.enable[0] end,
-        pos = function() return Elements.PedsCount.pos end,
-        colors = function() return Elements.PedsCount.colors end,
-        align = function() return _str(Elements.PedsCount.align) end,
-        fontName = function() return _str(Elements.PedsCount.font) end,
-        fontSize = function() return Elements.PedsCount.size[0] end,
-        flags = function() return Elements.PedsCount.flags end,
-        textFunc = function(self)
+        textFunc = function()
             local pedCount = sampGetPlayerCount(true) - 1
-            return string.format("{%06x}Peds: {%06x}%d", self.colors().text, self.colors().value, pedCount)
+            return string.format("{%06x}Peds: {%06x}%d", Elements.PedsCount.colors.text, Elements.PedsCount.colors.value, pedCount)
         end,
         isVisible = function()
             return true
         end
     },
     AutoFind = {
-        enable = function() return Elements.AutoFind.enable[0] end,
-        pos = function() return Elements.AutoFind.pos end,
-        colors = function() return Elements.AutoFind.colors end,
-        align = function() return _str(Elements.AutoFind.align) end,
-        fontName = function() return _str(Elements.AutoFind.font) end,
-        fontSize = function() return Elements.AutoFind.size[0] end,
-        flags = function() return Elements.AutoFind.flags end,
-        textFunc = function(self)
-            local playerName = string.format("%s (%d)", autofind.playerName:gsub("_", " "), autofind.playerId)
+        textFunc = function()
+            local playerName = string.format("%s (%d)", _str(autofind.playerName):gsub("_", " "), autofind.playerId[0])
             local timeLeft = math.ceil(timers.Find.timer - (os.clock() - timers.Find.last))
-            local locationText = menu.Settings.window[0] and "; Location" or (autofind.location == "" and "" or ("; " .. autofind.location))
-            return string.format("{%06x}Auto Find: {%06x}%s; (%02d)%s", self.colors().text, self.colors().value, menu.Settings.window[0] and "Player_Name (ID)" or playerName, timeLeft < 0 and 0 or timeLeft, locationText)
+            local locationText = menu.Settings.window[0] and " [Location]" or (_str(autofind.location) == "" and "" or (" [" .. _str(autofind.location) .. "]"))
+            return string.format("{%06x}Auto Find: {%06x}%s [%02d]%s", Elements.AutoFind.colors.text, Elements.AutoFind.colors.value, menu.Settings.window[0] and "Player_Name (ID)" or playerName, timeLeft < 0 and 0 or timeLeft, locationText)
         end,
         isVisible = function()
-            return (autofind.playerName and autofind.playerName ~= "" and autofind.playerId and autofind.playerId ~= -1 and Settings.autoFind[0]) or menu.Settings.window[0]
+            return (_str(autofind.playerName) and _str(autofind.playerName) ~= "" and autofind.playerId[0] and autofind.playerId[0] ~= -1 and Settings.autoFind[0]) or menu.Settings.window[0]
         end
     },
     LastBackup = {
-        enable = function() return Elements.LastBackup.enable[0] end,
-        pos = function() return Elements.LastBackup.pos end,
-        colors = function() return Elements.LastBackup.colors end,
-        align = function() return _str(Elements.LastBackup.align) end,
-        fontName = function() return _str(Elements.LastBackup.font) end,
-        fontSize = function() return Elements.LastBackup.size[0] end,
-        flags = function() return Elements.LastBackup.flags end,
-        textFunc = function(self)
-            local lastBackup = string.format("%s (%d)", backup.playerName:gsub("_", " "), backup.playerId)
-            return string.format("{%06x}Last Backup: {%06x}%s; %s", self.colors().text, self.colors().value, menu.Settings.window[0] and "Player_Name (ID)" or lastBackup, menu.Settings.window[0] and "Location" or backup.location)
+        textFunc = function()
+            local lastBackup = string.format("%s (%d)", _str(backup.playerName):gsub("_", " "), backup.playerId[0])
+            return string.format("{%06x}Last Backup: {%06x}%s [%s]", Elements.LastBackup.colors.text, Elements.LastBackup.colors.value, menu.Settings.window[0] and "Player_Name (ID)" or lastBackup, menu.Settings.window[0] and "Location" or _str(backup.location))
         end,
         isVisible = function()
-            return (backup.playerName and backup.playerName ~= "" and backup.playerId and backup.playerId ~= -1) or menu.Settings.window[0]
+            return (_str(backup.playerName) and _str(backup.playerName) ~= "" and backup.playerId[0] and backup.playerId[0] ~= -1) or menu.Settings.window[0]
         end
     },
     FactionBadge = {
-        enable = function() return Elements.FactionBadge.enable[0] end,
-        pos = function() return Elements.FactionBadge.pos end,
-        colors = function()
+        textFunc = function()
             local _, playerId = sampGetPlayerIdByCharHandle(ped)
-            local playerColor = sampGetPlayerColor(playerId)
-            return {text = colors.changeAlpha(playerColor, 0)}
-        end,
-        align = function() return _str(Elements.FactionBadge.align) end,
-        fontName = function() return _str(Elements.FactionBadge.font) end,
-        fontSize = function() return Elements.FactionBadge.size[0] end,
-        flags = function() return Elements.FactionBadge.flags end,
-        textFunc = function(self)
-            local playerColor = self.colors().text
+            local playerColor = colors.changeAlpha(sampGetPlayerColor(playerId), 0)
             local badges = factions.badges[playerColor] or extraBadges[playerColor]
             return badges and string.format("{%06x}%s", playerColor, badges) or ""
         end,
@@ -7323,21 +7378,6 @@ local elements = {
 
 for name, element in pairs(elements) do
     dragState[name] = {dragging = false, offsetX = 0, offsetY = 0}
-end
-
-function createFonts()
-    for name, element in pairs(elements) do
-        local flags = element.flags() or {}
-        local flag_sum = 0
-
-        for flagName, flagValue in pairs(flagValues) do
-            if flags[flagName][0] then
-                flag_sum = flag_sum + flagValue
-            end
-        end
-
-        myFonts[name] = renderCreateFont(element.fontName(), element.fontSize(), flag_sum)
-    end
 end
 
 function createFont(name, element)
@@ -7352,102 +7392,173 @@ function createFont(name, element)
     myFonts[name] = renderCreateFont(_str(element.font), element.size[0], flag_sum)
 end
 
-function drawElements()
-    for name, element in pairs(elements) do
-        if element.enable() and element.isVisible() then
-            local font = myFonts[name]
-            if font then
-                local text = element.textFunc(element)
-                local processedText = removeHexBrackets(text)
-                local width = renderGetFontDrawTextLength(font, processedText)
-
-                local alignX = 0
-                if element.align() == "center" then
-                    alignX = width / 2
-                elseif element.align() == "right" then
-                    alignX = width
-                end
-
-                local pos = element.pos()
-                renderFontDrawText(font, text, pos.x - alignX, pos.y, -1)
-            end
-        end
+function createFonts()
+    for name, element in pairs(Elements) do
+        createFont(name, element)
     end
 end
 
-elementDragged = new.bool(false)
+function getAlignment(type, width)
+    local align = 0
+    if type == "center" then
+        align = width / 2
+    elseif type == "right" then
+        align = width
+    end
+
+    return align
+end
+
+function drawElements()
+    for key, value in pairs(Elements) do
+        if not value.enable[0] or not elements[key] or not elements[key].isVisible() then
+            goto continue
+        end
+        
+        local font = myFonts[key]
+        if not font then
+            goto continue
+        end
+
+        local text = elements[key].textFunc()
+        local width = renderGetFontDrawTextLength(font, removeHexBrackets(text))
+        local align = getAlignment(_str(value.align), width)
+
+        renderFontDrawText(font, text, value.pos.x - align, value.pos.y, -1)
+
+        ::continue::
+    end
+end
+
 function dragElements()
     if not isCursorActive() then return end
 
-    for name, element in pairs(elements) do
-        if element.enable() then
-            local font = myFonts[name]
-            if font then
-                local text = element.textFunc(element)
-                local processedText = removeHexBrackets(text)
-                local width = renderGetFontDrawTextLength(font, processedText)
-                local height = renderGetFontDrawHeight(font)
+    for key, value in pairs(Elements) do
+        if not value.enable[0] or not elements[key] or not elements[key].isVisible() then
+            goto continue
+        end
 
-                local alignX = 0
-                if element.align() == "center" then
-                    alignX = width / 2
-                elseif element.align() == "right" then
-                    alignX = width
-                end
+        local font = myFonts[key]
+        if not font then
+            goto continue
+        end
+                
+        local text = elements[key].textFunc()
+        local width = renderGetFontDrawTextLength(font, removeHexBrackets(text))
+        local height = renderGetFontDrawHeight(font)
+        local align = getAlignment(_str(value.align), width)
 
-                local pos = element.pos()
+        local pos = value.pos
 
-                if isKeyJustPressed(VK_LBUTTON) and not elementDragged[0] then
-                    if mousePos.x >= pos.x - alignX and mousePos.x <= (pos.x - alignX + width) and
-                       mousePos.y >= pos.y and mousePos.y <= (pos.y + height) then
-                        dragState[name].dragging = true
-                        dragState[name].offsetX = mousePos.x - (pos.x - alignX)
-                        dragState[name].offsetY = mousePos.y - pos.y
-                        elementDragged[0] = true
-                    else
-                        elementDragged[0] = false
-                    end
-                end
-
-                if dragState[name].dragging then
-                    local newX = mousePos.x - dragState[name].offsetX + alignX
-                    local newY = mousePos.y - dragState[name].offsetY
-
-                    local left = newX - alignX
-                    local top = newY
-                    local maxLeft = math.max(0, screenRes.x - width - 4)
-                    local maxTop = math.max(0, screenRes.y - height - 3)
-
-                    if left < 0 then left = 0 end
-                    if top < 0 then top = 0 end
-                    if left > maxLeft then left = maxLeft end
-                    if top > maxTop then top = maxTop end
-
-                    pos.x = left + alignX
-                    pos.y = top
-                end
-
-                if wasKeyReleased(VK_LBUTTON) then
-                    if dragState[name].dragging then
-                        dragState[name].dragging = false
-                        elementDragged[0] = false
-                    end
-                end
+        if isKeyJustPressed(VK_LBUTTON) and not elementDragged[0] then
+            if mousePos.x >= pos.x - align and mousePos.x <= (pos.x - align + width) and
+               mousePos.y >= pos.y and mousePos.y <= (pos.y + height) then
+                dragState[key].dragging = true
+                dragState[key].offsetX = mousePos.x - (pos.x - align)
+                dragState[key].offsetY = mousePos.y - pos.y
+                elementDragged[0] = true
+            else
+                elementDragged[0] = false
             end
         end
+
+        if dragState[key].dragging then
+            local newX = mousePos.x - dragState[key].offsetX + align
+            local newY = mousePos.y - dragState[key].offsetY
+
+            local left = newX - align
+            local top = newY
+            local maxLeft = math.max(0, screenRes.x - width - 4)
+            local maxTop = math.max(0, screenRes.y - height - 3)
+
+            if left < 0 then left = 0 end
+            if top < 0 then top = 0 end
+            if left > maxLeft then left = maxLeft end
+            if top > maxTop then top = maxTop end
+
+            pos.x = left + align
+            pos.y = top
+        end
+
+        if wasKeyReleased(VK_LBUTTON) then
+            if dragState[key].dragging then
+                dragState[key].dragging = false
+                elementDragged[0] = false
+            end
+        end
+
+        ::continue::
     end
 end
 
-function onD3DPresent()
-    if not Keybinds.SprintBind.Toggle[0] then
-        goto skipSprintBind
-    end
+-- BikeBind pulse configuration
+-- Holds the key down for the specified milliseconds before releasing.
+-- Set to 0 to press and release in the same frame (original behavior).
+local BikeBindPressMs = 1
+local bikeBindPulse = { active = false }
 
-	if isButtonPressed(h, gkeys.player.SPRINT) and (isCharOnFoot(ped) or isCharInWater(ped)) then
-		setGameKeyState(gkeys.player.SPRINT, 0)
+local SprintBindPressMs = 1
+local sprintBindPulse = { active = false }
+
+function onD3DPresent()
+	if not isSampLoaded() or not isSampfuncsLoaded() then return end
+    if not isSampAvailable() then return end
+
+    if (isCharOnFoot(ped) or isCharInWater(ped)) and Keybinds.SprintBind.Toggle[0] then
+        if not keycheck(Keybinds.SprintBind) then
+            goto skipSprintBind
+        end
+
+        if not sprintBindPulse.active then
+            sprintBindPulse.active = true
+            setGameKeyState(gkeys.player.SPRINT, 0)
+            lua_thread.create(function(ms)
+                wait(ms)
+                if not isKeyDown(VK_RBUTTON) then
+                    setGameKeyState(gkeys.player.SPRINT, 255)
+                end
+                sprintBindPulse.active = false
+            end, 0)
+        end
+
+        ::skipSprintBind::
 	end
 
-    ::skipSprintBind::
+    if isCharOnAnyBike(ped) and Keybinds.BikeBind.Toggle[0] then
+        if not keycheck(Keybinds.BikeBind) then
+            goto skipBikeBind 
+        end
+
+        local veh = storeCarCharIsInNoSave(ped)
+        if isCarInAirProper(veh) or getCarSpeed(veh) < 0.1 then
+            goto skipBikeBind
+        end
+
+        local model = getCarModel(veh)
+        if bikeIds[model] then
+            if not bikeBindPulse.active then
+                bikeBindPulse.active = true
+                setGameKeyState(gkeys.vehicle.ACCELERATE, 0)
+                lua_thread.create(function(ms)
+                    wait(ms)
+                    setGameKeyState(gkeys.vehicle.ACCELERATE, 255)
+                    bikeBindPulse.active = false
+                end, 5)
+            end
+        elseif motoIds[model] then
+            if not bikeBindPulse.active then
+                bikeBindPulse.active = true
+                setGameKeyState(gkeys.vehicle.STEERUP_STEERDOWN, 255)
+                lua_thread.create(function(ms)
+                    wait(ms)
+                    setGameKeyState(gkeys.vehicle.STEERUP_STEERDOWN, -64)
+                    bikeBindPulse.active = false
+                end, BikeBindPressMs)
+            end
+        end
+
+        ::skipBikeBind::
+    end
 
     if isPauseMenuActive() or sampIsScoreboardOpen() or sampGetChatDisplayMode() == 0 or isKeyDown(VK_F10) then
         goto skipOnD3DPresent
@@ -7455,14 +7566,14 @@ function onD3DPresent()
 
     local ok, result = pcall(drawElements)
     if not ok then
-        debugMessage(string.format("onD3DPresent drawElements error: %s", tostring(result):gsub(scriptPath..":", "")), true, true)
+        debugMessage(string.format("onD3DPresent drawElements error: %s", removeScriptPath(result)), true, true)
         goto skipOnD3DPresent
     end
     
     if menu.Settings.window[0] then
         local ok, result = pcall(dragElements)
         if not ok then
-            debugMessage(string.format("onD3DPresent dragElements error: %s", tostring(result):gsub(scriptPath..":", "")), true, true)
+            debugMessage(string.format("onD3DPresent dragElements error: %s", removeScriptPath(result)), true, true)
             goto skipOnD3DPresent
         end
     end
@@ -7485,66 +7596,61 @@ imgui.OnInitialize(function()
 
     if fa then
         for _, font in pairs(fontData) do
-            font.font = imgui.GetIO().Fonts:AddFontFromFileTTF(defaultFont, font.size)
-            imgui_funcs.loadFontIcons(true, font.size, fa.min_range, fa.max_range, Files.fawesome5)
+            font.ptr = imgui.GetIO().Fonts:AddFontFromFileTTF(defaultFont, font.size[0])
+            imgui_funcs.loadFontIcons(true, font.size[0], fa.min_range, fa.max_range, Files.fawesome5)
         end
     elseif not fa then
         for _, font in pairs(fontData) do
-            font.font = imgui.GetIO().Fonts:AddFontFromFileTTF(defaultFont, font.size)
+            font.ptr = imgui.GetIO().Fonts:AddFontFromFileTTF(defaultFont, font.size[0])
         end
         debugMessage("Font Awesome not found, using default font.", true, true)
     end
 
-    loadingInProgress[0] = true
+    rebuildTextureQueue()
 
     apply_custom_style(Windows.colors.main)
 end)
 
 function loadTextures()
-    local currentTime = os.clock()
-    if currentTime - lastTextureLoadTime > textureLoadDelay then
-        if skinTextureIndex <= 311 then
-            if skinTextures[skinTextureIndex] == nil then
-                local skinPath = string.format("%sSkin_%d.png", Paths.skins, skinTextureIndex)
-                if doesFileExist(skinPath) then
-                    skinTextures[skinTextureIndex] = imgui.CreateTextureFromFile(skinPath)
-                end
-            end
-            skinTextureIndex = skinTextureIndex + 1
-            lastTextureLoadTime = currentTime
-            return true
-        end
-
-        if skinTextureIndex > 311 and mapTextureIndex <= 143 then
-            if mapTextures[mapTextureIndex] == nil then
-                local mapPath = string.format("%smap_%d.png", Paths.maps, mapTextureIndex)
-                if doesFileExist(mapPath) then
-                    mapTextures[mapTextureIndex] = imgui.CreateTextureFromFile(mapPath)
-                end
-            end
-            mapTextureIndex = mapTextureIndex + 1
-            lastTextureLoadTime = currentTime
-            return true
-        end
-
-        if skinTextureIndex > 311 and mapTextureIndex > 143 and mapIconTextureIndex <= 63 then
-            if mapIconTextures[mapIconTextureIndex] == nil then
-                local mapIconPath = string.format("%sradar_%d.png", Paths.mapIcons, mapIconTextureIndex)
-                if doesFileExist(mapIconPath) then
-                    mapIconTextures[mapIconTextureIndex] = imgui.CreateTextureFromFile(mapIconPath)
-                end
-            end
-            mapIconTextureIndex = mapIconTextureIndex + 1
-            lastTextureLoadTime = currentTime
-            return true
-        end
-
-        if skinTextureIndex > 311 and mapTextureIndex > 143 and mapIconTextureIndex > 63 then
-            debugMessage("Loading done", true, true)
+    -- Ensure we have tasks queued (first run or after new downloads)
+    if #textureLoadQueue == 0 then
+        rebuildTextureQueue()
+        if #textureLoadQueue == 0 then
             loadingInProgress[0] = false
             return false
         end
     end
+
+    local startTime = os.clock()
+    local processed = 0
+
+    while processed < texturesPerFrame[0] and #textureLoadQueue > 0 do
+        local task = table.remove(textureLoadQueue, 1)
+        if task then
+            local target
+            if task.category == "skin" then
+                target = skinTextures
+            elseif task.category == "map" then
+                target = mapTextures
+            else
+                target = mapIconTextures
+            end
+
+            if target[task.index] == nil and doesFileExist(task.path) then
+                target[task.index] = imgui.CreateTextureFromFile(task.path)
+                debugMessage(string.format("Loaded %s %d", task.category, task.index), true, true)
+            end
+
+            processed = processed + 1
+        end
+    end
+
+    if #textureLoadQueue == 0 then
+        debugMessage("Loading done", true, true)
+        loadingInProgress[0] = false
+        return false
+    end
+
     return true
 end
 
@@ -7788,7 +7894,7 @@ recentLimit = 3
 menuData = {states = {}, previous = {}}
 for name, data in pairs(menu) do
     menuData.states[name] = data.window
-    menuData.previous[name] = data.window
+    menuData.previous[name] = new.bool(data.window[0])
 end
 
 function getRandomMessage(messages)
@@ -7846,7 +7952,7 @@ function customTitleBar(key, title)
     imgui.PushStyleColor(imgui.Col.ChildBg, Windows.colors.titleBar)
     imgui.BeginChild("##titlebar_"..key, imgui.ImVec2(menu[key].size.x - titleCloseBtnSize.x, 30), false)
     
-    imgui.PushFont(fontData.medium.font)
+    imgui.PushFont(fontData.medium.ptr)
     imgui.SetCursorPos(titleTextPos)
     imgui_funcs.TextColoredRGB(title)
 
@@ -7860,7 +7966,7 @@ function customTitleBar(key, title)
         menu[key].window[0] = false
     end
     imgui.PopFont()
-    imgui.PushFont(fontData.small.font)
+    imgui.PushFont(fontData.small.ptr)
     imgui_funcs.CustomTooltip("Close (ESC)")
     imgui.PopFont()
 end
@@ -7950,8 +8056,8 @@ sideMenuButtons = {
             resetLockerKeyFunctions()
             setupLockerKeyFunctions()
 
-            vehicles.initialFetch = false
-            vehicles.populating = true
+            vehicles.initialFetch[0] = false
+            vehicles.populating[0] = true
             sampSendChat("/vst")
 
             checkAutoFetches()
@@ -8094,7 +8200,7 @@ function createFontMenuElement(name, title, element, disableColor)
 end
 
 function renderAutoBind()
-    imgui.PushFont(fontData.medium.font)
+    imgui.PushFont(fontData.medium.ptr)
 
     imgui.Text(string.format('%s:', scriptName:upperFirst()))
     imgui.Indent()
@@ -8135,7 +8241,7 @@ end
 function renderGuard()
     local mode = _str(Settings.mode)
     if mode == "Family" or mode == "Civilian" then
-        imgui.PushFont(fontData.medium.font)
+        imgui.PushFont(fontData.medium.ptr)
 
         imgui.Checkbox(string.format("Guard %s", AutoVest.guardFeatures[0] and "Enabled" or "Disabled"), AutoVest.guardFeatures)
         imgui_funcs.CustomTooltip("When this is disabled all features related to sending guard requests will be disabled.")
@@ -8188,16 +8294,16 @@ function renderGuard()
 
         imgui.Text("Offered To:")
         imgui.Indent()
-        createFontMenuElement("OfferedTo", "Vest To", Elements.offeredTo, false)
+        createFontMenuElement("OfferedTo", "Vest To", Elements.OfferedTo, false)
         imgui.Unindent()
         imgui.Text("Offered From:")
         imgui.Indent()
-        createFontMenuElement("OfferedFrom", "Vest From", Elements.offeredFrom, false)
+        createFontMenuElement("OfferedFrom", "Vest From", Elements.OfferedFrom, false)
         imgui.Unindent()
 
         imgui.PopFont()
     elseif mode == "Faction" then
-        imgui.PushFont(fontData.medium.font)
+        imgui.PushFont(fontData.medium.ptr)
 
         imgui.Checkbox(string.format("Guard %s", AutoVest.guardFeatures and "Enabled" or "Disabled"), AutoVest.guardFeatures)
         imgui_funcs.CustomTooltip("When this is disabled all features related to sending guard requests will be disabled.")
@@ -8264,11 +8370,11 @@ function renderGuard()
 
         imgui.Text("Offered To:")
         imgui.Indent()
-        createFontMenuElement("OfferedTo", "Vest To", Elements.offeredTo, false)
+        createFontMenuElement("OfferedTo", "Vest To", Elements.OfferedTo, false)
         imgui.Unindent()
         imgui.Text("Offered From:")
         imgui.Indent()
-        createFontMenuElement("OfferedFrom", "Vest From", Elements.offeredFrom, false)
+        createFontMenuElement("OfferedFrom", "Vest From", Elements.OfferedFrom, false)
         imgui.Unindent()
 
         imgui.PopFont()
@@ -8350,15 +8456,15 @@ function keyEditor(title, index, description)
     local keyBinds = Keybinds[index]
 
     if not keyBinds then
-        --Keybinds[index] = deepCopy(DefaultKeybinds[index])
+        Keybinds[index] = deepCopyCdata(DefaultKeybinds[index])
     end
 
     if not keyBinds.Keys then
-        --Keybinds[index].Keys = deepCopy(DefaultKeybinds[index].Keys)
+        Keybinds[index].Keys = deepCopyCdata(DefaultKeybinds[index].Keys)
     end
 
     if not keyBinds.Types then
-        --Keybinds[index].Types = deepCopy(DefaultKeybinds[index].Types)
+        Keybinds[index].Types = deepCopyCdata(DefaultKeybinds[index].Types)
     end
 
     imgui.BeginGroup()
@@ -8597,7 +8703,7 @@ function renderWanted()
 
     imgui.Text("Expiry Times")
     imgui.SameLine(imgui.GetCursorPosX() + 55)
-    imgui.PushFont(fontData.small.font)
+    imgui.PushFont(fontData.small.ptr)
     imgui.Text("(seconds)")
     imgui.PopFont()
     imgui.Indent()
@@ -8705,7 +8811,7 @@ function renderWanted()
 
     if Wanted.ShowPreview[0] then
         imgui.SameLine()
-        imgui.PushFont(fontData.small.font)
+        imgui.PushFont(fontData.small.ptr)
         imgui.PushStyleColor(imgui.Col.ChildBg, Wanted.ShowBackground[0] and Wanted.BackgroundColor or noBackground)
         imgui.PushStyleColor(imgui.Col.Border, Wanted.ShowBorder[0] and Wanted.BorderColor or noBackground)
         imgui.PushStyleVarFloat(imgui.StyleVar.ChildBorderSize, Wanted.BorderSize[0])
@@ -8720,7 +8826,7 @@ function renderWanted()
             end
 
             if Wanted.ShowRefresh[0] then
-                imgui.PushFont(fontData.xsmall.font)
+                imgui.PushFont(fontData.xsmall.ptr)
                 local icon = string.format("{%06x}%s", Wanted.RefreshColor, getImGuiFontIcon("CHECK"))
                 imgui.SetCursorPosX(imgui.GetWindowWidth() - imgui_funcs.calcTextSize(icon).x * 1.5 - Wanted.BorderSize[0] / 2)
                 imgui.SetCursorPosY(imgui_funcs.calcTextSize(icon).y / 2 + Wanted.BorderSize[0] / 2)
@@ -8925,7 +9031,7 @@ function renderConfirm()
     if menu.Confirm.update[0] then
         imgui.SetCursorPos(cursorMenuPos)
         if imgui.BeginChild("##confirm", confirmChildSize, false) then
-            imgui.PushFont(fontData.medium.font)
+            imgui.PushFont(fontData.medium.ptr)
             imgui_funcs.TextColoredRGB(string.format('{%06x}Installed: {%06x}%s', 
                 clr_GREY,
                 clr_WHITE,
@@ -8956,7 +9062,7 @@ function renderConfirm()
             imgui_funcs.TextColoredRGB(string.format("(%s)", timeAgoString(os.time(parseDateString(currentContent.date .. " " .. currentContent.time)))))
             imgui.PopFont()
 
-            imgui.PushFont(fontData.large.font)
+            imgui.PushFont(fontData.large.ptr)
             imgui_funcs.TextColoredRGB(string.format('{%06x}Are you sure you want to update %s?', clr_GREY, scriptName))
 
             local mainClr = (updateStatus == "new_version" or updateStatus == "beta_version" or updateStatus == "outdated") and imguiRGBA["GREEN"] or Windows.colors.mainAlt
@@ -8965,7 +9071,7 @@ function renderConfirm()
                 menu.Confirm.update[0] = false
                 menu.Confirm.window[0] = false
             end
-            imgui.PushFont(fontData.medium.font)
+            imgui.PushFont(fontData.medium.ptr)
             imgui_funcs.CustomTooltip(Urls.script())
             imgui.PopFont()
             imgui.SameLine()
@@ -8978,7 +9084,7 @@ function renderConfirm()
                 end
             end
             imgui.PopFont()
-            imgui.PushFont(fontData.medium.font)
+            imgui.PushFont(fontData.medium.ptr)
             imgui_funcs.CustomTooltip("Close the update menu.")
             imgui.SameLine()
             if imgui_funcs.CustomButton(getImGuiFontIcon("QUESTION_CIRCLE") .. ' Changes', Windows.colors.main, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, confirmChangesBtnSize) then
@@ -9015,7 +9121,7 @@ function renderConfirm()
         end
         imgui.EndChild()
     else
-        imgui.PushFont(fontData.medium.font)
+        imgui.PushFont(fontData.medium.ptr)
         if imgui.Button("Update") then
             menu.Confirm.update[0] = true
         end
@@ -9025,12 +9131,12 @@ end
 
 function renderMainSettings()
     imgui.SetCursorPosY(30)
-    imgui.PushFont(fontData.medium.font)
+    imgui.PushFont(fontData.medium.ptr)
     if imgui.BeginChild("##SideButtons", child_size1, false) then
         for i, button in ipairs(sideMenuButtons) do
             if button.font then
                 imgui.SetCursorPosY(cursor_positions_y_buttons1[i])
-                imgui.PushFont(fontData[button.font].font)
+                imgui.PushFont(fontData[button.font].ptr)
                 local icon = button.icon
                 if type(icon) == "function" then
                     icon = icon()
@@ -9038,7 +9144,7 @@ function renderMainSettings()
                 if imgui_funcs.CustomButton(icon, button.color, button.hoveredColor, button.activeColor, button.textColor, button_size_small) then
                     local ok, result = pcall(button.action)
                     if not ok then
-                        logToFile("Error in side menu action function: " .. result, "error")
+                        logToFile("Error in side menu action function: " .. removeScriptPath(result), "error")
                     end
                 end
                 imgui.PopFont()
@@ -9050,7 +9156,7 @@ function renderMainSettings()
     imgui.PopFont()
 
     imgui.SetCursorPos(mainPagesCursorPos)
-    imgui.PushFont(fontData.medium.font)
+    imgui.PushFont(fontData.medium.ptr)
     if imgui.BeginChild("##Pages", child_size2, false) then
         for i, button in ipairs(topMenuButtons) do
             if button.id == 1 then
@@ -9096,11 +9202,11 @@ function renderMainSettings()
         for _, button in ipairs(topMenuButtons) do
             if button.id == menu.Settings.pageId and button.render then
                 imgui.SetCursorPos(button.padding)
-                imgui.PushFont(fontData.medium.font)
+                imgui.PushFont(fontData.medium.ptr)
                 imgui.BeginGroup()
                 local ok, result = pcall(button.render, _str(Settings.mode))
                 if not ok then
-                    logToFile("Error in render page function: " .. result, "error")
+                    logToFile("Error in render page function: " .. removeScriptPath(result), "error")
                 end
                 imgui.EndGroup()
                 imgui.PopFont()
@@ -9114,7 +9220,7 @@ function renderMainSettings()
     if imgui.BeginChild("##BottomSettings", child_size_bottom, false) then
         local mode = _str(Settings.mode) or "N/A"
 
-        imgui.PushFont(fontData.medium.font)
+        imgui.PushFont(fontData.medium.ptr)
         if imgui.Button(mode) then
             if mode == "Civilian" then
                 copy(Settings.mode, "Faction")
@@ -9164,7 +9270,7 @@ chargeData = {
 }
 
 function renderChargeMenu()
-    imgui.PushFont(fontData.medium.font)
+    imgui.PushFont(fontData.medium.ptr)
     imgui.SetCursorPosY(30)
     if imgui.BeginChild("charges", chargeChildSize, false) then
         if #chargeList.Charges > 0 then
@@ -9304,7 +9410,7 @@ end
 
 function renderSkins()
     local mode = _str(Settings.mode)
-    imgui.PushFont(fontData.medium.font)
+    imgui.PushFont(fontData.medium.ptr)
     imgui.PushStyleVarFloat(imgui.StyleVar.ScrollbarSize, skinScrollSize[0])
     if mode == "Family" or mode == "Civilian" then
         if not menu.Skins.editingSkins[0] then
@@ -9472,7 +9578,7 @@ function renderSkins()
 end
 
 function renderNames()
-    imgui.PushFont(fontData.medium.font)
+    imgui.PushFont(fontData.medium.ptr)
 
     imgui.SetCursorPos(cursorMenuPos)
     local url = _str(AutoVest.namesUrl)
@@ -9632,7 +9738,7 @@ function onWindowMessage(msg, wparam, lparam)
                 if msg == wm.WM_KEYDOWN or msg == wm.WM_SYSKEYDOWN then
                     if not wasDown then
                         consumeWindowMessage(true, false)
-                        escapePressed = true
+                        escapePressed[0] = true
                     end
                 end
             end
@@ -9679,32 +9785,31 @@ function undoColor(colorVec, defaultColorVec, label, useAlpha)
     end
 end
 
+function needCursor()
+    local needCursor = false
+    for key, state in pairs(menuData.states) do
+        if state[0] and menu[key].allowCursor and menu[key].allowCursor[0] then
+            needCursor = true
+            break
+        end
+    end
+    return needCursor
+end
+
 noBackground = imgui.ImVec4(0, 0, 0, 0)
 imgui.OnFrame(function() return menuInitialized[0] end,
 function(self)
-    if not isSampLoaded() or not isSampAvailable() then return end
-
     local io = imgui.GetIO()
     if loadingInProgress[0] then
         local ok, result = pcall(loadTextures)
         if not ok then
-            debugMessage(result, true, true)
+            debugMessage(removeScriptPath(result), true, true)
         end
     end
 
-    local anyMenuOpen = false
-    for key, state in pairs(menuData.states) do
-        if state[0] and menu[key].allowCursor[0] then
-            anyMenuOpen = true
-            break
-        end
-    end
+    if not isSampLoaded() or not isSampAvailable() or not isSampfuncsLoaded() then print("SAMP not available [OnFrame]") return end
 
-    if not isPauseMenuActive() then
-        self.HideCursor = not anyMenuOpen or cursorActive[0]
-    end
-
-    if escapePressed then
+    if escapePressed[0] then
         for key, state in pairs(menuData.states) do
             if not menu[key].overlay[0] then
                 if state[0] then
@@ -9725,10 +9830,15 @@ function(self)
                 menuData.previous[key][0] = false
             end
         end
-        escapePressed = false
+
+        self.HideCursor = not needCursor()
+        
+        escapePressed[0] = false
     else
         for key, state in pairs(menuData.states) do
             if menuData.previous[key][0] and not state[0] then
+                self.HideCursor = not needCursor()
+
                 if key == "Settings" then
 
                 end
@@ -9747,12 +9857,26 @@ function(self)
             end
 
             if not menuData.previous[key][0] and state[0] then
+                self.HideCursor = not needCursor()
+
                 if key == "Settings" then
                     paddingWanted[0] = Wanted.Padding.x
                     paddingWanted[1] = Wanted.Padding.y
                 end
+
+                if key == "FastMap" then
+                    if gangZonePoolPtr ~= sampGetGangzonePoolPtr() then
+                        gangZonePoolPtr = sampGetGangzonePoolPtr()
+                        gangZoneData = ffi.cast('struct stGangzonePool*', gangZonePoolPtr)
+                        debugMessage(string.format("Updated Gangzone Pool Pointer: 0x%X", gangZonePoolPtr), true, true)
+                    end
+                end
             end
             menuData.previous[key][0] = state[0]
+        end
+
+        if sampIsCursorActive() then
+            self.HideCursor = true
         end
     end
 
@@ -9760,7 +9884,7 @@ function(self)
         imgui.SetNextWindowPos(imgui.ImVec2(10, 10), imgui.Cond.FirstUseEver)
         imgui.SetNextWindowSize(imgui.ImVec2(200, 200), imgui.Cond.FirstUseEver)
         if imgui.Begin("Color Editor", colorEditor, imgui.WindowFlags.NoResize) then
-            imgui.PushFont(fontData.medium.font)
+            imgui.PushFont(fontData.medium.ptr)
 
             editColor('##Title Bar Color Editor', titleBarWindowColor, Windows.colors.titleBar, "Title Bar Color", true)
             undoColor(Windows.colors.titleBar, DefaultWindows.colors.titleBar, "Title Bar", true)
@@ -9801,7 +9925,7 @@ function(self)
 
             local ok, result = pcall(renderMainSettings)
             if not ok then
-                debugMessage(string.format("renderMainSettings error: %s", tostring(result):gsub(scriptPath..":", "")), true, true)
+                debugMessage(string.format("renderMainSettings error: %s", removeScriptPath(result)), true, true)
             end
         end
         imgui.End()
@@ -9816,7 +9940,7 @@ function(self)
 
             local ok, result = pcall(renderChargeMenu)
             if not ok then
-                debugMessage(string.format("renderChargeMenu error: %s", tostring(result):gsub(scriptPath..":", "")), true, true)
+                debugMessage(string.format("renderChargeMenu error: %s", removeScriptPath(result)), true, true)
             end
         end
         imgui.End()
@@ -9833,7 +9957,7 @@ function(self)
 
             local ok, result = pcall(renderSkins)
             if not ok then
-                debugMessage(string.format("renderSkins error: %s", tostring(result):gsub(scriptPath..":", "")), true, true)
+                debugMessage(string.format("renderSkins error: %s", removeScriptPath(result)), true, true)
             end
         end
         imgui.End()
@@ -9849,7 +9973,7 @@ function(self)
             
             local ok, result = pcall(renderNames)
             if not ok then
-                debugMessage(string.format("renderNames error: %s", tostring(result):gsub(scriptPath..":", "")), true, true)
+                debugMessage(string.format("renderNames error: %s", removeScriptPath(result)), true, true)
             end
         end
         imgui.End()
@@ -9865,7 +9989,7 @@ function(self)
             imgui.PushStyleVarFloat(imgui.StyleVar.FrameRounding, 5)
             local ok, result = pcall(renderConfirm)
             if not ok then
-                debugMessage(string.format("renderConfirm error: %s", tostring(result):gsub(scriptPath..":", "")), true, true)
+                debugMessage(string.format("renderConfirm error: %s", removeScriptPath(result)), true, true)
             end
             imgui.PopStyleVar()
         end
@@ -9874,8 +9998,8 @@ function(self)
         imgui.PopStyleVar()
     end
 
-    if menu.Wanted.window[0] and Wanted.Enabled[0] and wanted.lawyer and activeCheck(false, false, true, false, true) and sampGetChatDisplayMode() > 0 and not isKeyDown(VK_F10) and wanted.listReceived then
-        imgui.PushFont(fontData.xlarge.font)
+    if menu.Wanted.window[0] and Wanted.Enabled[0] and wanted.lawyer[0] and activeCheck(false, false, true, false, true) and sampGetChatDisplayMode() > 0 and not isKeyDown(VK_F10) and wanted.listReceived[0] then
+        imgui.PushFont(fontData.xlarge.ptr)
 
         local borderSize = Wanted.BorderSize[0]
         local rounding = Wanted.Rounding[0]
@@ -9934,13 +10058,13 @@ function(self)
             end
 
             if Wanted.ShowRefresh[0] then
-                local timeRemaining = Wanted.Timer[0] - (os.clock() - wanted.lastUpdate)
+                local timeRemaining = Wanted.Timer[0] - (os.clock() - wanted.lastUpdate[0])
                 if timeRemaining >= (Wanted.Timer[0] - 1) and timeRemaining <= Wanted.Timer[0] + 1 then
                     local icon = string.format("{%06x}%s", Wanted.RefreshColor, getImGuiFontIcon("CHECK"))
                     local iconSize = imgui_funcs.calcTextSize(icon)
                     imgui.SetCursorPosX(winSize.x - iconSize.x - (borderSize * 0.25 - 2))
                     imgui.SetCursorPosY((iconSize.y - borderSize) / 2)
-                    imgui.PushFont(fontData.xsmall.font)
+                    imgui.PushFont(fontData.xsmall.ptr)
                     imgui_funcs.TextColoredRGB(icon)
                     imgui.PopFont()
                 end
@@ -9985,7 +10109,7 @@ function(self)
         if imgui.Begin("VehicleStorage", menu.VehicleStorage.window, menu.VehicleStorage.flags) then
             imgui.SetCursorPosX(imgui.GetWindowWidth() - 20)
             imgui.SetCursorPosY(5)
-            imgui.PushFont(fontData.xsmall.font)
+            imgui.PushFont(fontData.xsmall.ptr)
             local textColor = menu.VehicleStorage.dragging[0] and imguiRGBA["REALGREEN"] or imguiRGBA["REALRED"]
             if imgui_funcs.CustomButton(getImGuiFontIcon("MAP_PIN"), imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], textColor, button_size_small2) then
                 menu.VehicleStorage.dragging[0] = not menu.VehicleStorage.dragging[0]
@@ -10000,7 +10124,7 @@ function(self)
 
             imgui.SetCursorPosX(imgui.GetWindowWidth() - 40)
             imgui.SetCursorPosY(5)
-            imgui.PushFont(fontData.xsmall.font)
+            imgui.PushFont(fontData.xsmall.ptr)
             if imgui_funcs.CustomButton(getImGuiFontIcon("LOCK"), imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["REALGREEN"], button_size_small2) then
                 sampSendChat("/pvlock")
             end
@@ -10009,7 +10133,7 @@ function(self)
             local textSize = imgui_funcs.calcTextSize(menu.VehicleStorage.title())
             imgui.SetCursorPosX(imgui.GetWindowWidth() / 2 - textSize.x / 2)
             imgui.SetCursorPosY(5)
-            imgui.PushFont(fontData.medium.font)
+            imgui.PushFont(fontData.medium.ptr)
             imgui_funcs.TextColoredRGB(menu.VehicleStorage.title())
 
             imgui.SetCursorPosX(10)
@@ -10024,9 +10148,10 @@ function(self)
                     else
                         imgui.PushStyleVarVec2(imgui.StyleVar.FramePadding, imgui.ImVec2(4, 1))
                         local vehStatus = removeHexBrackets(vehText.status[i])
-                        if imgui_funcs.CustomButton(vehStatus .. "##" .. i, imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], statusVehicleColors[vehText.status[i]]) then
-                            vehicles.spawning = true
-                            vehicles.currentIndex = i - 1
+                        local vehColor = statusVehicleColors[vehText.status[i]] or imguiRGBA["RED"]
+                        if imgui_funcs.CustomButton(vehStatus .. "##" .. i, imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], vehColor) then
+                            vehicles.spawning[0] = true
+                            vehicles.currentIndex[0] = i - 1
                             sampSendChat("/vst")
                         end
                         imgui.PopStyleVar()
@@ -10055,7 +10180,7 @@ function(self)
         if imgui.Begin("FastMap", menu.FastMap.window, menu.FastMap.flags) then
             local ok, result = pcall(renderFastMap)
             if not ok then
-                debugMessage(string.format("renderFastMap error: %s", tostring(result):gsub(scriptPath..":", "")), true, true)
+                debugMessage(string.format("renderFastMap error: %s", removeScriptPath(result)), true, true)
             end
         end
         imgui.End()
@@ -10070,7 +10195,7 @@ function(self)
 
             local ok, result = pcall(renderATM)
             if not ok then
-                debugMessage(string.format("renderATM error: %s", tostring(result):gsub(scriptPath..":", "")), true, true)
+                debugMessage(string.format("renderATM error: %s", removeScriptPath(result)), true, true)
             end
         end
         imgui.End()
@@ -10093,7 +10218,7 @@ atmTransferHoverClr = imgui.ImVec4(0.8, 0.62, 0.22, 1)
 atmTransferActClr = imgui.ImVec4(0.6, 0.48, 0.14, 1)
 
 function renderATM()
-    imgui.PushFont(fontData.large.font)
+    imgui.PushFont(fontData.large.ptr)
     if imgui.BeginChild("##atm_content", imgui.ImVec2(menu.ATM.size.x, menu.ATM.size.y - 35), false) then
         imgui.SetCursorPos(imgui.ImVec2(0, 0))
 
@@ -10108,7 +10233,7 @@ function renderATM()
         imgui.PopFont()
 
         imgui.SetCursorPosY(60)
-        imgui.PushFont(fontData.medium.font)
+        imgui.PushFont(fontData.medium.ptr)
 
         imgui.SetCursorPosX(30)
         imgui.AlignTextToFramePadding()
@@ -10231,8 +10356,8 @@ function getGameRadarOrientation()
 end
 
 function convertGameCoordsToImGuiMapCoords(gameX, gameY)
-    local totalMapWidth = baseSize * 12 * mapZoom
-    local totalMapHeight = baseSize * 12 * mapZoom
+    local totalMapWidth = baseSize[0] * 12 * mapZoom[0]
+    local totalMapHeight = baseSize[0] * 12 * mapZoom[0]
     
     local adjustedX = (gameX + 3000) / 6000
     local adjustedY = (gameY + 3000) / 6000
@@ -10244,8 +10369,8 @@ function convertGameCoordsToImGuiMapCoords(gameX, gameY)
 end
 
 function convertGameCoordsToRotatedMapCoords(gameX, gameY, centerX, centerY)
-    local totalMapWidth = baseSize * 12 * mapZoom
-    local totalMapHeight = baseSize * 12 * mapZoom
+    local totalMapWidth = baseSize[0] * 12 * mapZoom[0]
+    local totalMapHeight = baseSize[0] * 12 * mapZoom[0]
     
     local normalizedX = (gameX + 3000) / 6000
     local normalizedY = (gameY + 3000) / 6000
@@ -10253,7 +10378,7 @@ function convertGameCoordsToRotatedMapCoords(gameX, gameY, centerX, centerY)
     local mapX = normalizedX * totalMapWidth
     local mapY = (1 - normalizedY) * totalMapHeight
     
-    if isMapRotating then
+    if isMapRotating[0] then
         local centerMapX, centerMapY = convertGameCoordsToImGuiMapCoords(centerX, centerY)
         
         local relX = mapX - centerMapX
@@ -10287,26 +10412,26 @@ function renderFastMap()
                 local cursorPosX = mousePos.x - windowPos.x + scrollX
                 local cursorPosY = mousePos.y - windowPos.y + scrollY
             
-                zoomAnchorWorldX = cursorPosX / (baseSize * 12 * mapZoom)
-                zoomAnchorWorldY = cursorPosY / (baseSize * 12 * mapZoom)
+                zoomAnchorWorldX = cursorPosX / (baseSize[0] * 12 * mapZoom[0])
+                zoomAnchorWorldY = cursorPosY / (baseSize[0] * 12 * mapZoom[0])
                 zoomAnchorCursorX = mousePos.x - windowPos.x
                 zoomAnchorCursorY = mousePos.y - windowPos.y
-                zooming = true
+                zooming[0] = true
             
                 local zoomDelta = wheel * 0.1
-                targetZoom = math.max(minZoom, math.min(maxZoom, targetZoom + zoomDelta))
+                targetZoom[0] = math.max(minZoom[0], math.min(maxZoom[0], targetZoom[0] + zoomDelta))
             end
 
-            if zooming then
-                mapZoom = lerp(mapZoom, targetZoom, 0.5)
-                local newWidth = baseSize * 12 * mapZoom
+            if zooming[0] then
+                mapZoom[0] = lerp(mapZoom[0], targetZoom[0], 0.5)
+                local newWidth = baseSize[0] * 12 * mapZoom[0]
                 local newScrollX = (zoomAnchorWorldX * newWidth) - zoomAnchorCursorX
                 local newScrollY = (zoomAnchorWorldY * newWidth) - zoomAnchorCursorY
                 imgui.SetScrollX(newScrollX)
                 imgui.SetScrollY(newScrollY)
-                if math.abs(mapZoom - targetZoom) < 0.001 then
-                    mapZoom = targetZoom
-                    zooming = false
+                if math.abs(mapZoom[0] - targetZoom[0]) < 0.001 then
+                    mapZoom[0] = targetZoom[0]
+                    zooming[0] = false
                 end
             end
     
@@ -10314,29 +10439,35 @@ function renderFastMap()
                 menu.FastMap.dragging[0] = false
                 local mousePos = imgui.GetMousePos()
                 
-                if not isDragging then
-                    isDragging = true
-                    lastMouseX = mousePos.x
-                    lastMouseY = mousePos.y
+                if not isDragging[0] then
+                    isDragging[0] = true
+                    lastMouseX[0] = mousePos.x
+                    lastMouseY[0] = mousePos.y
                 else
-                    local deltaX = mousePos.x - lastMouseX
-                    local deltaY = mousePos.y - lastMouseY
+                    local deltaX = mousePos.x - lastMouseX[0]
+                    local deltaY = mousePos.y - lastMouseY[0]
                     
                     imgui.SetScrollX(imgui.GetScrollX() - deltaX)
                     imgui.SetScrollY(imgui.GetScrollY() - deltaY)
                     
-                    lastMouseX = mousePos.x
-                    lastMouseY = mousePos.y
+                    lastMouseX[0] = mousePos.x
+                    lastMouseY[0] = mousePos.y
                 end
             else
-                isDragging = false
+                isDragging[0] = false
                 imgui_funcs.resetCurrentWindowDragging()
                 menu.FastMap.dragging[0] = true
             end
         end
 
         for i = 0, 143 do
-            imgui.Image(mapTextures[i], imgui.ImVec2(baseSize * mapZoom, baseSize * mapZoom))
+            local size = imgui.ImVec2(baseSize[0] * mapZoom[0], baseSize[0] * mapZoom[0])
+            local tile = mapTextures[i]
+            if tile then
+                imgui.Image(tile, size)
+            else
+                imgui.Dummy(size)
+            end
             if i % 12 ~= 11 then
                 imgui.SameLine()
             end
@@ -10344,7 +10475,7 @@ function renderFastMap()
 
         local playerX, playerY, playerZ = getCharCoordinates(PLAYER_PED)
         local mapX, mapY
-        if isMapRotating then
+        if isMapRotating[0] then
             mapX, mapY = convertGameCoordsToRotatedMapCoords(playerX, playerY, playerX, playerY)
         else
             mapX, mapY = convertGameCoordsToImGuiMapCoords(playerX, playerY)
@@ -10368,10 +10499,10 @@ function renderFastMap()
         
         local windowPos = imgui.GetWindowPos()
 
-        local markerSizeSelf = 3.0 * mapZoom
-        local markerSizeOther = 4.0 * mapZoom
-        local mapIconSize = 5.0 * mapZoom
-        local markerSizeCars = 2.5 * mapZoom
+        local markerSizeSelf = 3.0 * mapZoom[0]
+        local markerSizeOther = 4.0 * mapZoom[0]
+        local mapIconSize = 5.0 * mapZoom[0]
+        local markerSizeCars = 2.5 * mapZoom[0]
 
         local fastmapDrawList = imgui.GetWindowDrawList()
         
@@ -10379,7 +10510,7 @@ function renderFastMap()
             local currentTime = os.clock()
             local flashFactor = (math.sin(currentTime * math.pi * 2) + 1) / 2
             
-            for i = 0, gangZoneCount do
+            for i = 0, gangZoneCount[0] do
                 if gangZoneData.iIsListed[i] ~= 0 and gangZoneData.pGangzone[i] ~= nil then
                     local pos = gangZoneData.pGangzone[i].fPosition
                     local mainColor = colors.convertColor(gangZoneData.pGangzone[i].dwColor, true, true)
