@@ -1,5 +1,5 @@
 local DownloadManager = {}
-DownloadManager._VERSION = '1.0.3'
+DownloadManager._VERSION = '1.0.3a'
 DownloadManager.__index = DownloadManager
 
 -- Default configuration
@@ -10,7 +10,8 @@ local defaultConfig = {
     maxRetries = 3,
     retryDelay = 1, -- seconds
     maxRedirects = 5,
-    verifySSL = true
+    verifySSL = true,
+    tempDir = getWorkingDirectory() .. '\\temp\\'
 }
 
 -- Required libraries
@@ -49,7 +50,7 @@ if not _G['lanes.download_manager'] then
             cpath = package.cpath,
         },
     },
-    function(linda, taskType, fileUrl, filePath, identifier)
+    function(linda, taskType, fileUrl, filePath, identifier, tempFilePath)
         local ltn12 = require('ltn12')       -- For HTTP progress sink
         local http = require('socket.http')  -- For HTTP requests
         local https = require('ssl.https')   -- For HTTPS requests
@@ -57,6 +58,7 @@ if not _G['lanes.download_manager'] then
         local url = require('socket.url')    -- URL parsing
 
         if taskType == "download" then
+            local writePath = tempFilePath or filePath
             -- Ensure the output directory exists
             local dir = filePath:match("^(.*[/\\])")
             if dir and dir ~= "" then
@@ -77,6 +79,25 @@ if not _G['lanes.download_manager'] then
                 end
             end
 
+            local wdir = writePath:match("^(.*[/\\])")
+            if wdir and wdir ~= "" then
+                local attrs = lfs.attributes(wdir)
+                if not attrs then
+                    local path = ""
+                    for folder in string.gmatch(wdir, "[^/\\]+[/\\]?") do
+                        path = path .. folder
+                        local attr = lfs.attributes(path)
+                        if not attr then
+                            local success, err = lfs.mkdir(path)
+                            if not success then
+                                linda:send('error_' .. identifier, { error = "Directory Creation Error: " .. tostring(err) })
+                                return
+                            end
+                        end
+                    end
+                end
+            end
+
             -- Prepare variables for progress tracking
             local progressData = {
                 downloaded = 0,
@@ -84,7 +105,7 @@ if not _G['lanes.download_manager'] then
             }
 
             -- Create a sink that writes to the file and updates progress
-            local outputFile, err = io.open(filePath, "wb")
+            local outputFile, err = io.open(writePath, "wb")
             if not outputFile then
                 linda:send('error_' .. identifier, { error = "File Open Error: " .. tostring(err) })
                 return
@@ -149,10 +170,6 @@ if not _G['lanes.download_manager'] then
                         progressData.downloaded = progressData.total
                     end
                     
-                    linda:send('completed_' .. identifier, {
-                        downloaded = progressData.downloaded,
-                        total = progressData.total,
-                    })
                     return nil  -- End the sink
                 end
             end
@@ -170,9 +187,38 @@ if not _G['lanes.download_manager'] then
 
             -- Handle unsuccessful requests
             if not requestSuccess or not (requestCode == 200 or requestCode == 206) then
-                os.remove(filePath)  -- Remove incomplete file
+                os.remove(writePath)
                 local errorMsg = "HTTP Error: " .. tostring(requestCode)
                 linda:send('error_' .. identifier, { error = errorMsg })
+            else
+                if writePath ~= filePath then
+                    local attr = lfs.attributes(filePath)
+                    if attr then
+                        os.remove(filePath)
+                    end
+                    local ok, err = os.rename(writePath, filePath)
+                    if not ok then
+                        local src = io.open(writePath, "rb")
+                        if src then
+                            local dst = io.open(filePath, "wb")
+                            if dst then
+                                while true do
+                                    local data = src:read(65536)
+                                    if not data then break end
+                                    local w = dst:write(data)
+                                    if not w then break end
+                                end
+                                dst:close()
+                            end
+                            src:close()
+                            os.remove(writePath)
+                        end
+                    end
+                end
+                linda:send('completed_' .. identifier, {
+                    downloaded = progressData.downloaded,
+                    total = progressData.total,
+                })
             end
 
         elseif taskType == "fetch" then
@@ -211,14 +257,17 @@ if not _G['lanes.download_manager'] then
     },
     function(linda)
         while true do
-            local key, val = linda:receive(0.2, 'request')
-            if key == 'request' and val then
+            local key, val = linda:receive(0.2, 'request', 'shutdown')
+            if key == 'shutdown' then
+                break
+            elseif key == 'request' and val then
                 local taskType = val.taskType
                 local fileUrl = val.url
                 local filePath = val.filePath
                 local identifier = val.identifier
+                local tempFilePath = val.tempFilePath
 
-                local success, laneOrErr = pcall(download_lane_gen, linda, taskType, fileUrl, filePath, identifier)
+                local success, laneOrErr = pcall(download_lane_gen, linda, taskType, fileUrl, filePath, identifier, tempFilePath)
                 if not success then
                     linda:send('error_' .. identifier, { error = "Failed to start lane: " .. tostring(laneOrErr) })
                 end
@@ -241,6 +290,7 @@ function DownloadManager:initialize(config)
         downloadQueue = {},
         fetchQueue = {},
         downloadsInProgress = {},
+        originalTable = {},
         fetchesInProgress = {},
         activeDownloads = 0,
         activeFetches = 0,
@@ -258,6 +308,7 @@ function DownloadManager:initialize(config)
         hasCompleted = false,
         totalFiles = 0,
         completedFiles = 0,
+        lastCompletedFiles = 0,
         
         -- Batches
         pendingBatches = {},
@@ -272,6 +323,8 @@ end
 
 function DownloadManager:queueDownloads(fileTable, onComplete, onProgress)
     table.insert(self.pendingBatches, {files = fileTable, onComplete = onComplete, onProgress = onProgress})
+
+    self.originalTable = fileTable
 
     if not self.isDownloading then
         self:processNextBatch()
@@ -316,8 +369,8 @@ function DownloadManager:completeBatch()
     end
     self.hasCompleted = true
     self.isDownloading = false
-    if self.onCompleteCallback then
-        self.onCompleteCallback(self.completedFiles > 0)
+    if self.onCompleteCallback and #self.downloadQueue == 0 then
+        self.onCompleteCallback(self.completedFiles > 0, {lastCompletedFiles = self.lastCompletedFiles, originalTable = self.originalTable})
     end
     self:processNextBatch()
 end
@@ -335,11 +388,19 @@ end
 function DownloadManager:downloadFile(file)
     local identifier = file.index or tostring(file.url)
 
+    local tempFilePath = nil
+    if self.config and self.config.tempDir and self.config.tempDir ~= "" then
+        local basename = file.path:match("([^/\\]+)$")
+        local sep = (self.config.tempDir:sub(-1):match("[/\\]") and "" or "\\")
+        tempFilePath = self.config.tempDir .. sep .. basename
+    end
+
     self.lanesHttp:send('request', {
         taskType = "download",
         url = file.url,
         filePath = file.path,
-        identifier = identifier
+        identifier = identifier,
+        tempFilePath = tempFilePath
     })
 
     self.downloadsInProgress[identifier] = file
@@ -370,6 +431,9 @@ function DownloadManager:updateDownloads()
                 
                 self.completedFiles = self.completedFiles + 1
                 self.activeDownloads = self.activeDownloads - 1
+
+                self.lastCompletedFiles = self.completedFiles
+
                 downloadsToRemove[identifier] = true
                 self:processQueue()
             elseif key == errorKey then
@@ -498,6 +562,21 @@ function DownloadManager:updateFetches()
     if self.activeFetches == 0 and #self.fetchQueue == 0 and not self.isFetching then
         self.isFetching = false
     end
+end
+
+function DownloadManager:uninitialize()
+    local g = _G['lanes.download_manager']
+    if g then
+        pcall(function()
+            if g.linda then g.linda:send('shutdown', true) end
+        end)
+        local lane = g.lane
+        if lane and type(lane.join) == "function" then
+            pcall(function() lane:join() end)
+        end
+        _G['lanes.download_manager'] = nil
+    end
+    self.lanesHttp = nil
 end
 
 return DownloadManager

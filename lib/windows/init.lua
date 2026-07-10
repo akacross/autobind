@@ -3,4 +3,4 @@
 -- Copyright (c) 2016, BlastHack Team <blast.hk>
 
 
-return {msg = require 'windows.message'}
+return {msg = require 'lib.windows.message'}

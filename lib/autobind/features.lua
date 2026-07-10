@@ -1,0 +1,669 @@
+--[[
+    autobind.features — feature loops and dialog/event glue split out of
+    autobind.lua: autofind, sprunk spam, AFK check, dialog responses, the
+    functionsToRun schedule + listenToFunctions, vehicle-storage dialog, and
+    the sampev onSendCommand/onTogglePlayerSpectating/onCreate3DText
+    handlers (single slot each — this module owns them; do not redefine).
+
+    Self-sufficient at load time: gkeys is required directly (same cached
+    instance the dependency loop later injects as _G.gkeys) and this module
+    owns the dialogIds registry (global — the entry's onShowDialog and the
+    chat module read it at runtime).
+]]
+
+local sampev = require('samp.events')
+local gkeys = require('game.keys')
+
+local M = { _VERSION = '0.1.0' }
+
+dialogIds = {
+    abCommand = {
+        help = 22122,
+        cmds = 22123,
+        showkeys = 22124
+    },
+    farmer = {
+        id = 22272,
+        id2 = 22273
+    },
+    radio = {
+        id = 22274
+    },
+    weather = {
+        id = 22275
+    },
+    time = {
+        id = 22276
+    }
+}
+
+function createAutoFind()
+    if not Settings.autoFind[0] then
+        goto skipAutoFind
+    end
+
+    if not autofind.enable[0] or checkTimer(timers.Muted) or isPlayerAFK[0] then
+        goto skipAutoFind
+    end
+
+    if not isPlayerControlOn(h) then
+        goto skipAutoFind
+    end
+
+    if not sampIsPlayerConnected(autofind.playerId[0]) then
+        formattedAddChatMessage("The player you were finding has disconnected, you are no longer finding anyone.")
+        autofind.enable[0] = false
+        goto skipAutoFind
+    end
+
+    local currentTime = os.clock()
+    if autofind.received[0] then
+        if currentTime - timers.Find.sentTime > timers.Find.timeOut then
+            autofind.received[0] = false
+        end
+    end
+
+    if not autofind.received[0] then
+        if currentTime - timers.Find.last >= timers.Find.timer then
+            sampSendChat(string.format("/find %d", autofind.playerId[0]))
+            timers.Find.sentTime = currentTime
+            autofind.received[0] = true
+        end
+    end
+
+    ::skipAutoFind::
+end
+
+function createSprunkSpam()
+    if not usingSprunk[0] then
+        goto skipSprunkSpam
+    end
+
+    if isButtonPressed(h, 15) then
+        usingSprunk[0] = false
+        goto skipSprunkSpam
+    end
+
+    local health = getCharHealth(ped) - hzrpHealth[0]
+    if health == 100 then
+        lua_thread.create(function()
+            setGameKeyState(gkeys.player.ENTERVEHICLE, 255)
+            wait(0)
+            setGameKeyState(gkeys.player.ENTERVEHICLE, 0)
+            return
+        end)
+
+        usingSprunk[0] = false
+        goto skipSprunkSpam
+    end
+    
+    local result, playerId = sampGetPlayerIdByCharHandle(ped)
+    if not result then
+        goto skipSprunkSpam
+    end
+
+    local currentTime = os.clock()
+    if currentTime - timers.Sprunk.last < timers.Sprunk.timer then
+        goto skipSprunkSpam
+    end
+
+    if sampGetPlayerSpecialAction(playerId) == 23 then
+        lua_thread.create(function()
+            setGameKeyState(gkeys.player.FIREWEAPON, 255)
+            wait(0)
+            setGameKeyState(gkeys.player.FIREWEAPON, 0)
+            return
+        end)
+
+        timers.Sprunk.last = currentTime
+    end
+
+    ::skipSprunkSpam::
+end
+
+local afkKeys = {
+    gkeys.player.GOLEFT_GORIGHT,
+    gkeys.player.GOFORWARD_GOBACK,
+    gkeys.player.ENTERVEHICLE,
+    gkeys.player.SPRINT,
+    gkeys.player.FIREWEAPON,
+    gkeys.player.CROUCH,
+    gkeys.player.LOOKBEHIND,
+    gkeys.player.WALK,
+    gkeys.player.JUMP
+}
+
+local initialAFKStart = true
+
+local function setAFKInactive(time)
+    isPlayerAFK[0] = false
+    timers.AFK.last = time
+    timers.AFK.sentTime = time
+end
+
+function createAFKCheck()
+    local currentTime = os.clock()
+
+    if initialAFKStart then
+        setTimer(timers.AFK.timer, timers.AFK)
+        initialAFKStart = false
+        isPlayerAFK[0] = false
+        goto skipAFKCheck
+    end
+
+    if currentTime - timers.AFK.last >= timers.AFK.timer then
+        timers.AFK.last = currentTime
+        isPlayerAFK[0] = true
+        goto skipAFKCheck
+    end
+    
+    if currentTime - timers.AFK.sentTime <= timers.AFK.timeOut then
+        goto skipAFKCheck
+    end
+
+    if chatInputActive[0] then
+        if currentTime - timers.AFK.sentTime >= timers.AFK.timeOut then
+            setAFKInactive(currentTime)
+            goto skipAFKCheck
+        end
+    end
+
+    if isCharInAnyCar(ped) then
+        local vehid = storeCarCharIsInNoSave(ped)
+        if getCarSpeed(vehid) > 1.0 then
+            if currentTime - timers.AFK.sentTime >= timers.AFK.timeOut then
+                setAFKInactive(currentTime)
+                goto skipAFKCheck
+            end
+        end
+    end
+
+    for _, key in ipairs(afkKeys) do
+        if isButtonPressed(h, key) then
+            if currentTime - timers.AFK.sentTime >= timers.AFK.timeOut then
+                setAFKInactive(currentTime)
+                goto skipAFKCheck
+            end
+        end
+    end
+
+    ::skipAFKCheck::
+end
+
+local dialogConfigs = {
+    {
+        id = dialogIds.farmer.id,
+        onButton1 = function()
+            if isCharInAnyCar(ped) or isCharSittingInAnyCar(ped) then
+                formattedAddChatMessage("You cannot close this dialog while in a vehicle.")
+                createFarmerDialog()
+            end
+        end,
+        onButton0 = function()
+            formattedAddChatMessage("You have disabled auto farming.")
+            Settings.autoFarm[0] = false
+            farmer.farming[0] = false
+            farmer.harvesting[0] = false
+            farmer.harvestingCount[0] = 0
+        end
+    },
+    {
+        id = dialogIds.farmer.id2,
+        onButton1 = function()
+            farmer.farming[0] = false
+            farmer.harvesting[0] = false
+            farmer.harvestingCount[0] = 0
+        end,
+        onButton0 = function()
+            farmer.farming[0] = true
+            Settings.autoFarm[0] = true
+            formattedAddChatMessage("You have enabled auto farming.")
+        end
+    },
+    {
+        id = dialogIds.radio.id,
+        onButton1 = function(list)
+            if list ~= 12 then
+                formattedAddChatMessage(("You have selected radio station %d: %s - %s."):format(list, getRadioStationName(list), getRadioStationDesc(list)))
+                lua_thread.create(function()
+                    if not Settings.noRadio[0] then
+                        Settings.noRadio[0] = true
+                        toggleRadio(true)
+                        wait(500)
+                    end
+
+                    if list == 11 then 
+                        list = 24
+                    end
+
+                    setRadioChannel(list)
+                    return
+                end)
+            else
+                formattedAddChatMessage("You have selected radio station 12: Radio Off.")
+                lua_thread.create(function()
+                    if Settings.noRadio[0] then
+                        Settings.noRadio[0] = false
+                        setRadioChannel(list)
+                        wait(500)
+                        toggleRadio(false)
+                    end
+                    return
+                end)
+            end
+        end
+    },
+    {
+        id = dialogIds.weather.id,
+        onButton1 = function(list)
+            TimeAndWeather.weather[0] = list
+            if list >= 22 then
+                formattedAddChatMessage("You have selected weather: N/A.")
+            else
+                formattedAddChatMessage(("You have selected weather: %s (%d)."):format(getWeatherName(list), list))
+            end
+            setWeather(list)
+        end
+    }
+}
+
+function createDialogResponses()
+    for _, config in ipairs(dialogConfigs) do
+        local result, button, list, _ = sampHasDialogRespond(config.id)
+        if result then
+            if button == 1 and config.onButton1 then
+                config.onButton1(list)
+            elseif button == 0 and config.onButton0 then
+                config.onButton0(list)
+            end
+        end
+    end
+end
+
+local functionsToRun = {
+    {
+        id = 1,
+        name = "DownloadManager",
+        func = function()
+            if downloads then
+                if downloads.isDownloading then
+                    downloads:updateDownloads()
+                end
+                downloads:updateFetches()
+            end
+        end,
+        interval = 100 / 1000,
+        lastRun = 0,
+        enabled = true,
+        serverOnly = false,
+        didFirstRun = false
+    },
+    {
+        id = 2,
+        name = "AutoVest",
+        func = function()
+            checkAndSendVest(false)
+        end,
+        interval = 250 / 1000,
+        lastRun = 0,
+        enabled = true,
+        serverOnly = true,
+        didFirstRun = false
+    },
+    {
+        id = 3,
+        name = "AutoAccept",
+        func = function() 
+            local success, message = checkAndAcceptVest(accepter.enable[0])
+            if success and message then
+                formattedAddChatMessage(message)
+            end
+        end,
+        interval = 250 / 1000,
+        lastRun = 0,
+        enabled = true,
+        serverOnly = true,
+        didFirstRun = false
+    },
+    {
+        id = 4,
+        name = "Keybinds",
+        func = createKeybinds,
+        interval = 0,
+        lastRun = 0,
+        enabled = true,
+        serverOnly = false,
+        didFirstRun = false
+    },
+    {
+        id = 5,
+        name = "AutoCapture",
+        func = createAutoCapture,
+        interval = 200 / 1000,
+        lastRun = 0,
+        enabled = true,
+        serverOnly = true,
+        didFirstRun = false
+    },
+    {
+        id = 6,
+        name = "GangZoneBounds",
+        func = createGangZoneBounds,
+        interval = 500 / 1000,
+        lastRun = 0,
+        enabled = true,
+        serverOnly = true,
+        didFirstRun = false
+    },
+    {
+        id = 7,
+        name = "AutoFind",
+        func = createAutoFind,
+        interval = 500 / 1000,
+        lastRun = 0,
+        enabled = true,
+        serverOnly = true,
+        didFirstRun = false
+    },
+    {
+        id = 8,
+        name = "SprunkSpam",
+        func = createSprunkSpam,
+        interval = 250 / 1000,
+        lastRun = 0,
+        enabled = true,
+        serverOnly = true,
+        didFirstRun = false
+    },
+    {
+        id = 9,
+        name = "AFKCheck",
+        func = createAFKCheck,
+        interval = 250 / 1000,
+        lastRun = 0,
+        enabled = true,
+        serverOnly = true,
+        didFirstRun = false
+    },
+    {
+        id = 10,
+        name = "DialogResponses",
+        func = createDialogResponses,
+        interval = 500 / 1000,
+        lastRun = 0,
+        enabled = true,
+        serverOnly = true,
+        didFirstRun = false
+    },
+    {
+        id = 11,
+        name = "WantedCommand",
+        func = createWantedCommand,
+        interval = 500 / 1000,
+        lastRun = 0,
+        enabled = true,
+        serverOnly = true,
+        didFirstRun = false
+    },
+    {
+        id = 12,
+        name = "VehicleStorage",
+        func = function() 
+            chatInputActive[0] = sampIsChatInputActive()
+            
+            if VehicleStorage.enable[0] and VehicleStorage.menu[0] and (VehicleStorage.chatInputText[0] or VehicleStorage.chatInput[0]) then
+                local showVehicleStorage = false
+                
+                if (VehicleStorage.chatInputText[0] and chatInputActive[0]) and sampGetChatInputText():find("/[vV]") or (VehicleStorage.chatInput[0] and chatInputActive[0]) then
+                    showVehicleStorage = true
+                end
+                
+                menu.VehicleStorage.window[0] = showVehicleStorage
+            end
+
+            --[[for _, vehicle in pairs(getAllVehicles()) do
+                local positionX, positionY, positionZ = getCarCoordinates(vehicle)
+                local positionX2, positionY2, positionZ2 = getCharCoordinates(ped)
+                if getDistanceBetweenCoords3d(positionX, positionY, positionZ, positionX2, positionY2, positionZ2) < 10.0 then
+                    local doorStatus = getCarDoorLockStatus(vehicle)
+                    local model = getCarModel(vehicle)
+                    if doorStatus == 0 then
+                        --print(getVehicleName(model) .. " - Unlocked")
+                    else
+                        --print(getVehicleName(model) .. " - Locked")
+                    end
+                end
+            end]]
+        end,
+        interval = 50 / 1000,
+        lastRun = 0,
+        enabled = true,
+        serverOnly = true,
+        didFirstRun = false
+    },
+    {
+        id = 13,
+        name = "LockerProcessing",
+        func = function()
+            for name, _ in pairs(lockers) do
+                resetLockerProcessing(name, Lockers[name].Locations)
+            end
+        end,
+        interval = 500 / 1000,
+        lastRun = 0,
+        enabled = true,
+        serverOnly = true,
+        didFirstRun = false
+    },
+    {
+        id = 14,
+        name = "Radio",
+        func = function()
+            if isCharInAnyCar(ped) and Settings.noRadio[0] then
+                currentRadio[0] = getRadioChannel()
+            end
+        end,
+        interval = 1000 / 1000,
+        lastRun = 0,
+        enabled = true,
+        serverOnly = true,
+        didFirstRun = false
+    }
+}
+
+function listenToFunctions()
+    local currentTime = os.clock()
+    for _, item in ipairs(functionsToRun) do
+        if item.enabled and (item.serverOnly and sampGetGamestate() == 3 or not item.serverOnly) and (currentTime - item.lastRun >= item.interval) then
+            local ok, result = pcall(item.func)
+            if not ok then
+                logToFile(string.format("Error in %s function: %s", item.name, removeScriptPath(result)), "error")
+                item.errorCount = (item.errorCount or 0) + 1
+                if item.errorCount >= 5 then
+                    logToFile(string.format("%s function disabled after repeated errors.", item.name), "error")
+                    item.enabled = false
+                end
+            end
+            item.errorCount = 0
+
+            if not item.didFirstRun then
+                item.didFirstRun = true
+                debugMessage("'" .. item.name .. "' function started.", true, true)
+            end
+            item.lastRun = currentTime
+        end
+    end
+end
+
+--[[function sampev.onSendTakeDamage(senderID, damage, weapon, Bodypart)
+	if damage < 1 then
+        debugMessage("damage less than 1 skipping timer", true, true)
+		goto skipHealTimer
+	end
+
+    if (weapon >= 49 and weapon <= 54) or weapon == 255 then
+        debugMessage("Skipping Weapon ID: " .. weapon, true, true)
+        goto skipHealTimer
+    end
+
+
+    local currentTime = os.clock()
+	if _str(Settings.mode) == "Family" then
+		if family.preventHealTimer[0] then
+			if currentTime - timers.Point.last >= timers.Point.timer then
+				family.preventHealTimer[0] = false
+			else
+				debugMessage("Heal timer is prevented for 3 minutes after leaving the pointbounds.", true, true)
+				goto skipHealTimer
+			end
+		end
+	end
+
+    timers.Heal.last = currentTime
+
+    ::skipHealTimer::
+    return {senderID, damage, weapon, Bodypart}
+end]]
+
+function sampev.onSendCommand(command)
+    print("onSendCommand: " .. command)
+    if checkTimer(timers.Muted) then
+        debugMessage(string.format("Muted, skipping command: %s", command), true, true)
+        return false
+    end
+
+    if isLoadingObjects[0] then
+        debugMessage(string.format("Objects are loading, skipping command: %s", command), true, true)
+        if command == "/stats" then
+            lua_thread.create(function()
+                wait(50)
+                if statsCmdSent[0] then
+                    statsCmdSent[0] = false
+                    debugMessage("statsCmdSent false", true, true)
+                    wait(2000)
+                    sampSendChat("/stats")
+                    statsCmdSent[0] = true
+                    debugMessage("statsCmdSent sent", true, true)
+                end
+                return
+            end)
+        end
+        return false
+    else
+        if command == "/stats" and statsCmdSent[0] then
+            formattedAddChatMessage("You must wait to use /stats until data has been fetched.")
+            return false
+        end
+    end
+
+    if isPlayerAFK[0] and not isPlayerSpectating[0] then
+        debugMessage(string.format("Skipping '%s' due to player being AFK", command), true, true)
+        return false
+    end
+
+    if command == "/time" then
+        clearThisPrintBigNow(2)
+    end
+end
+
+function sampev.onTogglePlayerSpectating(state)
+    isPlayerSpectating[0] = state
+end
+
+function sampev.onCreate3DText(id, color, position, distance, testLOS, attachedPlayerId, attachedVehicleId, text)
+    if text:match("Type /blackmarket to purchase items") or text:match("Type /dlocker to purchase items") then
+        Lockers.BlackMarket.Locations = Lockers.BlackMarket.Locations or {}
+        
+        Lockers.BlackMarket.Locations[tostring(id)] = {
+            x = position.x,
+            y = position.y,
+            z = position.z,
+            radius = 13.0
+        }
+    end
+
+    if text:match("/locker") and text:match("To open your locker.") then
+        Lockers.FactionLocker.Locations = Lockers.FactionLocker.Locations or {}
+
+        Lockers.FactionLocker.Locations[tostring(id)] = {
+            x = position.x,
+            y = position.y,
+            z = position.z,
+            radius = 3.5
+        }
+    end
+end
+
+function DialogVehicleStorage(id, style, title, button1, button2, text)
+    if not vehicles.initialFetch[0] then
+        local playerName, playerId = updateCurrentPlayer(false)
+        if not playerName or not playerId then
+            formattedAddChatMessage("Current playing player not found!")
+            return
+        end
+
+        VehicleStorage.Vehicles[playerName] = VehicleStorage.Vehicles[playerName] or {}
+
+        local function updateOrAddVehicle(playerVehicles, indexId, newVehicle, newStatus, newLocation)
+            for _, entry in ipairs(playerVehicles) do
+                if entry.vehicle and entry.vehicle == newVehicle and entry.id and entry.id == indexId then
+                    entry.status = newStatus
+                    entry.location = newLocation
+                    return
+                end
+            end
+            table.insert(playerVehicles, {
+                id = indexId,
+                vehicle = newVehicle,
+                status = newStatus,
+                location = newLocation
+            })
+        end
+
+        local currentId = 0
+        for line in text:gmatch("[^\n]+") do
+            local adjustedMessage = removeHexBrackets(line)
+            local vehicle, status, location = adjustedMessage:match("Vehicle:%s*(.-)%s*|%s*Status:%s*(.-)%s*|%s*Location:%s*(.+)")
+            if vehicle and status and location then
+                location = location:gsub("^Los Santos International", "LS International")
+
+                updateOrAddVehicle(VehicleStorage.Vehicles[playerName], currentId, vehicle, status, location)
+                currentId = currentId + 1
+            end
+        end
+
+        vehicles.initialFetch[0] = true
+    end
+
+    if vehicles.populating[0] then
+        sampSendDialogResponse(id, 0, nil, nil)
+        vehicles.populating[0] = false
+        return false
+    end
+
+    if vehicles.spawning[0] and vehicles.currentIndex[0] ~= -1 then
+        sampSendDialogResponse(id, 1, vehicles.currentIndex[0], nil)
+        vehicles.spawning[0] = false
+        return false
+    end
+
+    local indexId = 1
+    local newText = ""
+    for line in text:gmatch("[^\n]+") do
+        newText = newText .. string.format("%d: %s\n", indexId, line)
+        indexId = indexId + 1
+    end
+
+    return {id, style, title, button1, button2, newText}
+end
+
+-- Entry-facing wiring points; functionsToRun/dialogConfigs/afkKeys stay
+-- module-private.
+M.createAutoFind = createAutoFind
+M.createSprunkSpam = createSprunkSpam
+M.createAFKCheck = createAFKCheck
+M.createDialogResponses = createDialogResponses
+M.listenToFunctions = listenToFunctions
+M.DialogVehicleStorage = DialogVehicleStorage
+
+return M
