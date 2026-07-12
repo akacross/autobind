@@ -1,0 +1,122 @@
+# Architecture
+
+The script was refactored (2026-07) from a single 11,072-line file into an
+entry script plus 16 modules under `lib/autobind/`. The entry is now ~2,880
+lines. This document records the design so future changes keep it working.
+
+## The one fact everything relies on
+
+`require()` runs a module **in the same Lua state** as the entry script.
+Modules share `_G`, can call `wait()`, register sampev handlers, and create
+mimgui frames. A file in `lib/` is *code*, not a script — MoonLoader only
+auto-loads `.lua` files sitting directly in `moonloader/`.
+
+## Module map
+
+| Module | Lines¹ | Owns |
+|---|---|---|
+| `core.lua` | ~320 | shared context (`M.setup`), config load/save/reset, updater + download helpers |
+| `utils.lua` | ~400 | pure helpers: version compare/parse, `_str`, chat/log/debug, radio/time/weather names, timers, `toggleBind`, player queries |
+| `errors.lua` | ~430 | `safeCall`/`captureError` globals, `errors-*.log` crash logs, sampev handler wrapping, optional Sentry-compatible remote reporting (lanes POST worker, pending-queue persistence, moonloader.log crash scan) |
+| `chat.lua` | ~1,840 | `clrRGBA`, the HRP/LRP handler tables, `setMessageHandlers`, **sampev.onServerMessage** |
+| `commands.lua` | ~1,010 | `clientCommands` (global), `/ab` subcommands, both registrars |
+| `keybinds.lua` | ~465 | `keyFunctions` dispatch, `createKeybinds`, key helpers, keybind editor UI |
+| `vest.lua` | ~165 | vest send/accept core, `setDonorGuardTime` |
+| `wanted.lua` | ~480 | wanted-list state/format/refresh + its two render functions |
+| `lockers.lua` | ~455 | locker kits, dialogs, locker menus, `createCheckbox`/`createMenu` |
+| `capture.lua` | ~165 | auto-capture, gang zone bounds, `handleCapture`, `updateFaction` |
+| `features.lua` | ~665 | `dialogIds`, autofind/sprunk/AFK/dialog loops, `functionsToRun` + `listenToFunctions`, vehicle-storage dialog, **sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText** |
+| `fastmap.lua` | ~1,010 | map cdefs + marker/checkpoint accessors, all map math and render passes |
+| `hud.lua` | ~210 | screen-text elements, fonts, draw/drag |
+| `ui/style.lua` | ~245 | `imguiRGBA`, `pivotTypes`, theme (`apply_custom_style`), window chrome |
+| `ui/widgets.lua` | ~140 | `fa` icons, `getImGuiFontIcon`, font-menu widget |
+| `ui/menus.lua` | ~1,215 | every settings tab / menu renderer, `SKINS_ATLAS` |
+
+¹ approximate, including headers/mirrors.
+
+## Load order (single require block)
+
+All requires live in one block near the top of the dependency callback in
+`autobind.lua`. Order matters in exactly three places:
+
+1. **`core` first** — everything else takes `core` in `init()`.
+2. **`utils` before the dependency loop** — the loop's version checks and
+   error paths call `compareVersions`/`removeScriptPath`.
+3. **`ui.widgets` before `ui.style`** — `pivotTypes` calls
+   `getImGuiFontIcon` while being constructed.
+
+Everything else is order-free because modules are **self-sufficient at load
+time** (one nuance: `errors.lua` requires `lanes` *lazily* at first remote
+send, both so the plain-luajit smoke works without `lanes/core.dll` and so
+`akacross/downloads.lua` keeps the first — and only permitted —
+`lanes.configure()` call): they `require` the libs they need (`ffi`, `samp.events`,
+`akacross.colors`, `game.keys`, `mimgui`, `fAwesome5`) and own the data they
+construct eagerly (`clrRGBA` in chat, `dialogIds` in features, `imguiRGBA`/
+`pivotTypes` in ui/style). This is safe because (a) the require block only
+runs after the dependency download check passes, so the lib files exist, and
+(b) `require` returns the same cached instance the dependency loop later
+injects into `_G`.
+
+**The load-order trap to avoid:** verbatim-moved *table constructors* can
+contain eager expressions (`clrRGBA[...]`, `gkeys.player.X`) that a
+reference audit won't flag — they're global reads that simply don't exist
+yet at require time. If a new module needs entry state at construction,
+either move that state into the module or make the module build it lazily.
+State that must stay in the entry: anything reading config cdata at
+construction (`factionData` reads `Faction.activeFactions`) or using
+`imgui.new` outside a module that requires mimgui itself.
+
+## Conventions
+
+- **Transitional globals**: moved functions are still defined as globals so
+  historical call sites keep working; each module mirrors its public surface
+  onto the returned `M` table. The long-term plan is to de-globalize module
+  by module.
+- **Injection**: entry-file locals a module needs (`Paths`, `Files`, `Urls`,
+  script identity, `getBranchFile`, `setBranch`) flow through
+  `core.setup(ctx)` once, then `module.init(core)`.
+- **De-localization**: when a moved scope-local still has readers in the
+  entry (`clientCommands`, `minimapSize`), drop the `local` so it becomes a
+  global — zero call-site churn; note it in the module header.
+- **Single-slot callbacks**: `main`, `onWindowMessage`, `onD3DPresent`,
+  `onScriptTerminate`, and each `sampev.*` event allow ONE handler per Lua
+  state. Owners: entry (`main`, window/D3D/terminate, `onShowDialog`, etc.),
+  chat (`onServerMessage`), features (`onSendCommand`,
+  `onTogglePlayerSpectating`, `onCreate3DText`). Never define a second one.
+  `imgui.OnFrame`/`OnInitialize` append to lists and are safe anywhere.
+- **Shadowing**: never bind a require to a local whose name matches an entry
+  global (`wanted` is the canonical example — `require('autobind.wanted')`
+  is deliberately unbound).
+- **Dependency manifest**: `lib/autobind/*` files are listed in the entry's
+  `dependencies` table (`autobind.modules` entry) so fresh installs download
+  them. Any new module must be added there **and pushed to the GitLab branch
+  together with the entry**.
+
+## Verification workflow
+
+Used throughout the refactor; recommended for any future move:
+
+```sh
+# parse everything
+luajit -e "assert(loadfile('autobind.lua'))"
+
+# forward audit: does a module read entry locals? (should print nothing)
+grep -E '^local ' autobind.lua | grep -oE '^local (function )?\w+' \
+  | awk '{print $NF}' | sort -u > /tmp/entry_locals.txt
+luajit -bl lib/autobind/MOD.lua | grep -oE 'GGET.*"\w+"' \
+  | grep -oE '"[^"]+"$' | tr -d '"' | sort -u \
+  | comm -12 - /tmp/entry_locals.txt
+```
+
+Plus a plain-luajit smoke that requires the full chain in entry order with
+`package.loaded['samp.events']`/`['mimgui']` stubs (add
+`table.unpack = table.unpack or unpack`; MoonLoader ships 5.2-compat).
+Table constructors run at require time, so the smoke catches load-order
+regressions that static audits cannot.
+
+## Local third-party patches
+
+`lib/SFlua/player.lua:47` (`RefInput` → `RefInputBox`) and
+`lib/SFlua/input.lua:17` (`dialog.` → `input.`) fix upstream SF.lua typos
+that crashed every slash-command `sampSendChat`. An SFlua update will clobber
+these — re-apply if slash commands start crashing again.

@@ -1,218 +1,273 @@
+--[[
+    akacross.downloads — async file download / JSON fetch manager over lanes.
+
+    Architecture: one dispatcher lane receives requests from a shared linda
+    and spawns a worker lane per task; the game thread polls results with
+    updateDownloads()/updateFetches(). The shared state lives under
+    _G['lanes.download_manager'] so multiple initialize() instances reuse one
+    dispatcher.
+
+    1.1.0 rewrite (2026-07-11), fixing:
+      - lanes.configure() crashed if another lib had configured lanes first
+        (configure self-nils after the first call)
+      - config.timeout / userAgent / maxRetries / retryDelay / maxRedirects
+        were advertised but never applied; all are now honored per request
+      - a failed download counted as a completed file, so a batch where every
+        download errored still reported success=true to onComplete (the
+        script updater could then delete the live script and "rename" a file
+        that was never downloaded) — batches now report success only when
+        nothing failed, and carry a `failures` list
+      - a HEAD failure emitted a spurious error event while the GET went on
+        to succeed (double event per identifier); HEAD is best-effort now
+      - redirects (3xx) failed outright on the download path; both paths now
+        follow up to maxRedirects, discarding any partial redirect body
+      - a worker crash emitted no event at all, leaving the slot counted as
+        active forever (queue stall); every task now ends in exactly one
+        completed_/error_ event
+      - failed fetches never invoked the callback, stalling the fetch queue;
+        the callback now always fires (nil payload on failure — guard it)
+]]
+
 local DownloadManager = {}
-DownloadManager._VERSION = '1.0.2'
+DownloadManager._VERSION = '1.1.0'
 DownloadManager.__index = DownloadManager
 
--- Default configuration
+local lanes = require('lanes')
+if lanes.configure then lanes.configure() end
+
 local defaultConfig = {
     maxConcurrentDownloads = 10,
-    timeout = 30, -- seconds
+    timeout = 30, -- seconds, per connection attempt
     userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-    maxRetries = 3,
-    retryDelay = 1, -- seconds
+    maxRetries = 3, -- attempts per task (network errors and 5xx retry; 4xx do not)
+    retryDelay = 1, -- seconds between attempts
     maxRedirects = 5,
-    verifySSL = true
+    tempDir = getWorkingDirectory() .. '\\temp\\'
 }
 
--- Required libraries
-local lanes = require('lanes')
-lanes.configure()
-
--- Utility functions
 local function shallowCopy(orig)
-    local orig_type = type(orig)
-    local copy
-    if orig_type == 'table' then
-        copy = {}
-        for orig_key, orig_value in pairs(orig) do
-            copy[orig_key] = orig_value
-        end
-    else
-        copy = orig
+    if type(orig) ~= 'table' then return orig end
+    local copy = {}
+    for key, value in pairs(orig) do
+        copy[key] = value
     end
     return copy
 end
 
-local function mergeTables(t1, t2)
-    local result = shallowCopy(t1)
-    for k, v in pairs(t2 or {}) do
-        result[k] = v
+local function mergeTables(base, overrides)
+    local result = shallowCopy(base)
+    for key, value in pairs(overrides or {}) do
+        result[key] = value
     end
     return result
-end
-
-local function formatError(message, code, headers, ...)
-    return {
-        message = message,
-        code = code,
-        headers = headers,
-        ...
-    }
 end
 
 if not _G['lanes.download_manager'] then
     local linda = lanes.linda()
 
-    local download_lane_gen = lanes.gen('*', {
+    -- One worker lane per task. Every code path ends in exactly one
+    -- completed_/error_ send: the manager's per-identifier bookkeeping
+    -- depends on that invariant.
+    local task_lane_gen = lanes.gen('*', {
         package = {
             path = package.path,
             cpath = package.cpath,
         },
     },
-    function(linda, taskType, fileUrl, filePath, identifier)
-        local ltn12 = require('ltn12')       -- For HTTP progress sink
-        local http = require('socket.http')  -- For HTTP requests
-        local https = require('ssl.https')   -- For HTTPS requests
-        local lfs = require('lfs')           -- LuaFileSystem
-        local url = require('socket.url')    -- URL parsing
+    function(linda, task)
+        local function fail(message)
+            linda:send('error_' .. task.identifier, { error = tostring(message) })
+        end
 
-        if taskType == "download" then
-            -- Ensure the output directory exists
-            local dir = filePath:match("^(.*[/\\])")
-            if dir and dir ~= "" then
-                local attrs = lfs.attributes(dir)
-                if not attrs then
-                    local path = ""
-                    for folder in string.gmatch(dir, "[^/\\]+[/\\]?") do
-                        path = path .. folder
-                        local attr = lfs.attributes(path)
-                        if not attr then
-                            local success, err = lfs.mkdir(path)
-                            if not success then
-                                linda:send('error_' .. identifier, { error = "Directory Creation Error: " .. tostring(err) })
-                                return
-                            end
+        local ok, err = pcall(function()
+            local http = require('socket.http')
+            local https = require('ssl.https')
+            local ltn12 = require('ltn12')
+            local lfs = require('lfs')
+            local socket = require('socket')
+            local url = require('socket.url')
+
+            local settings = task.settings or {}
+            local timeout = settings.timeout or 30
+            local maxRetries = math.max(1, settings.maxRetries or 1)
+            local retryDelay = settings.retryDelay or 1
+            local maxRedirects = settings.maxRedirects or 5
+            http.TIMEOUT = timeout
+            https.TIMEOUT = timeout
+
+            local baseHeaders = {
+                ["Accept-Encoding"] = "identity",
+                ["User-Agent"] = settings.userAgent
+            }
+
+            local function requestFor(requestUrl)
+                local parsed = url.parse(requestUrl)
+                return (parsed and parsed.scheme == "https") and https.request or http.request
+            end
+
+            local function mkdirs(path)
+                local dir = path:match("^(.*[/\\])")
+                if not dir or dir == "" or lfs.attributes(dir) then return end
+                local partial = ""
+                for folder in dir:gmatch("[^/\\]+[/\\]?") do
+                    partial = partial .. folder
+                    if not lfs.attributes(partial) then
+                        local okDir, dirErr = lfs.mkdir(partial)
+                        if not okDir then
+                            error("Directory Creation Error: " .. tostring(dirErr), 0)
                         end
                     end
                 end
             end
 
-            -- Prepare variables for progress tracking
-            local progressData = {
-                downloaded = 0,
-                total = 0,
-            }
-
-            -- Create a sink that writes to the file and updates progress
-            local outputFile, err = io.open(filePath, "wb")
-            if not outputFile then
-                linda:send('error_' .. identifier, { error = "File Open Error: " .. tostring(err) })
-                return
-            end
-
-            -- Determine whether to use HTTP or HTTPS
-            local parsed_url = url.parse(fileUrl)
-            local http_request = http.request
-            if parsed_url and parsed_url.scheme == "https" then
-                http_request = https.request
-            end
-
-            -- Perform a HEAD request to get the total size
-            local _, code, headers = http_request{
-                url = fileUrl,
-                method = "HEAD",
-            }
-
-            if code == 200 and headers then
-                local contentLength = headers["content-length"] or headers["Content-Length"]
-                if contentLength then
-                    progressData.total = tonumber(contentLength)
-                else
-                    linda:send('error_' .. identifier, { error = "Content-Length header not found for URL: " .. fileUrl })
-                end
-            else
-                linda:send('error_' .. identifier, { error = "HEAD request failed with code: " .. code .. " for URL: " .. fileUrl })
-            end
-
-            -- Create a custom sink function
-            local stopDownload = false  -- Control variable
-            local function progressSink(chunk, sinkErr)
-                if stopDownload then
-                    -- Do nothing if download should stop
-                    return nil  -- Return nil to stop the sink
-                end
-
-                if chunk then
-                    -- Write the chunk to the file
-                    local success, writeErr = outputFile:write(chunk)
-                    if not success then
-                        linda:send('error_' .. identifier, { error = "File Write Error: " .. tostring(writeErr) })
-                        stopDownload = true  -- Signal to stop further processing
-                        -- Close the file to release resources
-                        outputFile:close()
-                        return nil  -- Return nil to stop the sink
-                    else
-                        -- Update progress
-                        progressData.downloaded = progressData.downloaded + #chunk
-                        linda:send('progress_' .. identifier, {
-                            downloaded = progressData.downloaded,
-                            total = progressData.total,
-                        })
-                    end
-                    return 1  -- Continue processing
-                else
-                    -- No more data; close the file
-                    outputFile:close()
-                    
-                    -- For files with known size, ensure we report the full download
-                    if progressData.total > 0 and progressData.downloaded < progressData.total then
-                        progressData.downloaded = progressData.total
-                    end
-                    
-                    linda:send('completed_' .. identifier, {
-                        downloaded = progressData.downloaded,
-                        total = progressData.total,
+            -- One GET, following 3xx manually (LuaSocket won't follow across
+            -- schemes and ssl.https not at all). makeSink() must return a
+            -- fresh sink AND discard any partial output — a redirect hop may
+            -- already have streamed its body through the previous sink.
+            local function requestWithRedirects(requestUrl, makeSink)
+                for _ = 0, maxRedirects do
+                    local res, code, headers = requestFor(requestUrl)({
+                        url = requestUrl,
+                        method = "GET",
+                        sink = makeSink(),
+                        headers = baseHeaders,
+                        redirect = false
                     })
-                    return nil  -- End the sink
+                    local numCode = tonumber(code)
+                    local location = headers and (headers.location or headers.Location)
+                    if res and numCode and numCode >= 300 and numCode < 400 and location then
+                        requestUrl = url.absolute(requestUrl, location)
+                    else
+                        return res, numCode or code
+                    end
                 end
+                return nil, "too many redirects"
             end
 
-            -- Use the custom sink in the HTTP request
-            local requestSuccess, requestCode, requestHeaders, requestStatus = http_request{
-                url = fileUrl,
-                method = "GET",
-                sink = progressSink,
-                headers = {
-                    ["Accept-Encoding"] = "identity",  -- Disable compression
-                },
-                redirect = false,
-            }
-
-            -- Handle unsuccessful requests
-            if not requestSuccess or not (requestCode == 200 or requestCode == 206) then
-                os.remove(filePath)  -- Remove incomplete file
-                local errorMsg = "HTTP Error: " .. tostring(requestCode)
-                linda:send('error_' .. identifier, { error = errorMsg })
+            -- Retry wrapper: network errors and 5xx retry with a delay; a
+            -- definitive 4xx fails immediately.
+            local function attemptRequest(requestUrl, makeSink)
+                local lastCode
+                for try = 1, maxRetries do
+                    local res, code = requestWithRedirects(requestUrl, makeSink)
+                    if res and code == 200 then
+                        return true
+                    end
+                    lastCode = code
+                    if type(code) == "number" and code >= 400 and code < 500 then
+                        break
+                    end
+                    if try < maxRetries then
+                        socket.sleep(retryDelay)
+                    end
+                end
+                return false, lastCode
             end
 
-        elseif taskType == "fetch" then
-            -- Determine whether to use HTTP or HTTPS
-            local parsed_url = url.parse(fileUrl)
-            local http_request = http.request
-            if parsed_url and parsed_url.scheme == "https" then
-                http_request = https.request
-            end
+            if task.taskType == "download" then
+                local writePath = task.tempFilePath or task.filePath
+                mkdirs(task.filePath)
+                mkdirs(writePath)
 
-            -- Perform the request
-            local response_body = {}
-            local res, code, response_headers, status = http_request{
-                url = fileUrl,
-                sink = ltn12.sink.table(response_body),
-                headers = {
-                    ["Accept-Encoding"] = "identity",  -- Disable compression
-                }
-            }
+                -- best-effort size probe for progress totals; failure is not
+                -- an error (the old code emitted a spurious error event here
+                -- while the GET went on to succeed)
+                local progressData = { downloaded = 0, total = 0 }
+                local okHead, _, headCode, headHeaders = pcall(requestFor(task.url), {
+                    url = task.url,
+                    method = "HEAD",
+                    headers = baseHeaders
+                })
+                if okHead and tonumber(headCode) == 200 and headHeaders then
+                    progressData.total = tonumber(headHeaders["content-length"] or headHeaders["Content-Length"]) or 0
+                end
 
-            if code == 200 then
-                local content = table.concat(response_body)
-                linda:send('completed_' .. identifier, { content = content })
-            else
-                local errorMsg = "HTTP Error: " .. tostring(code)
-                linda:send('error_' .. identifier, { error = errorMsg })
+                local outputFile
+                local function makeSink()
+                    if outputFile then outputFile:close() end
+                    local file, fileErr = io.open(writePath, "wb")
+                    if not file then
+                        error("File Open Error: " .. tostring(fileErr), 0)
+                    end
+                    outputFile = file
+                    progressData.downloaded = 0
+                    return function(chunk)
+                        if chunk then
+                            local okWrite, writeErr = outputFile:write(chunk)
+                            if not okWrite then
+                                error("File Write Error: " .. tostring(writeErr), 0)
+                            end
+                            progressData.downloaded = progressData.downloaded + #chunk
+                            linda:send('progress_' .. task.identifier, {
+                                downloaded = progressData.downloaded,
+                                total = progressData.total
+                            })
+                        end
+                        return 1
+                    end
+                end
+
+                local okReq, lastCode = attemptRequest(task.url, makeSink)
+                if outputFile then outputFile:close() end
+
+                if not okReq then
+                    os.remove(writePath)
+                    error("HTTP Error: " .. tostring(lastCode), 0)
+                end
+
+                if writePath ~= task.filePath then
+                    if lfs.attributes(task.filePath) then
+                        os.remove(task.filePath)
+                    end
+                    local okMove = os.rename(writePath, task.filePath)
+                    if not okMove then
+                        -- cross-volume fallback: copy then remove
+                        local src = io.open(writePath, "rb")
+                        local dst = src and io.open(task.filePath, "wb")
+                        if not src or not dst then
+                            if src then src:close() end
+                            error("File Move Error: " .. writePath .. " -> " .. task.filePath, 0)
+                        end
+                        while true do
+                            local data = src:read(65536)
+                            if not data then break end
+                            dst:write(data)
+                        end
+                        dst:close()
+                        src:close()
+                        os.remove(writePath)
+                    end
+                end
+
+                if progressData.total > 0 and progressData.downloaded < progressData.total then
+                    progressData.downloaded = progressData.total
+                end
+                linda:send('completed_' .. task.identifier, {
+                    downloaded = progressData.downloaded,
+                    total = progressData.total
+                })
+
+            elseif task.taskType == "fetch" then
+                local chunks
+                local function makeSink()
+                    chunks = {}
+                    return ltn12.sink.table(chunks)
+                end
+
+                local okReq, lastCode = attemptRequest(task.url, makeSink)
+                if not okReq then
+                    error("HTTP Error: " .. tostring(lastCode), 0)
+                end
+                linda:send('completed_' .. task.identifier, { content = table.concat(chunks) })
             end
+        end)
+
+        if not ok then
+            fail(err)
         end
     end)
 
-    local main_lane_gen = lanes.gen('*', {
+    local dispatcher_gen = lanes.gen('*', {
         package = {
             path = package.path,
             cpath = package.cpath,
@@ -220,68 +275,69 @@ if not _G['lanes.download_manager'] then
     },
     function(linda)
         while true do
-            local key, val = linda:receive(0, 'request')
-            if key == 'request' and val then
-                local taskType = val.taskType
-                local fileUrl = val.url
-                local filePath = val.filePath
-                local identifier = val.identifier
-
-                local success, laneOrErr = pcall(download_lane_gen, linda, taskType, fileUrl, filePath, identifier)
-                if not success then
-                    linda:send('error_' .. identifier, { error = "Failed to start lane: " .. tostring(laneOrErr) })
+            local key, val = linda:receive(0.2, 'request', 'shutdown')
+            if key == 'shutdown' then
+                break
+            elseif key == 'request' and val then
+                local ok, laneOrErr = pcall(task_lane_gen, linda, val)
+                if not ok then
+                    linda:send('error_' .. val.identifier, { error = "Failed to start lane: " .. tostring(laneOrErr) })
                 end
             end
         end
     end)
 
-    local success, laneOrErr = pcall(main_lane_gen, linda)
-    if success then
+    local ok, laneOrErr = pcall(dispatcher_gen, linda)
+    if ok then
         _G['lanes.download_manager'] = { lane = laneOrErr, linda = linda }
     else
-        print("Failed to start main lane:", laneOrErr)
+        print("Failed to start download manager lane:", laneOrErr)
     end
 end
 
 function DownloadManager:initialize(config)
-    -- Create a new DownloadManager instance with merged configuration
     local manager = setmetatable({
-        -- Queues and state
+        -- download batches
         downloadQueue = {},
-        fetchQueue = {},
         downloadsInProgress = {},
-        fetchesInProgress = {},
+        pendingBatches = {},
+        originalTable = {},
         activeDownloads = 0,
-        activeFetches = 0,
-        
-        -- Configuration
-        config = mergeTables(defaultConfig, config or {}),
-        
-        -- Callbacks
-        onCompleteCallback = nil,
-        onProgressCallback = nil,
-        
-        -- State tracking
         isDownloading = false,
-        isFetching = false,
         hasCompleted = false,
         totalFiles = 0,
         completedFiles = 0,
-        
-        -- Batches
-        pendingBatches = {},
-        pendingFetchBatches = {},
-        
-        -- Lanes HTTP interface
-        lanesHttp = _G['lanes.download_manager'].linda
+        failedFiles = 0,
+        failures = {},
+        lastCompletedFiles = 0,
+        onCompleteCallback = nil,
+        onProgressCallback = nil,
+
+        -- fetches
+        fetchQueue = {},
+        fetchesInProgress = {},
+        activeFetches = 0,
+
+        config = mergeTables(defaultConfig, config or {}),
+        lanesHttp = _G['lanes.download_manager'] and _G['lanes.download_manager'].linda
     }, self)
-    setmetatable(manager, self)
     return manager
 end
 
-function DownloadManager:queueDownloads(fileTable, onComplete, onProgress)
-    table.insert(self.pendingBatches, {files = fileTable, onComplete = onComplete, onProgress = onProgress})
+function DownloadManager:requestSettings()
+    return {
+        timeout = self.config.timeout,
+        userAgent = self.config.userAgent,
+        maxRetries = self.config.maxRetries,
+        retryDelay = self.config.retryDelay,
+        maxRedirects = self.config.maxRedirects
+    }
+end
 
+-- ------------------------------------------------------------- downloads
+
+function DownloadManager:queueDownloads(fileTable, onComplete, onProgress)
+    table.insert(self.pendingBatches, { files = fileTable, onComplete = onComplete, onProgress = onProgress })
     if not self.isDownloading then
         self:processNextBatch()
     end
@@ -295,10 +351,13 @@ function DownloadManager:processNextBatch()
     local batch = table.remove(self.pendingBatches, 1)
     self.onCompleteCallback = batch.onComplete
     self.onProgressCallback = batch.onProgress
+    self.originalTable = batch.files
 
     self.hasCompleted = false
     self.totalFiles = 0
     self.completedFiles = 0
+    self.failedFiles = 0
+    self.failures = {}
     self.downloadQueue = {}
     self.downloadsInProgress = {}
     self.activeDownloads = 0
@@ -325,8 +384,17 @@ function DownloadManager:completeBatch()
     end
     self.hasCompleted = true
     self.isDownloading = false
+    self.lastCompletedFiles = self.completedFiles - self.failedFiles
+
     if self.onCompleteCallback then
-        self.onCompleteCallback(self.completedFiles > 0)
+        -- success = nothing failed (a batch with no files to download is a
+        -- success: everything requested is present)
+        self.onCompleteCallback(self.failedFiles == 0, {
+            lastCompletedFiles = self.lastCompletedFiles,
+            failedFiles = self.failedFiles,
+            failures = self.failures,
+            originalTable = self.originalTable
+        })
     end
     self:processNextBatch()
 end
@@ -342,73 +410,39 @@ function DownloadManager:processQueue()
 end
 
 function DownloadManager:downloadFile(file)
+    if not self.lanesHttp then
+        self.completedFiles = self.completedFiles + 1
+        self.failedFiles = self.failedFiles + 1
+        self.activeDownloads = self.activeDownloads - 1
+        table.insert(self.failures, { file = file, error = "download manager lane unavailable" })
+        return
+    end
+
     local identifier = file.index or tostring(file.url)
+
+    local tempFilePath = nil
+    if self.config.tempDir and self.config.tempDir ~= "" then
+        local basename = file.path:match("([^/\\]+)$")
+        local sep = (self.config.tempDir:sub(-1):match("[/\\]") and "" or "\\")
+        tempFilePath = self.config.tempDir .. sep .. basename
+    end
 
     self.lanesHttp:send('request', {
         taskType = "download",
         url = file.url,
         filePath = file.path,
-        identifier = identifier
+        identifier = identifier,
+        tempFilePath = tempFilePath,
+        settings = self:requestSettings()
     })
 
     self.downloadsInProgress[identifier] = file
 end
 
-function DownloadManager:queueFetch(url, onComplete)
-    table.insert(self.fetchQueue, { url = url, callback = onComplete })
-    if not self.isFetching then
-        self:processFetchQueue()
-    end
-end
-
-function DownloadManager:processFetchQueue()
-    while self.activeFetches < self.config.maxConcurrentDownloads and #self.fetchQueue > 0 do
-        local fetch = table.remove(self.fetchQueue, 1)
-        self.activeFetches = self.activeFetches + 1
-        self:fetchData(fetch, function(decodedData)
-            if fetch.callback then
-                fetch.callback(decodedData)
-            end
-
-            self.activeFetches = self.activeFetches - 1
-
-            if #self.fetchQueue > 0 then
-                self:processFetchQueue()
-            else
-                if self.activeFetches == 0 then
-                    self:completeFetchBatch()
-                end
-            end
-        end)
-    end
-end
-
-function DownloadManager:completeFetchBatch()
-    self.isFetching = false
-    if #self.fetchQueue > 0 then
-        self:processFetchQueue()
-    end
-end
-
-function DownloadManager:fetchData(fetch, onComplete)
-    local identifier = fetch.identifier or tostring(fetch.url)
-    local linda = self.lanesHttp
-
-    linda:send('request', {
-        taskType = "fetch",
-        url = fetch.url,
-        identifier = identifier
-    })
-
-    self.fetchesInProgress[identifier] = fetch
-
-    fetch.onComplete = onComplete
-end
-
 function DownloadManager:updateDownloads()
+    if not self.lanesHttp then return end
     local linda = self.lanesHttp
     local downloadsToRemove = {}
-    local fetchesToRemove = {}
 
     for identifier, file in pairs(self.downloadsInProgress) do
         local progressKey = 'progress_' .. identifier
@@ -418,36 +452,33 @@ function DownloadManager:updateDownloads()
         local key, val = linda:receive(0, completedKey, errorKey, progressKey)
         if key and val then
             if key == completedKey then
-                -- Send a final 100% progress update before completing
                 if self.onProgressCallback and val.total > 0 then
                     self.onProgressCallback({
                         identifier = identifier,
-                        downloaded = val.total, -- Force to total for 100%
+                        downloaded = val.total,
                         total = val.total,
-                        fileProgress = 100, -- Explicitly set to 100%
+                        fileProgress = 100,
                         overallProgress = ((self.completedFiles + 1) / self.totalFiles) * 100,
                     }, file)
                 end
-                
+
                 self.completedFiles = self.completedFiles + 1
                 self.activeDownloads = self.activeDownloads - 1
                 downloadsToRemove[identifier] = true
                 self:processQueue()
             elseif key == errorKey then
+                print(string.format("Download failed (%s): %s", tostring(file.url), tostring(val.error)))
                 self.completedFiles = self.completedFiles + 1
+                self.failedFiles = self.failedFiles + 1
                 self.activeDownloads = self.activeDownloads - 1
+                table.insert(self.failures, { file = file, error = val.error })
                 downloadsToRemove[identifier] = true
                 self:processQueue()
             elseif key == progressKey then
                 local fileProgress = 0
                 if val.total > 0 then
-                    fileProgress = (val.downloaded / val.total) * 100
-                    -- Cap at 99% until actually complete
-                    if fileProgress > 99 and fileProgress < 100 then
-                        fileProgress = 99
-                    end
+                    fileProgress = math.min(99, (val.downloaded / val.total) * 100)
                 else
-                    -- For unknown total size, estimate progress
                     fileProgress = val.downloaded > 0 and 50 or 0
                 end
 
@@ -466,43 +497,102 @@ function DownloadManager:updateDownloads()
         end
     end
 
+    for identifier in pairs(downloadsToRemove) do
+        self.downloadsInProgress[identifier] = nil
+    end
+
+    if self.activeDownloads == 0 and #self.downloadQueue == 0 and not self.hasCompleted and self.isDownloading then
+        self:completeBatch()
+    end
+end
+
+-- --------------------------------------------------------------- fetches
+
+function DownloadManager:queueFetch(url, onComplete)
+    table.insert(self.fetchQueue, { url = url, callback = onComplete })
+    self:processFetchQueue()
+end
+
+function DownloadManager:processFetchQueue()
+    while self.activeFetches < self.config.maxConcurrentDownloads and #self.fetchQueue > 0 do
+        local fetch = table.remove(self.fetchQueue, 1)
+        self.activeFetches = self.activeFetches + 1
+        self:fetchData(fetch, function(decodedData)
+            if fetch.callback then
+                fetch.callback(decodedData)
+            end
+            self.activeFetches = self.activeFetches - 1
+            self:processFetchQueue()
+        end)
+    end
+end
+
+function DownloadManager:fetchData(fetch, onComplete)
+    fetch.onComplete = onComplete
+
+    if not self.lanesHttp then
+        onComplete(nil)
+        return
+    end
+
+    local identifier = fetch.identifier or tostring(fetch.url)
+    self.lanesHttp:send('request', {
+        taskType = "fetch",
+        url = fetch.url,
+        identifier = identifier,
+        settings = self:requestSettings()
+    })
+    self.fetchesInProgress[identifier] = fetch
+end
+
+function DownloadManager:updateFetches()
+    if not self.lanesHttp then return end
+    local linda = self.lanesHttp
+    local fetchesToRemove = {}
+
     for identifier, fetch in pairs(self.fetchesInProgress) do
         local completedKey = 'completed_' .. identifier
         local errorKey = 'error_' .. identifier
 
         local key, val = linda:receive(0, completedKey, errorKey)
         if key and val then
+            -- the callback ALWAYS fires (nil on failure) so the fetch queue
+            -- drains; callers must guard their payload
             if key == completedKey then
-                local content = val.content
-                local success, decoded = pcall(decodeJson, content)
-                if success and decoded and type(decoded) == "table" then
+                local success, decoded = pcall(decodeJson, val.content)
+                if success and type(decoded) == "table" then
                     fetch.onComplete(decoded)
                 else
-                    print("Failed to decode JSON or not a table:", content)
+                    print("Fetch JSON decode failed for " .. tostring(fetch.url))
+                    fetch.onComplete(nil)
                 end
-                fetchesToRemove[identifier] = true
             elseif key == errorKey then
-                print("Error fetching data:", val.error)
-                fetchesToRemove[identifier] = true
+                print(string.format("Fetch failed (%s): %s", tostring(fetch.url), tostring(val.error)))
+                fetch.onComplete(nil)
             end
+            fetchesToRemove[identifier] = true
         end
-    end
-
-    for identifier in pairs(downloadsToRemove) do
-        self.downloadsInProgress[identifier] = nil
     end
 
     for identifier in pairs(fetchesToRemove) do
         self.fetchesInProgress[identifier] = nil
     end
+end
 
-    if self.activeDownloads == 0 and #self.downloadQueue == 0 and not self.hasCompleted then
-        self:completeBatch()
-    end
+-- ---------------------------------------------------------------- teardown
 
-    if self.activeFetches == 0 and #self.fetchQueue == 0 and not self.isFetching then
-        self.isFetching = false
+function DownloadManager:uninitialize()
+    local shared = _G['lanes.download_manager']
+    if shared then
+        pcall(function()
+            if shared.linda then shared.linda:send('shutdown', true) end
+        end)
+        if shared.lane and type(shared.lane.join) == "function" then
+            pcall(function() shared.lane:join(2) end) -- bounded: never hang unload
+        end
+        _G['lanes.download_manager'] = nil
     end
+    self.lanesHttp = nil
 end
 
 return DownloadManager

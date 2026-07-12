@@ -1,5 +1,38 @@
 {
-    "1.8.27": [
-        "Released on GitLab"
+    "branch": "beta",
+    "entries": [
+        {
+            "version": "1.8.32b11",
+            "date": "07/11/26",
+            "changes": [
+                "Added /ab changelog - shows recent changes for your branch in-game",
+                "README and full documentation now ship on the repository"
+            ]
+        },
+        {
+            "version": "1.8.32b10",
+            "date": "07/11/26",
+            "changes": [
+                "New error tracking: errors are logged to logs/autobind/errors-*.log with full detail and can be reported automatically - see /ab errors",
+                "Dialog responses (farmer, radio, weather) work again without SAMPFUNCS",
+                "Fixed: locker keybinds could permanently jam when used outside Faction mode",
+                "Fixed: locker dialogs could auto-respond to an unrelated dialog while getting items",
+                "Fixed: the vest 'already injured' check was reading the wrong player",
+                "Fixed: a failed update download could delete the script instead of reporting the failure",
+                "Fixed: wanted list crashed on disconnected suspects that still had charges",
+                "Peds counter is now correct on both SF.lua and SAMPFUNCS setups",
+                "Performance: keybind polling and several per-frame hot paths allocate far less",
+                "Downloader overhauled: timeouts, retries and redirects are honored and failures are reported honestly; fresh installs no longer break on a missing library"
+            ]
+        },
+        {
+            "version": "1.8.32b9",
+            "date": "07/10/26",
+            "changes": [
+                "First beta release of the modular script (16 modules under lib/autobind/)",
+                "Runs without SAMPFUNCS.asi and CLEO.asi - SF.lua + RakLua are bundled and used by default",
+                "Refreshed bundled libraries (downloads, game models, windows message)"
+            ]
+        }
     ]
 }
