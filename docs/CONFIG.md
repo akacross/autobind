@@ -30,7 +30,7 @@ the manual hooks; configs also save on script terminate.
 
 | Path | Purpose |
 |---|---|
-| `moonloader/config/autobind/branch.txt` | Update channel: `main`, `beta`, `alpha`, or `dev` (default beta) |
+| `moonloader/config/autobind/branch.txt` | Update channel: `main`, `beta`, `alpha`, or `dev`. For main/beta this is MANAGED by the update check: beta is chosen only while `fetchBeta` is on AND beta is ahead of main, otherwise main (auto-switches back). `alpha`/`dev` are manual power-user channels and never auto-switched. |
 | `moonloader/config/autobind/errors.json` | Error reporting (plain JSON, not cjc): `enabled`, `dsn` (Sentry-compatible; reporting is off until set), `includeNickname` (default false), `maxPerSession`, `lastCrashHash` (internal marker for the moonloader.log crash scan) |
 | `moonloader/config/autobind/errors_pending.json` | Error reports that couldn't be sent (offline / hard crash); retried on next script start |
 | `moonloader/logs/autobind/errors-YYYY-MM-DD.log` | Local error log: every captured error with full traceback, written whether or not remote reporting is on |

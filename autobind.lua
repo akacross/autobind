@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b12")
+script_version("1.8.32b13")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -382,7 +382,8 @@ core.setup({
     Paths = Paths, Files = Files, Urls = Urls,
     scriptPath = scriptPath, scriptName = scriptName, scriptVersion = scriptVersion,
     scriptUrl = scriptUrl, shortName = shortName, workingDir = workingDir,
-    getBranchFile = getBranchFile, setBranch = setBranch
+    getBranchFile = getBranchFile, setBranch = setBranch,
+    getBranchUrl = function(branch) return getBranchUrl(scriptUrl, branch) end
 })
 local utils = require('autobind.utils')
 utils.init(core)

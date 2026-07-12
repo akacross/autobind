@@ -1,6 +1,15 @@
 {
     "entries": [
         {
+            "version": "1.8.32b13",
+            "date": "07/12/26",
+            "changes": [
+                "Smarter update channel: with Beta enabled you get beta versions only while beta is actually ahead of main, and you return to main automatically once main catches up",
+                "A failed update check no longer guesses: on connection trouble you stay on your current channel",
+                "If you were beta testing, re-enable the Beta button in the update window to keep receiving betas early"
+            ]
+        },
+        {
             "version": "1.8.32b12",
             "date": "07/12/26",
             "changes": [

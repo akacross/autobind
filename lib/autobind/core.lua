@@ -29,6 +29,7 @@ function M.setup(ctx)
     M.workingDir = ctx.workingDir
     M.getBranchFile = ctx.getBranchFile
     M.setBranch = ctx.setBranch
+    M.getBranchUrl = ctx.getBranchUrl -- per-branch raw URL prefix (for cross-branch manifest checks)
 end
 
 function clearConfigs()
@@ -221,39 +222,102 @@ function checkAutoFetches()
     end
 end
 
+local function isValidManifest(data)
+    return type(data) == "table" and type(data.version) == "string" and type(data.lastversion) == "string"
+end
+
+local function applyUpdateStatus(data)
+    local compareNew = compareVersions(data.version, scriptVersion)
+    local compareOld = compareVersions(data.lastversion, scriptVersion)
+    if compareNew == 0 or compareNew == -1 then
+        updateStatus = "up_to_date"
+    elseif compareNew == 1 and compareOld ~= 1 then
+        updateStatus = "new_version"
+    elseif compareNew == 1 and compareOld == 1 and Settings.fetchBeta[0] then
+        updateStatus = "beta_version"
+    elseif compareOld == 1 then
+        updateStatus = "outdated"
+    end
+    currentContent = data
+end
+
+local function failedUpdateStatus()
+    updateStatus = "failed"
+    currentContent = {
+        version = "N/A",
+        lastversion = "N/A",
+        updatedBy = "N/A",
+        date = string.format("%02d/%02d/%02d", os.date("%m"), os.date("%d"), os.date("%Y")),
+        time = string.format("%02d:%02d", os.date("%H"), os.date("%M")),
+        commitURL = "N/A"
+    }
+end
+
+-- Channel-aware update check. The main/beta choice is made HERE, from both
+-- release manifests: beta is used only when the user opted in
+-- (Settings.fetchBeta) AND beta actually advertises something newer than
+-- main — so beta users automatically come back to main once main catches
+-- up, and a stale branch file can never strand anyone. On a transient
+-- fetch failure the current channel is kept (no switching on guesses).
+-- alpha/dev users are power users: their own manifest only, never switched.
 function updateCheck(callback)
-    fetchJsonDataDirectlyFromURL(Urls.update, function(data)
-        if data and data.version and data.lastversion then
-            local compareNew = compareVersions(data.version, scriptVersion)
-            local compareOld = compareVersions(data.lastversion, scriptVersion)
-            if compareNew == 0 or compareNew == -1 then
-                updateStatus = "up_to_date"
-            elseif compareNew == 1 and compareOld ~= 1 then
-                updateStatus = "new_version"
-            elseif compareNew == 1 and compareOld == 1 and Settings.fetchBeta[0] then
-                updateStatus = "beta_version"
-            elseif compareOld == 1 then
-                updateStatus = "outdated"
+    local current = M.getBranchFile()
+
+    if current ~= "main" and current ~= "beta" then
+        fetchJsonDataDirectlyFromURL(Urls.update, function(data)
+            if isValidManifest(data) then
+                applyUpdateStatus(data)
+            else
+                failedUpdateStatus()
             end
-            currentContent = data
-            if callback then
-                callback()
+            if callback then callback() end
+        end)
+        return
+    end
+
+    local manifests = {}
+    local pending = 2
+    local function finish()
+        local target, manifest
+        local mainManifest, betaManifest = manifests.main, manifests.beta
+
+        if mainManifest and betaManifest then
+            if Settings.fetchBeta[0] and compareVersions(betaManifest.version, mainManifest.version) == 1 then
+                target, manifest = "beta", betaManifest
+            else
+                target, manifest = "main", mainManifest
             end
-        else
-            updateStatus = "failed"
-            currentContent = {
-                version = "N/A",
-                lastversion = "N/A",
-                updatedBy = "N/A",
-                date = string.format("%02d/%02d/%02d", os.date("%m"), os.date("%d"), os.date("%Y")),
-                time = string.format("%02d:%02d", os.date("%H"), os.date("%M")),
-                commitURL = "N/A"
-            }
-            if callback then
-                callback()
-            end
+        elseif manifests[current] then
+            -- the other branch's manifest didn't arrive: stay put
+            target, manifest = current, manifests[current]
         end
-    end)
+
+        if not manifest then
+            failedUpdateStatus()
+            if callback then callback() end
+            return
+        end
+
+        if target ~= current then
+            M.setBranch(target)
+            formattedAddChatMessage(target == "beta"
+                and "Update channel switched to beta (beta is ahead of main)."
+                or "Update channel switched to main (beta is not ahead of main).")
+        end
+
+        applyUpdateStatus(manifest)
+        if callback then callback() end
+    end
+
+    for _, branch in ipairs({"main", "beta"}) do
+        fetchJsonDataDirectlyFromURL(M.getBranchUrl(branch) .. "update.json", function(data)
+            if isValidManifest(data) then
+                manifests[branch] = data
+            end
+            pending = pending - 1
+            if pending == 0 then finish() end
+        end)
+    end
 end
 
 function updateScript()
