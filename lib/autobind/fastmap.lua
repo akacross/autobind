@@ -416,6 +416,9 @@ function fastmapRenderMap(drawList, scrollX, scrollY, windowPos, name)
         return
     end
 
+    -- on-demand: the HD map only loads once the toggle actually needs it
+    waitAndLoadTexture(FastMap.UseHD[0] and "mapHD" or "map")
+
     local texture = imguiTextures[FastMap.UseHD[0] and "mapHD" or "map"]
     if not texture then
         return

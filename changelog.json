@@ -1,6 +1,15 @@
 {
     "entries": [
         {
+            "version": "1.8.32b18",
+            "date": "07/12/26",
+            "changes": [
+                "Smoother startup: map/skin images are read from disk on a background thread and turned into textures one per frame, so the old single big freeze becomes a few tiny steps",
+                "The HD map image now loads only when the HD toggle is on, and the skins picture atlas only when you first open the Skins/Names menu",
+                "Each texture load prints its timing to the console (groundwork for the next asset-loading step)"
+            ]
+        },
+        {
             "version": "1.8.32b17",
             "date": "07/12/26",
             "changes": [

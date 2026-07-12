@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b17")
+script_version("1.8.32b18")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -1628,6 +1628,7 @@ function main()
             debugMessage("listenToFunctions error: " .. removeScriptPath(result), true, true)
         end
 
+        pumpTextureLoader()
         errors.update()
     end
 
@@ -2200,18 +2201,124 @@ imguiTextures = {
     mapIcons = nil
 }
 
-function waitAndLoadTexture(textureName)
-    safeThread("thread:entry:5", function()
-        while not safeToCreateTextures[textureName][0] do wait(0) end
-        if imguiTextures[textureName] == nil and doesFileExist(Files[textureName]) then
-            local txd = imgui.CreateTextureFromFile(Files[textureName])
-            if txd then
-                imguiTextures[textureName] = txd
-            else
-                debugMessage("Failed to load " .. textureName .. " texture!", true, true)
+-- Async texture loader (asset plan Phase 0+1). A lanes worker reads the
+-- file bytes off the game thread (disk stalls live there); the main thread
+-- turns them into the D3D texture (that part MUST stay on the render
+-- thread); creations are staggered to at most ONE per main-loop tick so
+-- four PNG decodes can never stack into a single frame. Per-texture
+-- read/create timings are printed (Phase 0 data for the DDS decision).
+local textureLoader = {
+    queue = {},     -- name -> true: wanted, waiting on flag/file
+    reading = {},   -- name -> true: byte-read lane in flight
+    pending = {},   -- name -> {bytes, readMs}: ready to create
+    failed = {},    -- name -> true: gave up this session
+    linda = nil,
+    laneGen = nil
+}
+
+local function textureLoaderSyncRead(name, path)
+    local t0 = os.clock()
+    local file = io.open(path, "rb")
+    local bytes = file and file:read("*a")
+    if file then file:close() end
+    if bytes and #bytes > 0 then
+        textureLoader.pending[name] = { bytes = bytes, readMs = (os.clock() - t0) * 1000, sync = true }
+    else
+        textureLoader.failed[name] = true
+        print(string.format("[assets] %s: file read failed (sync)", name))
+    end
+end
+
+local function textureLoaderStartRead(name, path)
+    if textureLoader.laneGen == nil then
+        local ok, err = pcall(function()
+            textureLoader.linda = lanes.linda()
+            textureLoader.laneGen = lanes.gen('*', function(linda, key, filePath)
+                local t0 = os.clock()
+                local file, openErr = io.open(filePath, "rb")
+                if not file then
+                    linda:send(key, { error = tostring(openErr) })
+                    return
+                end
+                local bytes = file:read("*a")
+                file:close()
+                if not bytes or #bytes == 0 then
+                    linda:send(key, { error = "empty file" })
+                    return
+                end
+                linda:send(key, { bytes = bytes, readMs = (os.clock() - t0) * 1000 })
+            end)
+        end)
+        if not ok then
+            textureLoader.laneGen = false -- lanes unavailable: fall back to sync reads
+            debugMessage("texture loader: lanes unavailable, sync fallback (" .. tostring(err) .. ")", false, true)
+        end
+    end
+
+    if textureLoader.laneGen then
+        local ok, err = pcall(textureLoader.laneGen, textureLoader.linda, "tex_" .. name, path)
+        if ok then
+            textureLoader.reading[name] = true
+            return
+        end
+        debugMessage("texture loader: lane start failed, sync fallback (" .. tostring(err) .. ")", false, true)
+    end
+
+    textureLoaderSyncRead(name, path)
+end
+
+function pumpTextureLoader()
+    local loader = textureLoader
+
+    for name in pairs(loader.queue) do
+        if imguiTextures[name] ~= nil or loader.failed[name] then
+            loader.queue[name] = nil
+        elseif not loader.reading[name] and not loader.pending[name]
+            and safeToCreateTextures[name][0] and doesFileExist(Files[name]) then
+            textureLoaderStartRead(name, Files[name])
+        end
+    end
+
+    if loader.linda then
+        for name in pairs(loader.reading) do
+            local key, val = loader.linda:receive(0, "tex_" .. name)
+            if key and val then
+                loader.reading[name] = nil
+                if val.bytes then
+                    loader.pending[name] = { bytes = val.bytes, readMs = val.readMs or 0 }
+                else
+                    loader.failed[name] = true
+                    print(string.format("[assets] %s: read failed: %s", name, tostring(val.error)))
+                end
             end
         end
-    end)
+    end
+
+    -- at most ONE texture creation per tick: this is the piece that must
+    -- run on the render thread, so it is the piece we ration
+    local name, data = next(loader.pending)
+    if not name then return end
+    loader.pending[name] = nil
+
+    local t0 = os.clock()
+    local tex = imgui.CreateTextureFromFileInMemory(data.bytes, #data.bytes)
+    local createMs = (os.clock() - t0) * 1000
+    if tex then
+        imguiTextures[name] = tex
+        print(string.format("[assets] %s: read %.0f ms (%s), create %.0f ms, %.0f KB",
+            name, data.readMs or 0, data.sync and "sync" or "worker", createMs, #data.bytes / 1024))
+    else
+        loader.failed[name] = true
+        print(string.format("[assets] %s: texture creation failed after %.0f ms", name, createMs))
+    end
+end
+
+-- Request a texture. Idempotent and cheap: renderers may call it every
+-- frame (skins/names menus and the HD map request on demand).
+function waitAndLoadTexture(textureName)
+    if imguiTextures[textureName] == nil and not textureLoader.failed[textureName] then
+        textureLoader.queue[textureName] = true
+    end
 end
 
 imgui.OnInitialize(function()
@@ -2239,9 +2346,11 @@ imgui.OnInitialize(function()
 
     apply_custom_style(Windows.colors.main)
 
-    for _, textureName in pairs({"skins", "map", "mapHD", "mapIcons"}) do
-        waitAndLoadTexture(textureName)
-    end
+    -- always wanted early: base map + icons (MiniMap is on by default).
+    -- mapHD is requested by fastmap when the HD toggle is on; the skins
+    -- atlas is requested by the skins/names menus on first open.
+    waitAndLoadTexture("map")
+    waitAndLoadTexture("mapIcons")
 end)
 
 noBackground = imgui.ImVec4(0, 0, 0, 0)

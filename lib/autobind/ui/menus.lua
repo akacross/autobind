@@ -739,6 +739,7 @@ function renderChargeMenu()
 end
 
 function renderSkins()
+    waitAndLoadTexture("skins") -- on-demand: atlas loads on first open
     local mode = _str(Settings.mode)
     imgui.PushFont(fontData.medium.ptr)
     imgui.PushStyleVarFloat(imgui.StyleVar.ScrollbarSize, skinScrollSize[0])
@@ -921,6 +922,7 @@ function renderSkins()
 end
 
 function renderNames()
+    waitAndLoadTexture("skins") -- on-demand: shares the skins atlas
     imgui.PushFont(fontData.medium.ptr)
 
     imgui.SetCursorPos(cursorMenuPos)

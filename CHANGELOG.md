@@ -4,7 +4,33 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
-## [1.8.32b16] — 2026-07-12 (deployed to beta + main)
+## [1.8.32b18] — 2026-07-12 (deployed to beta only) — asset loading Phase 0+1
+
+### Changed
+- Textures (map, HD map, map icons, skins atlas) load through a new async
+  pipeline: a lanes worker reads the file bytes off the game thread, the
+  main loop creates AT MOST ONE texture per tick from memory
+  (`CreateTextureFromFileInMemory`), so four PNG decodes can no longer
+  stack into a single frame. Falls back to synchronous reads (still
+  staggered) if lanes is unavailable. Replaces the four busy-wait threads.
+- On-demand loading: `mapHD` is requested only while the HD toggle is on
+  (fastmap render), the skins atlas only on first Skins/Names menu open.
+  `waitAndLoadTexture(name)` is now an idempotent request that renderers
+  may call every frame.
+- Phase 0 instrumentation: every texture load prints
+  `[assets] <name>: read X ms (worker|sync), create Y ms, Z KB` — the
+  read-vs-decode split that decides Phase 2 (pre-converted DDS assets).
+
+## [1.8.32b17] — 2026-07-12 (deployed to beta only)
+
+### Fixed
+- "CJSON: Expected value but found T_END at character 1" exception logged
+  on first run: errors.lua handed `decodeJson` an empty string when the
+  config/pending files didn't exist yet (CJSON logs a moonloader exception
+  line even under pcall). Empty/blank input is filtered before decoding in
+  errors.lua and the downloads fetch path (`akacross/downloads.lua` 1.1.1).
+
+## [1.8.32b16] — 2026-07-12 (deployed to beta only; main stays b15)
 
 ### Changed (crash-proofing pass)
 - **All 28 `lua_thread.create` sites converted to `safeThread`** (new in
