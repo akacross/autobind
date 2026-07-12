@@ -4,6 +4,22 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b14] — 2026-07-12 (deployed to beta + main)
+
+### Fixed
+- Update window URLs didn't follow channel switches: the Changes button
+  opened `currentContent.commitURL` from update.json — a branch-agnostic
+  file (main mirrors beta 1:1) that permanently pointed at
+  `.../commits/beta/`. The commits URL is now computed live from
+  `getBranchFile()` (injected into menus for this).
+
+### Changed
+- Update window shows a `Channel: main/beta` line (with "beta updates
+  enabled" when opted in), so a switch is visible immediately.
+- New `checking` update status (icon + notification style) set at the
+  start of every update check — the sidebar button and update window show
+  "Checking" while the manifests fetch instead of a stale previous state.
+
 ## [1.8.32b13] — 2026-07-12 (deployed to beta + main)
 
 ### Changed

@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b13")
+script_version("1.8.32b14")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -1211,8 +1211,11 @@ updateStatusIcons = {
     failed = function(showIcon)
         return (showIcon and getImGuiFontIcon("EXCLAMATION_TRIANGLE") .. ' '  or '') .. 'Failed' 
     end,
-    beta_version = function(showIcon) 
-        return (showIcon and getImGuiFontIcon("RETWEET") .. ' ' or '') .. 'Beta Version' 
+    beta_version = function(showIcon)
+        return (showIcon and getImGuiFontIcon("RETWEET") .. ' ' or '') .. 'Beta Version'
+    end,
+    checking = function(showIcon)
+        return (showIcon and getImGuiFontIcon("SYNC") .. ' ' or '') .. 'Checking'
     end
 }
 
@@ -1221,7 +1224,8 @@ updateTypeStyles = {
     new_version = "info",
     outdated = "warn",
     failed = "error",
-    beta_version = "info"
+    beta_version = "info",
+    checking = "info"
 }
 
 titleBar = function(message)
