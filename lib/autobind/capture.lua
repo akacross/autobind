@@ -53,13 +53,14 @@ function createGangZoneBounds()
         goto skipGangZoneBounds
     end
 
+    local x, y, z = getCharCoordinates(ped)
     for i = 0, 1023 do
         if gangZoneData.iIsListed[i] ~= 0 and gangZoneData.pGangzone[i] ~= nil then
             local pos = gangZoneData.pGangzone[i].fPosition
             local color = gangZoneData.pGangzone[i].dwColor
             local coloralt = gangZoneData.pGangzone[i].dwAltColor
-            local x, y, z = getCharCoordinates(ped)
-            
+
+
             local min1, max1 = math.min(pos[0], pos[2]), math.max(pos[0], pos[2])
             local min2, max2 = math.min(pos[1], pos[3]), math.max(pos[1], pos[3])
             

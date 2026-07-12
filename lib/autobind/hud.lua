@@ -22,6 +22,8 @@ flagValues = {
     STRIKEOUT = 0x20
 }
 
+local pedCountOffset -- see PedsCount: 1 under real SAMPFUNCS+CLEO, else 0
+
 local elements = {
     OfferedTo = {
         textFunc = function()
@@ -44,7 +46,16 @@ local elements = {
     },
     PedsCount = {
         textFunc = function()
-            local pedCount = sampGetPlayerCount(true) - 1
+            -- With real SAMPFUNCS.asi + CLEO.asi the streamed count runs one
+            -- high, so subtract 1; under SF.lua + RakLua it's already right.
+            -- Detected via loaded modules: isSampfuncsLoaded() can't be used
+            -- here because RakLua's compatibility shim fakes it to true.
+            -- Computed on first draw (getModuleHandle isn't available to the
+            -- plain-luajit smoke at module load).
+            if not pedCountOffset then
+                pedCountOffset = (getModuleHandle("SAMPFUNCS.asi") ~= 0 and getModuleHandle("CLEO.asi") ~= 0) and 1 or 0
+            end
+            local pedCount = sampGetPlayerCount(true) - pedCountOffset
             return string.format("{%06x}Peds: {%06x}%d", Elements.PedsCount.colors.text, Elements.PedsCount.colors.value, pedCount)
         end,
         isVisible = function()
@@ -73,7 +84,8 @@ local elements = {
     },
     FactionBadge = {
         textFunc = function()
-            local _, playerId = sampGetPlayerIdByCharHandle(ped)
+            local okId, playerId = sampGetPlayerIdByCharHandle(ped)
+            if not okId then return "" end
             local playerColor = colors.changeAlpha(sampGetPlayerColor(playerId), 0)
             local badges = factions.badges[playerColor] or extraBadges[playerColor]
             return badges and string.format("{%06x}%s", playerColor, badges) or ""

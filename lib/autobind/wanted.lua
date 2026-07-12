@@ -15,15 +15,17 @@ local M = { _VERSION = '0.1.0' }
 
 function formatWantedString(entry, usePing, useStars)
     if entry.charges > 0 then
-        local pingInfo = usePing and string.format(" (Ping: %d):", (entry.demo and entry.ping or sampGetPlayerPing(entry.id))) or ""
+        -- entry.id can be nil once a suspect disconnects; the zero-charge
+        -- branch below already defends the same way
+        local pingInfo = usePing and string.format(" (Ping: %d):", entry.demo and entry.ping or (entry.id and sampGetPlayerPing(entry.id) or 0)) or ""
         local chargeColor = entry.charges == 6 and Wanted.MostWantedColor or clr_LIGHTGREY
-        local chargeInfo = useStars and 
-            string.rep(getImGuiFontIcon("STAR"), entry.charges) or 
+        local chargeInfo = useStars and
+            string.rep(getImGuiFontIcon("STAR"), entry.charges) or
             string.format("%d outstanding %s.", entry.charges, entry.charges == 1 and "charge" or "charges")
-    
-        return string.format("%s (%d):%s {%06x}%s", 
-            entry.name, 
-            entry.id, 
+
+        return string.format("%s (%d):%s {%06x}%s",
+            entry.name,
+            entry.id or -1,
             pingInfo,
             chargeColor, 
             chargeInfo

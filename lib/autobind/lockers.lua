@@ -49,6 +49,7 @@ end
 function createFarmerDialog()
     local dialogText = "You have arrived at your designated farming spot.\nAuto-Typing /harvest to harvest some crops.\n\nWarning: Pressing disable will turn off auto farming."
     sampShowDialog(dialogIds.farmer.id, ("{%06x}%s{%06x} - Auto Farming"):format(clr_GREY, shortName:upper(), clr_WHITE), dialogText, "Close", "Disable", 0)
+    markDialogForResponse()
 end
 
 function isPlayerInLocation(locations)
@@ -141,6 +142,7 @@ function handleLocker(kitNumber, name, label)
 
     if name == "FactionLocker" then
         if _str(Settings.mode) ~= "Faction" then
+            lockers[name].isBindActive = false -- was leaking: bind stayed jammed until relog
             return false
         end
     end
@@ -296,14 +298,34 @@ function handleLocker(kitNumber, name, label)
     return false
 end
 
+-- Word-group title matching: every group must contribute at least one plain
+-- substring hit. Replaces the old Lua-pattern cfg strings — "[LSPD|FBI|ARES]"
+-- was a single-CHARACTER class, which matched real titles by coincidence but
+-- also false-positived (e.g. "FBI Warrant" has 'I'+' '+'W') and could
+-- auto-respond to an unrelated dialog mid-processing.
+local function titleHasWords(title, groups)
+    if not groups then return false end
+    for _, group in ipairs(groups) do
+        local found = false
+        for _, word in ipairs(group) do
+            if title:find(word, 1, true) then
+                found = true
+                break
+            end
+        end
+        if not found then return false end
+    end
+    return true
+end
+
 function handleLockerDialog(id, title, locker, cfg)
     if locker.getItemFrom > 0 then
-        if cfg.intermediateMenuPattern and title:find(cfg.intermediateMenuPattern) then
+        if cfg.intermediateWords and titleHasWords(title, cfg.intermediateWords) then
             sampSendDialogResponse(id, 1, cfg.intermediateMenuIndex or 1, nil)
             return false
         end
 
-        if not title:find(cfg.mainPattern) then 
+        if not titleHasWords(title, cfg.mainWords) then
             locker.getItemFrom = 0 
             locker.gettingItem = false
             locker.currentKey = nil

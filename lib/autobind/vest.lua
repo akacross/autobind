@@ -16,7 +16,11 @@ function resetAccepterAndBodyguard()
 end
 
 function checkAnimationCondition(playerId)
-    local pAnimId = sampGetPlayerAnimationId(select(2, sampGetPlayerIdByCharHandle(ped)))
+    local okId, myId = sampGetPlayerIdByCharHandle(ped)
+    if not okId then
+        return false
+    end
+    local pAnimId = sampGetPlayerAnimationId(myId)
     local pAnimId2 = sampGetPlayerAnimationId(playerId)
     return not (invalidAnimsSet[pAnimId] or pAnimId2 == 746 or isButtonPressed(h, gkeys.player.LOCKTARGET))
 end
@@ -116,7 +120,10 @@ function checkAndAcceptVest(allowAutoAccept)
 		return false, string.format("You must wait %d seconds before accepting a vest.", timeLeft > 1 and timeLeft or 1)
 	end
 
-	if getCharArmour(ped) < 49 and sampGetPlayerAnimationId(ped) ~= 746 then
+	-- sampGetPlayerAnimationId takes a PLAYER ID, not the char handle `ped`
+	-- (the old call queried whatever player happened to have id == handle)
+	local okMyId, myId = sampGetPlayerIdByCharHandle(ped)
+	if getCharArmour(ped) < 49 and (not okMyId or sampGetPlayerAnimationId(myId) ~= 746) then
 		for _, player in ipairs(getVisiblePlayers(5, "all")) do
 			if allowAutoAccept and accepter.received[0] then
 				if player.playerName == _str(accepter.playerName) then

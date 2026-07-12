@@ -170,11 +170,13 @@ radioStations = {
 }
 
 function getRadioStationName(stationId)
-    return radioStations[stationId].name or "Unknown"
+    local station = radioStations[stationId]
+    return station and station.name or "Unknown"
 end
 
 function getRadioStationDesc(stationId)
-    return radioStations[stationId].desc or "Unknown"
+    local station = radioStations[stationId]
+    return station and station.desc or "Unknown"
 end
 
 timeNames = {

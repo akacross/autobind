@@ -1,5 +1,5 @@
 local Colors = {}
-Colors._VERSION = '0.1.3'
+Colors._VERSION = '0.1.4'
 Colors.__index = Colors
 
 local function round(value)
@@ -101,7 +101,7 @@ function Colors.convertColor(color, normalize, includeAlpha, outputHSVA)
     end
 
     if outputHSVA then
-        local h, s, v = RGBtoHSV(r, g, b)
+        local h, s, v = Colors.RGBtoHSV(r, g, b) -- was a bare RGBtoHSV: nil global, crashed any outputHSVA caller
         if includeAlpha then
             return {h = h, s = s, v = v, a = a}
         else

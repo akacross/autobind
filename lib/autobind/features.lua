@@ -267,7 +267,48 @@ local dialogConfigs = {
     }
 }
 
+-- SF.lua doesn't implement sampHasDialogRespond (upstream TODO), and its
+-- client-side dialogs never emit a response RPC, so dialog responses are
+-- unobservable there. Emulation for OUR dialogs: markDialogForResponse()
+-- (called right after sampShowDialog at the four response-needing sites)
+-- flips the freshly-shown dialog to serverside, so the stock client sends
+-- the DialogResponse RPC on close; the entry's sampev.onSendDialogResponse
+-- passes it to handleLocalDialogResponse, which records it and returns true
+-- so the entry blocks the RPC (the server never showed these ids). The
+-- sampHasDialogRespond shim below then feeds createDialogResponses
+-- unchanged. Under real SAMPFUNCS none of this activates.
+local dialogShimActive = (sampHasDialogRespond == nil)
+local markedDialogs = {}
+local pendingDialogResponses = {}
+
+function markDialogForResponse()
+    if dialogShimActive and sampSetDialogClientside then
+        sampSetDialogClientside(false) -- serverside: client sends the response RPC on close
+        local ok, id = pcall(sampGetCurrentDialogId)
+        if ok and id then markedDialogs[id] = true end
+    end
+end
+
+function handleLocalDialogResponse(dialogId, button, listboxId, input)
+    if not (dialogShimActive and markedDialogs[dialogId]) then return false end
+    markedDialogs[dialogId] = nil
+    pendingDialogResponses[dialogId] = { button = button, list = listboxId, input = input or "" }
+    return true
+end
+
+if dialogShimActive then
+    function sampHasDialogRespond(id)
+        local response = pendingDialogResponses[id]
+        if response then
+            pendingDialogResponses[id] = nil
+            return true, response.button, response.list, response.input
+        end
+        return false, -1, -1, ""
+    end
+end
+
 function createDialogResponses()
+    if not sampHasDialogRespond then return end -- neither SAMPFUNCS nor the shim (shouldn't happen)
     for _, config in ipairs(dialogConfigs) do
         local result, button, list, _ = sampHasDialogRespond(config.id)
         if result then
@@ -471,20 +512,25 @@ local functionsToRun = {
     }
 }
 
+for _, item in ipairs(functionsToRun) do
+    item.label = "loop:" .. item.name -- precomputed: this loop runs every frame
+end
+
 function listenToFunctions()
     local currentTime = os.clock()
+    local onServer = sampGetGamestate() == 3
     for _, item in ipairs(functionsToRun) do
-        if item.enabled and (item.serverOnly and sampGetGamestate() == 3 or not item.serverOnly) and (currentTime - item.lastRun >= item.interval) then
-            local ok, result = pcall(item.func)
+        if item.enabled and (onServer or not item.serverOnly) and (currentTime - item.lastRun >= item.interval) then
+            local ok = safeCall(item.label, item.func)
             if not ok then
-                logToFile(string.format("Error in %s function: %s", item.name, removeScriptPath(result)), "error")
                 item.errorCount = (item.errorCount or 0) + 1
                 if item.errorCount >= 5 then
                     logToFile(string.format("%s function disabled after repeated errors.", item.name), "error")
                     item.enabled = false
                 end
+            else
+                item.errorCount = 0
             end
-            item.errorCount = 0
 
             if not item.didFirstRun then
                 item.didFirstRun = true
@@ -663,6 +709,8 @@ M.createAutoFind = createAutoFind
 M.createSprunkSpam = createSprunkSpam
 M.createAFKCheck = createAFKCheck
 M.createDialogResponses = createDialogResponses
+M.markDialogForResponse = markDialogForResponse
+M.handleLocalDialogResponse = handleLocalDialogResponse
 M.listenToFunctions = listenToFunctions
 M.DialogVehicleStorage = DialogVehicleStorage
 

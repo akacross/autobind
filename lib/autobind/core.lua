@@ -200,8 +200,11 @@ function downloadImageFiles()
 end
 
 function checkAutoFetches()
+    -- data is nil when the fetch fails (downloads 1.1.0 reports failures
+    -- instead of silently never calling back)
     if AutoVest.autoFetchSkins[0] then
         fetchJsonDataDirectlyFromURL(_str(AutoVest.skinsUrl), function(data)
+            if type(data) ~= "table" then return end
             for _, skinId in ipairs(data) do
                 AutoVest.skins[tostring(skinId)] = true
             end
@@ -210,6 +213,7 @@ function checkAutoFetches()
 
     if AutoVest.autoFetchNames[0] then
         fetchJsonDataDirectlyFromURL(_str(AutoVest.namesUrl), function(data)
+            if type(data) ~= "table" then return end
             for _, name in ipairs(data) do
                 AutoVest.names[tostring(name)] = true
             end
@@ -277,14 +281,16 @@ function updateScript()
 
                 wait(1000)
 
-                local okFile, resultFile = io.open(scriptPath, "r")
-                if not okFile then
-                    logToFile("Error opening file: " .. resultFile, "error")
+                -- io.open returns (file, err), not (ok, result): the old code
+                -- indexed nil on SUCCESS and crashed the update thread here
+                local file, openErr = io.open(scriptPath, "r")
+                if not file then
+                    logToFile("Error opening file: " .. tostring(openErr), "error")
                     return
                 end
 
-                local content = resultFile:read("*a")
-                resultFile:close()
+                local content = file:read("*a")
+                file:close()
 
                 if content then
                     if autoReboot_Script[0] then

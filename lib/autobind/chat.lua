@@ -1039,6 +1039,7 @@ local messageHandlersHRP = {
                 farmer.farming[0] = true
             else
                 sampShowDialog(dialogIds.farmer.id2, string.format("{%06x}%s{%06x} - Auto Farming", clr_GREY, shortName:upper(), clr_WHITE), "Do you want to enable auto farming?\nThis will automatically type /farm and /harvest for you.", "Close", "Enable", 0)
+                markDialogForResponse()
             end
         end
     },
@@ -1737,6 +1738,7 @@ local handlersByColor = {}
 local function indexMessageHandlers()
     handlersByColor = {}
     for _, handler in ipairs(messageHandlers) do
+        handler.label = "chat:" .. (handler.name or "unnamed")
         local bucket = handlersByColor[handler.color]
         if not bucket then
             bucket = {}
@@ -1777,7 +1779,7 @@ function sampev.onServerMessage(color, text)
     for _, handler in ipairs(bucket) do
         local captures = {text:match(handler.pattern)}
         if #captures > 0 then
-            local ok, result = pcall(handler.action, table.unpack(captures))
+            local ok, result = safeCall(handler.label, handler.action, table.unpack(captures))
             if not ok then
                 -- matches the old behavior: a failing handler ends processing
                 debugMessage(string.format("onServerMessage handler error for pattern '%s': %s", handler.name, removeScriptPath(result)), true, true)

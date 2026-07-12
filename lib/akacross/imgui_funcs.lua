@@ -1,5 +1,5 @@
 local imgui_funcs = {}
-imgui_funcs._VERSION = '0.1.6'
+imgui_funcs._VERSION = '0.1.7'
 imgui_funcs.__index = imgui_funcs
 
 local imgui = require("mimgui")
@@ -181,10 +181,15 @@ function imgui_funcs.loadFontIcons(fileOrMemory, fontSize, min, max, fontdata)
 end
 
 function imgui_funcs.AnimProgressBar(label, int, int2, duration, size, color, color2)
+	-- (rewritten without `then;` empty statements — those are Lua 5.2-only
+	-- syntax that happened to parse under MoonLoader's 5.2-compat LuaJIT)
 	local function bringFloatTo(from, to, start_time, duration)
 		local timer = os.clock() - start_time
-		if timer >= 0.00 and timer <= duration then; local count = timer / (duration / int2); return from + (count * (to - from) / int2),timer,false
-		end; return (timer > duration) and to or from,timer,true
+		if timer >= 0.00 and timer <= duration then
+			local count = timer / (duration / int2)
+			return from + (count * (to - from) / int2), timer, false
+		end
+		return (timer > duration) and to or from, timer, true
 	end
     if int > int2 then imgui.TextColored(imgui.ImVec4(1,0,0,0.7),'error func imgui_funcs.AnimProgressBar(*),int > 100') return end
     if IMGUI_ANIM_PROGRESS_BAR == nil then IMGUI_ANIM_PROGRESS_BAR = {} end
@@ -194,12 +199,12 @@ function imgui_funcs.AnimProgressBar(label, int, int2, duration, size, color, co
     local mf = math.floor
     local p = IMGUI_ANIM_PROGRESS_BAR[label];
     if (p['int']) ~= (int) then
-        if p.clock == 0 then; p.clock = os.clock(); end
+        if p.clock == 0 then p.clock = os.clock() end
         local d = {bringFloatTo(p.int,int,p.clock,(duration or 2.25))}
         if d[1] > int  then
-            if ((d[1])-0.01) < (int) then; p.clock = 0; p.int = mf(d[1]-0.01); end
+            if ((d[1])-0.01) < (int) then p.clock = 0; p.int = mf(d[1]-0.01) end
         elseif d[1] < int then
-            if ((d[1])+0.01) > (int) then; p.clock = 0; p.int = mf(d[1]+0.01); end
+            if ((d[1])+0.01) > (int) then p.clock = 0; p.int = mf(d[1]+0.01) end
         end
         p.int = d[1];
     end

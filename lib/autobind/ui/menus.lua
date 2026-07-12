@@ -558,7 +558,12 @@ function renderConfirm()
                 currentContent.date
             ))
             imgui.SameLine()
-            imgui_funcs.TextColoredRGB(string.format("(%s)", timeAgoString(os.time(parseDateString(currentContent.date .. " " .. currentContent.time)))))
+            local parsedDate = parseDateString(currentContent.date .. " " .. currentContent.time)
+            if parsedDate then
+                imgui_funcs.TextColoredRGB(string.format("(%s)", timeAgoString(os.time(parsedDate))))
+            else
+                imgui_funcs.TextColoredRGB("(unknown)")
+            end
             imgui.PopFont()
 
             imgui.PushFont(fontData.large.ptr)
@@ -744,6 +749,10 @@ function renderSkins()
 
             if imgui.Button("Fetch") then
                 fetchJsonDataDirectlyFromURL(skinsUrl, function(data)
+                    if type(data) ~= "table" then
+                        formattedAddChatMessage("Failed to fetch skins, check the URL and your connection.")
+                        return
+                    end
                     for _, skinId in ipairs(data) do
                         AutoVest.skins[tostring(skinId)] = true
                     end
@@ -914,6 +923,10 @@ function renderNames()
     imgui.PopItemWidth()
     if imgui.Button("Fetch") then
         fetchJsonDataDirectlyFromURL(url, function(data)
+            if type(data) ~= "table" then
+                formattedAddChatMessage("Failed to fetch names, check the URL and your connection.")
+                return
+            end
             for _, name in ipairs(data) do
                 AutoVest.names[tostring(name)] = true
             end

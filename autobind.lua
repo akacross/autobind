@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b9")
+script_version("1.8.32b10")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -73,7 +73,13 @@ local function setBranchFile(branch)
     if not currentBranches[branch] then
         return
     end
-    io.open(Files.branch, "w"):write(branch):close()
+    local file = io.open(Files.branch, "w")
+    if not file then
+        print("Unable to write branch file: " .. Files.branch)
+        return
+    end
+    file:write(branch)
+    file:close()
 end
 
 local function getBranchFile()
@@ -181,7 +187,7 @@ local dependencies = {
     },
     {required = false, name = 'vector3d', var = 'vector3d', localFile = "vector3d.lua"},
     {required = false, name = 'inicfg', var = 'inicfg', localFile = "inicfg.lua"},
-    --{required = false, name = 'sampfuncs', var = 'sampfuncs', localFile = "sampfuncs.lua"}, 
+    {required = false, name = 'sampfuncs', var = 'sampfuncs', localFile = "sampfuncs.lua"}, 
     {required = true, name = 'moonloader', var = 'moonloader', localFile = "moonloader.lua"}, 
     {required = true, name = 'ffi', var = 'ffi'},
     {required = true, name = 'memory', var = 'mem'},
@@ -232,13 +238,15 @@ local dependencies = {
         }
     },
     {required = true, name = 'carbJsonConfig', var = 'cjc', localFile = "carbJsonConfig.lua"},
-    {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.0.3"}, -- 1.0.3a
-    {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.3"},
-    {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.1.6"},
+    {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.1.0"},
+    {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.4"},
+    {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.1.7"},
+    {required = true, name = "akacross.functions", var = "extra_funcs", localFile = "akacross/functions.lua", version = "0.0.2"}, -- was missing from this manifest: fresh installs had nothing to download it and died at require()
     {required = false, name = "autobind.modules", 
         localFiles = {
-            "autobind/core.lua", 
-            "autobind/utils.lua", 
+            "autobind/core.lua",
+            "autobind/utils.lua",
+            "autobind/errors.lua",
             "autobind/fastmap.lua", 
             "autobind/wanted.lua", 
             "autobind/keybinds.lua", 
@@ -344,7 +352,7 @@ local function checkAndDownloadDependencies(callback)
 end
 
 function main()
-    if not isSampLoaded() --[[or not isSampfuncsLoaded()]] then return end
+    if not isSampLoaded() or not isSampfuncsLoaded() then return end
 
     while not isSampAvailable() do wait(100) end
 
@@ -376,6 +384,8 @@ core.setup({
 })
 local utils = require('autobind.utils')
 utils.init(core)
+local errors = require('autobind.errors') -- provides safeCall/captureError globals; logs to logs/autobind/errors-*.log and optionally reports to a Sentry-compatible API (config/autobind/errors.json)
+errors.init(core)
 local fastmap = require('autobind.fastmap')
 require('autobind.wanted') -- not bound to a local: the entry has a global `wanted` state table it must not shadow
 require('autobind.keybinds')
@@ -1326,8 +1336,8 @@ menu = {
     },
     VehicleStorage = {
         title = function() 
-            if _str(CurrentPlayerInfo.name) ~= "" then
-                local vehicles = VehicleStorage.Vehicles[_str(CurrentPlayerInfo.name)]
+            local vehicles = _str(CurrentPlayerInfo.name) ~= "" and VehicleStorage.Vehicles[_str(CurrentPlayerInfo.name)] or nil
+            if vehicles then
                 local spawnedVehicles = 0
                 for _, vehicle in pairs(vehicles) do
                     if vehicle.status == "Spawned" or vehicle.status == "Occupied" or vehicle.status == "Damaged" then
@@ -1524,9 +1534,12 @@ end
 function main()
     checkImageFiles()
 
-    if not isSampLoaded() --[[or not isSampfuncsLoaded()]] then return end
+    if not isSampLoaded() or not isSampfuncsLoaded() then return end
 
     while not isSampAvailable() do wait(100) end
+
+    -- Found a bug fix on blasthk that fixes subroutine SetSpawnInfo a buffer overflow and it was possible to overwrite memory starting from an address 0x460773
+    mem.fill(0x460773, 0x90, 7, false)
 
     local unusedFiles = {
         "blackmarket.json",
@@ -1548,7 +1561,7 @@ function main()
 
     lua_thread.create(function()
         for index, func in ipairs(initFunctions) do
-            local ok, result = pcall(func)
+            local ok, result = safeCall("init:" .. index, func)
             if not ok then
                 formattedAddChatMessage(string.format("Error initializing function: %s, ID: %d", removeScriptPath(result), index), clr_YELLOW)
             end
@@ -1601,10 +1614,12 @@ function main()
     while true do wait(0)
         displayRadar(not menu.MiniMap.window[0])
 
-        local ok, result = pcall(listenToFunctions)
+        local ok, result = safeCall("main:listenToFunctions", listenToFunctions)
         if not ok then
             debugMessage("listenToFunctions error: " .. removeScriptPath(result), true, true)
         end
+
+        errors.update()
     end
 end
 
@@ -1622,6 +1637,8 @@ function onScriptTerminate(scr, quitGame)
             downloads = nil
             print("Downloads uninitialized.")
         end
+
+        errors.shutdown()
 
 		for _, command in pairs(clientCommands) do
 			sampUnregisterChatCommand(command.cmd)
@@ -1730,7 +1747,7 @@ function sampev.onShowDialog(id, style, title, button1, button2, text)
     end
 
     if title:find("Vehicle storage") and style == 2 then
-        local ok, newText = pcall(DialogVehicleStorage, id, style, title, button1, button2, text)
+        local ok, newText = safeCall("dialog:VehicleStorage", DialogVehicleStorage, id, style, title, button1, button2, text)
         if not ok then
             debugMessage(newText, false, true)
             goto skipDialog
@@ -1741,8 +1758,8 @@ function sampev.onShowDialog(id, style, title, button1, button2, text)
         end
     end
     
-    local okBM, handledBM = pcall(handleLockerDialog, id, title, lockers.BlackMarket, { 
-        mainPattern = "Black Market" 
+    local okBM, handledBM = safeCall("dialog:BlackMarket", handleLockerDialog, id, title, lockers.BlackMarket, {
+        mainWords = {{"Black Market"}}
     })
     if not okBM then
         debugMessage(string.format("onShowDialog locker error (Black Market): %s", removeScriptPath(handledBM)), true, true)
@@ -1752,9 +1769,9 @@ function sampev.onShowDialog(id, style, title, button1, button2, text)
         return handledBM
     end
 
-    local okFL, handledFL = pcall(handleLockerDialog, id, title, lockers.FactionLocker, {
-        mainPattern = "[LSPD|FBI|ARES] [Equipment|Weapons]",
-        intermediateMenuPattern = "[LSPD|FBI|ARES] Menu",
+    local okFL, handledFL = safeCall("dialog:FactionLocker", handleLockerDialog, id, title, lockers.FactionLocker, {
+        mainWords = {{"LSPD", "FBI", "ARES"}, {"Equipment", "Weapons"}},
+        intermediateWords = {{"LSPD", "FBI", "ARES"}, {"Menu"}},
         intermediateMenuIndex = 1
     })
     if not okFL then
@@ -1769,6 +1786,10 @@ function sampev.onShowDialog(id, style, title, button1, button2, text)
 end
 
 function sampev.onSendDialogResponse(dialogId, button, listboxId, input)
+    if handleLocalDialogResponse(dialogId, button, listboxId, input) then
+        return false -- response to one of our shimmed local dialogs; keep it off the wire
+    end
+
     local vehicle, status, location = input:match("Vehicle: ([^|]+) | Status: ([^|]+) | Location: (.+)")
     if vehicle and status and location and button == 1 then
         vehicles.currentIndex[0] = listboxId
@@ -1959,7 +1980,7 @@ local bikeBindData = {
 local heavyWeapons = {[22] = true, [25] = true, [26] = true, [27] = true, [28] = true, [30] = true, [31] = true, [32] = true, [33] = true, [34] = true}
 
 function onD3DPresent()
-    if not isSampLoaded() or not isSampAvailable() --[[or not isSampfuncsLoaded()]] then return end
+    if not isSampLoaded() or not isSampAvailable() or not isSampfuncsLoaded() then return end
 
     if isCharOnAnyBike(ped) and Keybinds.BikeBind.Toggle[0] then
         if not keycheck(Keybinds.BikeBind) then
@@ -1993,14 +2014,14 @@ function onD3DPresent()
         goto skipOnD3DPresent
     end
 
-    local ok, result = pcall(drawElements)
+    local ok, result = safeCall("d3d:drawElements", drawElements)
     if not ok then
         debugMessage(string.format("onD3DPresent drawElements error: %s", removeScriptPath(result)), true, true)
         goto skipOnD3DPresent
     end
-    
+
     if menu.Settings.window[0] then
-        local ok, result = pcall(dragElements)
+        local ok, result = safeCall("d3d:dragElements", dragElements)
         if not ok then
             debugMessage(string.format("onD3DPresent dragElements error: %s", removeScriptPath(result)), true, true)
             goto skipOnD3DPresent
@@ -2652,7 +2673,7 @@ local renderFunctions = {
 sampCursorActive = new.bool(false)
 imgui.OnFrame(function() return true end,
 function(self)
-    if not isSampLoaded() or not isSampAvailable() --[[or not isSampfuncsLoaded()]] then return end
+    if not isSampLoaded() or not isSampAvailable() or not isSampfuncsLoaded() then return end
 
     if escapePressed[0] then
         for key, state in pairs(menuData.states) do
@@ -2681,7 +2702,7 @@ function(self)
         
         escapePressed[0] = false
     else
-        if (sampIsCursorActive() and sampIsChatInputActive()) ~= sampCursorActive[0] --[[and not isSampfuncsConsoleActive()]] and not sampIsScoreboardOpen() then
+        if (sampIsCursorActive() and sampIsChatInputActive()) ~= sampCursorActive[0] and not isSampfuncsConsoleActive() and not sampIsScoreboardOpen() then
             sampCursorActive[0] = sampIsCursorActive()
             if not self.HideCursor then
                 print("sampCursorActive:",sampCursorActive[0])
@@ -2824,7 +2845,7 @@ function(self)
                     customTitleBar(name, menu[name].title())
                 end
                 local renderMenu = renderFunctions[name].renderMenu
-                local ok, result = xpcall(renderMenu, debug.traceback, table.unpack(renderFunctions[name].parameters or {}))
+                local ok, result = safeCall("render:" .. name, renderMenu, table.unpack(renderFunctions[name].parameters or {}))
                 if not ok then
                     debugMessage(string.format("%s error: %s", name, removeScriptPath(result)), true, true)
                 end
@@ -2846,6 +2867,10 @@ function(self)
         end
     end
 end).HideCursor = true
+
+-- Every sampev handler (entry + modules) is now assigned; wrap them all so
+-- a handler error is captured/reported instead of killing the script.
+errors.wrapSampEvents()
 
 end) -- End of checkAndDownloadDependencies
 

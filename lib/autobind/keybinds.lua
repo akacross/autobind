@@ -166,12 +166,12 @@ function setupLockerKeyFunctions()
 end
 
 function setLockerKeyFunctions(name)
-    local label = lockers[name].name
-    local maxKits = Lockers[name].maxKits[0]
-
     if not lockers[name] or not Lockers[name] then
         goto skipSetLockerKeyFunctions
     end
+
+    local label = lockers[name].name
+    local maxKits = Lockers[name].maxKits[0]
 
     if not label or not maxKits then
         goto skipSetLockerKeyFunctions
@@ -223,60 +223,69 @@ function getKeybindKeys(bind)
     return table.concat(keys, " + ")
 end
 
-function createKeybinds()
-    local currentTime = os.clock()
-    
-    local sortedKeybinds = {}
+-- createKeybinds runs every frame (interval 0). Rebuilding + sorting the
+-- bind list per frame was the script's largest per-frame allocation, so the
+-- sorted list is cached and refreshed at most once a second — bind edits in
+-- the editor show up within that window.
+local keybindCache = nil
+local keybindCacheTime = -1
+
+local function buildKeybindCache()
+    local list = {}
     for key, value in pairs(Keybinds) do
-        if value.Keys and value.Types then
-            table.insert(sortedKeybinds, {key = key, value = value})
+        if value.Keys and value.Types and key ~= "BikeBind" then
+            table.insert(list, {
+                key = key,
+                value = value,
+                lockerType = (key:find("FactionLocker", 1, true) and "FactionLocker")
+                    or (key:find("BlackMarket", 1, true) and "BlackMarket") or false,
+                label = "keybind:" .. key
+            })
         end
     end
-    
-    table.sort(sortedKeybinds, function(a, b)
+    table.sort(list, function(a, b)
         return #a.value.Keys > #b.value.Keys
     end)
+    return list
+end
 
-    for _, entry in ipairs(sortedKeybinds) do
-        local key = entry.key
+function createKeybinds()
+    local currentTime = os.clock()
 
-        if key == "BikeBind" then
+    if not keybindCache or currentTime - keybindCacheTime > 1 then
+        keybindCache = buildKeybindCache()
+        keybindCacheTime = currentTime
+    end
+
+    for _, entry in ipairs(keybindCache) do
+        local key, value = entry.key, entry.value
+
+        if entry.lockerType and lockers[entry.lockerType].isProcessing then
             goto skipKeybinds
         end
 
-        local value = entry.value
-        local bind = {
-            Keys = value.Keys,
-            Types = value.Types
-        }
-
-        if (key:find("FactionLocker") and (lockers.FactionLocker.isProcessing)) or 
-           (key:find("BlackMarket") and (lockers.BlackMarket.isProcessing)) then
-            goto skipKeybinds
-        end
-
-        if keycheck(bind) and #bind.Keys > 0 and #bind.Types > 0 then
+        if keycheck(value) and #value.Keys > 0 and #value.Types > 0 then
             if checkChatDialogScoreboardConsolePause(true, true, true, true, true) then
                 if not timers.Binds.last[key] or (currentTime - timers.Binds.last[key]) >= timers.Binds.timer then
                     if not keyFunctions[key] then
                         goto skipKeybinds
                     end
 
-                    local ok, result = pcall(keyFunctions[key])
+                    local ok, result = safeCall(entry.label, keyFunctions[key])
                     if not ok then
                         formattedAddChatMessage(string.format("Error in %s function: %s", key, removeScriptPath(result)), clr_YELLOW)
                     end
 
                     timers.Binds.last[key] = currentTime
-                    if key:find("FactionLocker") or key:find("BlackMarket") then
+                    if entry.lockerType then
                         break
                     end
                 end
             end
         end
 
-        if key == "FastMap" then
-            if wasKeyReleased(bind.Keys[#bind.Keys]) then
+        if key == "FastMap" and #value.Keys > 0 then
+            if wasKeyReleased(value.Keys[#value.Keys]) then
                 menu.FastMap.window[0] = false
             end
         end

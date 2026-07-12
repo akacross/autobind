@@ -454,6 +454,7 @@ clientCommands = {
 
                 local title = string.format("{%06x}%s{%06x} - Weather List", clr_GREY, shortName:upper(), clr_WHITE)
                 sampShowDialog(dialogIds.weather.id, title, messages, "Select", "Close", 2)
+                markDialogForResponse()
             else
                 local weatherId = tonumber(params)
                 if weatherId and weatherId >= 0 and weatherId <= 50 then
@@ -582,6 +583,7 @@ clientCommands = {
 
                 local title = string.format("{%06x}%s{%06x} - Radio List", clr_GREY, shortName:upper(), clr_WHITE)
                 sampShowDialog(dialogIds.radio.id, title, messages, "Select", "Close", 2)
+                markDialogForResponse()
             else
                 local channel = tonumber(params)
                 if channel and channel >= 0 and channel <= 11 then
@@ -626,7 +628,7 @@ clientCommands = {
         cmd = "hzradio",
         alt = {"hzr"},
         desc = "Disable the horizon radio from being played",
-        id = 26,
+        id = 26.5,
         func = function(cmd)
             Settings.HZRadio[0] = toggleBind("Horizon Radio", Settings.HZRadio[0])
         end
@@ -746,19 +748,13 @@ function registerClientCommands()
                 end
 
                 sampRegisterChatCommand(alt, function(params)
-                    local ok, result = pcall(command.func, alt, params)
-                    if not ok then
-                        logToFile(string.format("Error in alt command /%s: %s", alt, removeScriptPath(result)), "error")
-                    end
+                    safeCall("cmd:/" .. alt, command.func, alt, params)
                 end)
             end
         end
 
         sampRegisterChatCommand(command.cmd, function(params)
-            local ok, result = pcall(command.func, command.cmd, params)
-            if not ok then
-                logToFile(string.format("Error in command /%s: %s", command.cmd, removeScriptPath(result)), "error")
-            end
+            safeCall("cmd:/" .. command.cmd, command.func, command.cmd, params)
         end)
     end
 end
@@ -771,7 +767,7 @@ local autobindCommands = {
         if #newParams < 1 then
             formattedAddChatMessage(string.format("%s | Type '/%s %s desc' to display the description of all commands.", cmd:upperFirst(), alias, cmd), clr_GREY)
             formattedAddChatMessage(string.format("/%s {%06x}cmds, detectmode, getskin, getanim, reload, debug, saveall, loadall", alias, clr_GREY))
-            formattedAddChatMessage(string.format("/%s {%06x}skins, names, bms, locker, charges", alias, clr_GREY))
+            formattedAddChatMessage(string.format("/%s {%06x}skins, names, bms, locker, charges, errors", alias, clr_GREY))
         elseif newParams:match("^desc$") then
             local commandDescriptions = {
                 {cmd = "", desc = "Opens the autobind main menu"},
@@ -788,7 +784,8 @@ local autobindCommands = {
                 {cmd = "charges", desc = "Opens the charges menu"},
                 {cmd = "detectmode", desc = "Delects the mode"},
                 {cmd = "saveall", desc = "Saves all configs"},
-                {cmd = "loadall", desc = "Loads all configs"}
+                {cmd = "loadall", desc = "Loads all configs"},
+                {cmd = "errors", desc = "Shows error stats; 'toggle' switches remote reporting"}
             }
             
             local dialogContent = ""
@@ -975,13 +972,46 @@ local autobindCommands = {
     ["editcolors"] = function()
         colorEditor[0] = not colorEditor[0]
     end,
+    ["errors"] = function(newParams, cmd, alias)
+        local errors = require('autobind.errors')
+        if newParams:match("^toggle$") then
+            local stats = errors.getStats()
+            errors.setEnabled(not stats.enabled)
+            formattedAddChatMessage(string.format("Error reporting is now %s.", not stats.enabled and "enabled" or "disabled"))
+        elseif newParams:match("^test$") then
+            local ok, reason = errors.sendTest()
+            formattedAddChatMessage(ok
+                and "Test event queued — check '/" .. alias .. " " .. cmd .. "' in a few seconds for the delivery result."
+                or "Cannot send test: " .. reason)
+        elseif #newParams < 1 then
+            local stats = errors.getStats()
+            formattedAddChatMessage(string.format(
+                "Errors this session: %d unique (%d total) | queued: %d, sent: %d | reporting: %s%s",
+                stats.unique, stats.total, stats.queued, stats.sent,
+                stats.enabled and "enabled" or "disabled",
+                stats.remote and "" or " (no DSN configured)"
+            ), clr_GREY)
+            if stats.lastResult then
+                local r = stats.lastResult
+                formattedAddChatMessage(string.format("Last delivery (%s): %s", r.when,
+                    r.code == -1 and ("FAILED - " .. tostring(r.err))
+                    or (r.code >= 200 and r.code < 300) and ("HTTP " .. r.code .. " (accepted)")
+                    or ("HTTP " .. r.code .. (r.err and (" - " .. r.err) or ""))
+                ), clr_GREY)
+            elseif stats.sent > 0 then
+                formattedAddChatMessage("Last delivery: result not received yet (worker still posting).", clr_GREY)
+            end
+        else
+            formattedAddChatMessage(string.format("USAGE: '/%s %s [toggle|test]'", alias, cmd))
+        end
+    end,
 }
 
 function registerAutobindCommands()
     local function handleChatCommand(alias, params)
         local command, newParams = params:match("^(%S*)%s*(.*)")
         if autobindCommands[command] then
-            local ok, result = pcall(autobindCommands[command], newParams, command, alias)
+            local ok, result = safeCall("cmd:/" .. alias .. " " .. command, autobindCommands[command], newParams, command, alias)
             if not ok then
                 formattedAddChatMessage(string.format("Error in command /%s: %s", command, removeScriptPath(result)))
             end
