@@ -1,0 +1,228 @@
+# Changelog
+
+All notable changes to autobind are recorded here. Versions follow the
+project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
+1.8.32, beta 7).
+
+## [1.8.32b11] — 2026-07-11 (deployed to beta)
+
+### Added
+- `/ab changelog` — fetches `changelog.json` from the current update branch
+  and shows recent changes in an in-game dialog (newest first, truncated at
+  entry boundaries to fit the SA-MP dialog limit).
+- `changelog.json` reworked: `{ branch, entries = [{version, date,
+  changes[]}] }`, newest first — the old file was a stale `1.8.27` stub in
+  an unordered format the code never read.
+- README.md, CHANGELOG.md, and `docs/` now ship on the beta branch.
+
+## [1.8.32b10] — 2026-07-11 (deployed to beta, commit 7fab4ad)
+
+### Added
+- New module `lib/autobind/errors.lua` (16th module): centralized error
+  handling and telemetry.
+  - `safeCall(component, fn, ...)` / `captureError(err, ctx)` globals: every
+    protected call site now logs a full traceback to
+    `logs/autobind/errors-YYYY-MM-DD.log` (always, regardless of debug mode)
+    and dedupes repeat errors.
+  - Optional remote reporting to any Sentry-compatible API (Sentry,
+    GlitchTip, self-hosted) via the current envelope ingestion endpoint:
+    set `dsn` in `config/autobind/errors.json` (the standard DSN — only the
+    public key is used; deprecated `public:secret` DSNs also parse).
+    Events are POSTed from a background lanes worker (game thread never
+    blocks), rate-limited (`maxPerSession`, one send/second), deduped, and
+    persisted to `errors_pending.json` so reports survive crashes/offline
+    play and send on next start. Payload: error + parsed stack frames,
+    script version/branch, moonloader/SA-MP version, server name, uptime.
+    Nickname only if `includeNickname` is enabled (default off).
+  - All `sampev.*` handlers (entry + modules) are wrapped after load — a
+    handler error is captured and reported instead of killing the script.
+  - On init, `moonloader.log` is scanned for a prior hard crash of the
+    script and reports it once (level `fatal`).
+  - `/ab errors` shows session stats; `/ab errors toggle` switches remote
+    reporting.
+
+### Fixed
+- Dialog responses (farmer/radio/weather dialogs) now WORK under SF.lua —
+  `sampHasDialogRespond` is unimplemented there (upstream TODO; SF.lua
+  client-side dialogs emit no response RPC), which crashed
+  `createDialogResponses` every 500ms until the breaker tripped (found by
+  the new error tracking on its first in-game run). Fixed with a shim:
+  `markDialogForResponse()` flips our just-shown dialog serverside so the
+  stock client sends the response RPC on close; the entry's
+  `onSendDialogResponse` records it for a `sampHasDialogRespond` emulation
+  and blocks the RPC from reaching the server. Only dialogs we explicitly
+  mark are intercepted; under real SAMPFUNCS the shim stays inactive.
+- `listenToFunctions` (features): the "disable after 5 repeated errors"
+  breaker could never trip — `errorCount` was reset unconditionally after
+  every pass. Now resets only on success.
+- `getRadioStationName`/`getRadioStationDesc` (utils): crashed on unknown
+  station IDs; now return "Unknown".
+- VehicleStorage window title (entry): crashed when the current player had
+  no entry in `VehicleStorage.Vehicles`.
+- `setBranchFile` (entry): crashed if the branch file couldn't be opened for
+  writing.
+- `/hzradio` and `/playerradio` shared sort id 26 (`/ab cmds desc` order was
+  ambiguous); hzradio is now 26.5.
+
+### Fixed (review pass)
+- `updateScript` (core): validated-update path treated `io.open` like
+  `pcall` — on *success* it indexed nil and crashed the update thread, so
+  update validation could never complete.
+- Locker kit binds (lockers): using a FactionLocker bind outside Faction
+  mode left `isBindActive` stuck true — every locker bind was silently dead
+  until relog.
+- Locker dialog matching (lockers/entry): `"[LSPD|FBI|ARES] [Equipment|
+  Weapons]"` was being used as a Lua *pattern* — a single-character class
+  that matched the real titles only by coincidence and could auto-respond
+  to unrelated dialogs shown mid-processing (e.g. anything containing
+  "I W"). Replaced with explicit plain-substring word groups.
+- Vest accept (vest): `sampGetPlayerAnimationId(ped)` passed the char
+  *handle* where a *player id* belongs — the injured-check was reading a
+  random other player's animation. Both call sites now convert (and fail
+  closed if the conversion fails).
+- Wanted overlay (wanted): suspects with charges but a nil id (disconnected)
+  crashed `formatWantedString`; now falls back like the zero-charge branch.
+- FactionBadge HUD element read the local player id without checking the
+  conversion result.
+- FastMap keybind with no keys configured indexed `Keys[0]` every frame.
+- Error reporter (errors): unsent events now persist across a lane death or
+  crash mid-send (in-flight events included in `errors_pending.json`); the
+  HTTP worker has a 10s request timeout and shutdown joins it with a 2s
+  bound (a hung POST can no longer stall script unload); the
+  moonloader.log crash scan reads only the last 256KB.
+
+### Fixed (akacross libs review)
+- `akacross/downloads.lua` rewritten as **1.1.0**:
+  - a batch where every download FAILED still reported `success=true`
+    (errors counted as completions) — the script updater could then delete
+    the live `autobind.lua` and rename a file that never downloaded.
+    Batches now succeed only when nothing failed and carry a `failures`
+    list; download errors are printed (previously silently discarded).
+  - `timeout`/`userAgent`/`maxRetries`/`retryDelay`/`maxRedirects` config
+    was advertised but never applied — all honored per request now
+    (retries skip 4xx; redirects followed manually with partial redirect
+    bodies discarded, which LuaSocket/LuaSec can't do across schemes).
+  - failed fetches never invoked the callback, permanently consuming a
+    fetch slot (queue stall); the callback now always fires with `nil` on
+    failure — core/menus fetch callbacks gained matching guards.
+  - a HEAD probe failure emitted a spurious error event while the GET went
+    on to succeed (double event per file); HEAD is best-effort now.
+  - a worker-lane crash emitted no event, leaving the slot counted busy
+    forever; every task now ends in exactly one completed/error event.
+  - `lanes.configure()` was called unconditionally at require and crashed
+    if another lib had configured lanes first (configure self-nils).
+  - shutdown joins the dispatcher lane with a 2s bound.
+- `akacross/functions.lua` → **0.0.2**: `keycheck` no longer crashes on a
+  bind with more keys than types or an unknown press type (ran every
+  frame); `parseDateString` returns nil on malformed input instead of
+  crashing (update-window caller guarded); `reconnectToServer`'s promised
+  retry never ran (the running-thread check saw itself); sub-minute
+  `formatTimeSeconds` returned an empty string; unchecked id conversion in
+  `sampGetPlayerIdByNickname`. **Also added to the dependency manifest —
+  it was never listed, so fresh installs had nothing to download it and
+  died at require().**
+- `akacross/colors.lua` → **0.1.4**: `convertColor` with `outputHSVA` called
+  a nonexistent global `RGBtoHSV` (guaranteed crash for any caller).
+- `akacross/imgui_funcs.lua` → **0.1.7**: removed Lua 5.2-only `then;`
+  empty statements (parsed in-game only thanks to LuaJIT 5.2-compat; broke
+  plain-5.1 tooling).
+
+### Changed
+- PedsCount HUD element: subtracts 1 from `sampGetPlayerCount` only when the
+  real SAMPFUNCS.asi + CLEO.asi are loaded (they inflate the streamed count
+  by one); under SF.lua + RakLua the raw count is shown. Detection uses
+  `getModuleHandle` on the ASI names — `isSampfuncsLoaded()` is faked to
+  true by RakLua's compatibility shim, so it can't distinguish the two.
+- Error paths upgraded from bare `pcall` to `safeCall` (traceback capture +
+  reporting) across: init functions, main loop, `onD3DPresent`
+  draw/dragElements, `onShowDialog` vehicle-storage/locker dialogs, per-menu
+  render, client command dispatch, `/ab` subcommand dispatch, keybind
+  actions, and every `functionsToRun` loop item.
+- Per-frame hot paths de-allocated: `createKeybinds` no longer rebuilds and
+  sorts the bind list every frame (cached, refreshed ≤1/s — this was the
+  script's largest per-frame allocation); `safeCall` memoizes its error
+  handlers per component; `listenToFunctions` labels precomputed and the
+  gamestate checked once per pass (14 native calls per frame → 1);
+  `createGangZoneBounds` reads player coordinates once per pass instead of
+  per zone slot.
+
+## [1.8.32b9] — 2026-07-10 (deployed to beta)
+
+### Changed
+- First beta deployment of the module split: `autobind.lua` is now the entry
+  that loads the 15 `lib/autobind/` modules (previously a monolith on beta).
+- Moved off SAMPFUNCS.asi + CLEO.asi: SF.lua + RakLua (+RakLuaDll) + sampapi
+  are now bundled in the repo and used by default. To use SAMPFUNCS/CLEO
+  instead, comment out the three SF.lua/RakLua lines at the top of the entry.
+- Refreshed changed libs on the branch: `akacross/downloads.lua`,
+  `game/models.lua`, `windows/init.lua`, `windows/message.lua`.
+- `update.json` → 1.8.32b9.
+
+## Note — connect/quit crash root cause (2026-07-09)
+
+The `ACCESS_VIOLATION in lua51.dll` on launch/quit that prompted the b7 and
+b8 investigations was ultimately traced to a **separate script**,
+`autologin.lua`: its `onScriptTerminate` called SAMP functions
+(`sampGetCurrentServerAddress` / `sampGetPlayerNickname` via `updateAcc`)
+during shutdown, reading samp.dll while it was tearing down. Fixed there
+(autologin → 0.2.5h2: terminate now banks session time from cached state
+only, never touching SAMP). b7 (camera guards) and b8 (gangzone lifecycle)
+remain valid hardening for real, independent crash paths in autobind.
+
+## [1.8.32b8] — 2026-07-09
+
+### Fixed
+- **Gangzone use-after-free on reconnect/quit.** The gangzone pool pointer
+  (`gangZoneData`) was cast once after connecting and only ever refreshed
+  when the FastMap window was opened — never invalidated on disconnect and
+  never re-established on reconnect (the init thread is one-shot). SA-MP
+  frees/reallocates that pool across (re)connects, so the cached pointer
+  dangled and the next per-tick read (`createGangZoneBounds`) or map render
+  (`fastmapGangzones`) dereferenced freed memory → crash. Added
+  `refreshGangZonePool()`, called before every read: it re-fetches the
+  pointer under a live `sampGetGamestate() == 3` check and drops the cache
+  whenever not fully connected, so the pool can never be read stale.
+  (`lib/autobind/capture.lua`, `lib/autobind/fastmap.lua`, `autobind.lua`)
+
+## [1.8.32b7] — 2026-07-09
+
+### Fixed
+- **FastMap crash on load / before spawn.** With FastMap enabled and
+  `FixedNorth` off (rotation on), the map render called the GTA camera
+  routine `Find3rdPersonCamTargetVector` (0x514970) every frame. Invoking it
+  before the player/world existed — e.g. at the connect or spawn screen —
+  dereferenced an uninitialized camera and crashed the game with an
+  ACCESS_VIOLATION in `lua51.dll`. `getPointAtAndCamera`/
+  `getGameRadarOrientation` now bail out (returning a neutral orientation)
+  until `doesCharExist(PLAYER_PED)`, so the map simply doesn't rotate until
+  you've spawned. (`lib/autobind/fastmap.lua`)
+
+### Notes
+- Companion fix (not part of the autobind package, same root cause): the
+  co-installed `carbCrosshair.lua` dereferenced the raw player-ped pointer
+  (0xB7CD98) in `get_crosshair_position`, `calculateBulletTrajectoryWhileAiming`,
+  and `renderCrosshair` with no spawn guard — the same crash from a second
+  script using the same camera function. Guarded all three on
+  `doesCharExist(PLAYER_PED)`.
+
+## [1.8.32b6] and earlier
+
+### Changed
+- Refactored the monolithic ~11,000-line `autobind.lua` into an entry script
+  plus 15 modules under `lib/autobind/` (core, utils, chat, commands,
+  keybinds, vest, wanted, lockers, capture, features, fastmap, hud, and the
+  ui/ trio). Behavior preserved; see `docs/ARCHITECTURE.md`.
+
+### Fixed
+- `parseVersionString` prerelease parsing (a `local read able` typo left
+  `prereleaseType` always nil).
+- `removeScriptPath` was called in the dependency-loop error paths before it
+  was defined (latent nil-call crash).
+- Local SF.lua patches so slash-command `sampSendChat` works:
+  `lib/SFlua/player.lua` `RefInput` → `RefInputBox`, and
+  `lib/SFlua/input.lua` `dialog.` → `input.`. (These live in a third-party
+  lib and would be overwritten by an SF.lua update.)
+
+### Performance
+- `onServerMessage` now dispatches through a color-bucketed index instead of
+  scanning every handler per chat line.

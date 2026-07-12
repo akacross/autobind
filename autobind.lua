@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b10")
+script_version("1.8.32b11")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -122,6 +122,7 @@ local Urls = {
     resource = branchPrefix .. "resource/",
     script = branchPrefix .. scriptName .. ".lua",
     update = branchPrefix .. "update.json",
+    changelog = branchPrefix .. "changelog.json",
     skins = branchPrefix .. "skins.json",
     names = branchPrefix .. "names.json",
     charges = branchPrefix .. "charges.json",
@@ -136,6 +137,7 @@ function updateBranchUrls()
     Urls.resource = branchPrefix .. "resource/"
     Urls.script = branchPrefix .. scriptName .. ".lua"
     Urls.update = branchPrefix .. "update.json"
+    Urls.changelog = branchPrefix .. "changelog.json"
     Urls.skins = branchPrefix .. "skins.json"
     Urls.names = branchPrefix .. "names.json"
     Urls.charges = branchPrefix .. "charges.json"

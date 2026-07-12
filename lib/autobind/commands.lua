@@ -12,13 +12,14 @@
 local M = { _VERSION = '0.1.0' }
 
 -- injected from autobind.lua via M.init (values come from core.setup)
-local scriptName, scriptVersion, shortName, getBranchFile
+local scriptName, scriptVersion, shortName, getBranchFile, Urls
 
 function M.init(core)
     scriptName = core.scriptName
     scriptVersion = core.scriptVersion
     shortName = core.shortName
     getBranchFile = core.getBranchFile
+    Urls = core.Urls -- same table the entry mutates on branch switch
 end
 
 clientCommands = {
@@ -767,7 +768,7 @@ local autobindCommands = {
         if #newParams < 1 then
             formattedAddChatMessage(string.format("%s | Type '/%s %s desc' to display the description of all commands.", cmd:upperFirst(), alias, cmd), clr_GREY)
             formattedAddChatMessage(string.format("/%s {%06x}cmds, detectmode, getskin, getanim, reload, debug, saveall, loadall", alias, clr_GREY))
-            formattedAddChatMessage(string.format("/%s {%06x}skins, names, bms, locker, charges, errors", alias, clr_GREY))
+            formattedAddChatMessage(string.format("/%s {%06x}skins, names, bms, locker, charges, errors, changelog", alias, clr_GREY))
         elseif newParams:match("^desc$") then
             local commandDescriptions = {
                 {cmd = "", desc = "Opens the autobind main menu"},
@@ -785,7 +786,8 @@ local autobindCommands = {
                 {cmd = "detectmode", desc = "Delects the mode"},
                 {cmd = "saveall", desc = "Saves all configs"},
                 {cmd = "loadall", desc = "Loads all configs"},
-                {cmd = "errors", desc = "Shows error stats; 'toggle' switches remote reporting"}
+                {cmd = "errors", desc = "Shows error stats; 'toggle' switches remote reporting"},
+                {cmd = "changelog", desc = "Shows recent changes for your update branch"}
             }
             
             local dialogContent = ""
@@ -971,6 +973,45 @@ local autobindCommands = {
     end,
     ["editcolors"] = function()
         colorEditor[0] = not colorEditor[0]
+    end,
+    ["changelog"] = function(newParams, cmd, alias)
+        formattedAddChatMessage("Fetching changelog...")
+        fetchJsonDataDirectlyFromURL(Urls.changelog, function(data)
+            -- expected shape: { branch = "beta", entries = { { version, date, changes = {...} }, ... } }, newest first
+            if type(data) ~= "table" or type(data.entries) ~= "table" or #data.entries == 0 then
+                formattedAddChatMessage("Failed to fetch the changelog, please try again later.")
+                return
+            end
+
+            local text = ""
+            local truncated = false
+            for _, entry in ipairs(data.entries) do
+                local block = string.format("{%06x}%s%s\n", clr_YELLOW, entry.version or "?", entry.date and string.format(" {%06x}- %s", clr_GREY, entry.date) or "")
+                for _, change in ipairs(entry.changes or {}) do
+                    block = block .. string.format("{%06x}* {%06x}%s\n", clr_GREY, clr_WHITE, change)
+                end
+                block = block .. "\n"
+
+                -- SA-MP dialog text caps at ~4096 bytes; cut at entry boundaries
+                if #text + #block > 3600 then
+                    truncated = true
+                    break
+                end
+                text = text .. block
+            end
+            if truncated then
+                text = text .. string.format("{%06x}(older entries truncated - full history: %s)", clr_GREY, "CHANGELOG.md in the repository")
+            end
+
+            sampShowDialog(
+                dialogIds.abCommand.changelog,
+                string.format("{%06x}%s{%06x} - Changelog (%s)", clr_GREY, shortName:upper(), clr_WHITE, data.branch or getBranchFile()),
+                text,
+                "Close",
+                "",
+                0
+            )
+        end)
     end,
     ["errors"] = function(newParams, cmd, alias)
         local errors = require('autobind.errors')

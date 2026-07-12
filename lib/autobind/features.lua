@@ -20,7 +20,8 @@ dialogIds = {
     abCommand = {
         help = 22122,
         cmds = 22123,
-        showkeys = 22124
+        showkeys = 22124,
+        changelog = 22125
     },
     farmer = {
         id = 22272,
