@@ -1,6 +1,13 @@
 {
-    "branch": "beta",
     "entries": [
+        {
+            "version": "1.8.32b12",
+            "date": "07/12/26",
+            "changes": [
+                "Update prompts now advertise the current release (the update manifest was lagging behind the files on the branch)",
+                "/ab changelog title now shows your actual update branch; the changelog file itself is branch-agnostic"
+            ]
+        },
         {
             "version": "1.8.32b11",
             "date": "07/11/26",

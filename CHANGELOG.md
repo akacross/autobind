@@ -4,7 +4,18 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
-## [1.8.32b11] — 2026-07-11 (deployed to beta)
+## [1.8.32b12] — 2026-07-12 (deployed to beta + main)
+
+### Changed
+- `update.json` now advertises the released version (`version: 1.8.32b12`,
+  `lastversion: 1.8.32b9` as the last known-good baseline) — it had been
+  deliberately held at b9 during testing while the branches already served
+  newer files.
+- `changelog.json` is branch-agnostic: the `branch` field is gone (main
+  mirrors beta 1:1, so it lied on main); `/ab changelog` titles the dialog
+  with the local update branch instead.
+
+## [1.8.32b11] — 2026-07-11 (deployed to beta + main)
 
 ### Added
 - `/ab changelog` — fetches `changelog.json` from the current update branch
