@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b19")
+script_version("1.8.32b20")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -51,7 +51,13 @@ local Files = {
     mapIcons = Paths.assets .. 'sa_map_icons.png',
     map = Paths.assets .. 'sa_map.png',
     mapHD = Paths.assets .. 'sa_map_hd.png',
-    skins = Paths.assets .. 'sa_skins.png'
+    skins = Paths.assets .. 'sa_skins.png',
+    -- DXT-compressed variants: ~zero decode cost vs 1.5-1.8s per PNG; the
+    -- texture loader prefers <name>Dds when the file exists (mapIcons has
+    -- no DDS: its width isn't DXT block-aligned and it decodes in ~56ms)
+    mapDds = Paths.assets .. 'sa_map.dds',
+    mapHDDds = Paths.assets .. 'sa_map_hd.dds',
+    skinsDds = Paths.assets .. 'sa_skins.dds'
 }
 
 local configFilesNames = {
@@ -129,7 +135,10 @@ local Urls = {
     mapImage = assetsUrl .. "sa_map.png",
     mapHDImage = assetsUrl .. "sa_map_hd.png",
     mapIcons = assetsUrl .. "sa_map_icons.png",
-    skinImage = assetsUrl .. "sa_skins.png"
+    skinImage = assetsUrl .. "sa_skins.png",
+    mapImageDds = assetsUrl .. "sa_map.dds",
+    mapHDImageDds = assetsUrl .. "sa_map_hd.dds",
+    skinImageDds = assetsUrl .. "sa_skins.dds"
 }
 
 function updateBranchUrls()
@@ -145,6 +154,9 @@ function updateBranchUrls()
     Urls.mapHDImage = assetsUrl .. "sa_map_hd.png"
     Urls.mapIcons = assetsUrl .. "sa_map_icons.png"
     Urls.skinImage = assetsUrl .. "sa_skins.png"
+    Urls.mapImageDds = assetsUrl .. "sa_map.dds"
+    Urls.mapHDImageDds = assetsUrl .. "sa_map_hd.dds"
+    Urls.skinImageDds = assetsUrl .. "sa_skins.dds"
 end
 
 local function safeRequire(moduleName)
@@ -2238,7 +2250,17 @@ local function textureLoaderStartRead(name, path)
             local lanesMod = require('lanes')
             if lanesMod.configure then pcall(lanesMod.configure) end
             textureLoader.linda = lanesMod.linda()
-            textureLoader.laneGen = lanesMod.gen('*', function(linda, key, filePath)
+            -- explicit package path/cpath ONLY (same pattern as downloads/
+            -- errors lanes): without it lanes tries to transfer MoonLoader's
+            -- package.preload C functions into the lane and fails with
+            -- "not found in destination transfer database"
+            textureLoader.laneGen = lanesMod.gen('*', {
+                package = {
+                    path = package.path,
+                    cpath = package.cpath,
+                },
+            },
+            function(linda, key, filePath)
                 local t0 = os.clock()
                 local file, openErr = io.open(filePath, "rb")
                 if not file then
@@ -2279,8 +2301,14 @@ function pumpTextureLoader()
         if imguiTextures[name] ~= nil or loader.failed[name] then
             loader.queue[name] = nil
         elseif not loader.reading[name] and not loader.pending[name]
-            and safeToCreateTextures[name][0] and doesFileExist(Files[name]) then
-            textureLoaderStartRead(name, Files[name])
+            and safeToCreateTextures[name][0] then
+            -- prefer the DXT-compressed variant: ~zero decode vs seconds
+            local ddsPath = Files[name .. "Dds"]
+            local path = (ddsPath and doesFileExist(ddsPath)) and ddsPath
+                or (doesFileExist(Files[name]) and Files[name] or nil)
+            if path then
+                textureLoaderStartRead(name, path)
+            end
         end
     end
 

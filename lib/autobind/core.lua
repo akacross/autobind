@@ -146,56 +146,65 @@ function fetchJsonDataDirectlyFromURL(url, callback)
     downloads:queueFetch(url, onComplete)
 end
 
+-- A texture is usable when EITHER its DDS variant or its PNG exists (the
+-- loader prefers the DDS; mapIcons is PNG-only).
+local imageSets = {
+    { name = "Skins",     flag = "skins",    dds = "skinsDds", png = "skins" },
+    { name = "Map",       flag = "map",      dds = "mapDds",   png = "map" },
+    { name = "Map HD",    flag = "mapHD",    dds = "mapHDDds", png = "mapHD" },
+    { name = "Map Icons", flag = "mapIcons",                   png = "mapIcons" }
+}
+
 function checkImageFiles()
-    if doesFileExist(Files.skins) then
-        debugMessage("Skin file already downloaded", false, true)
-        safeToCreateTextures.skins[0] = true
-    else
-        return false, "Skins"
+    local firstMissing = nil
+    for _, set in ipairs(imageSets) do
+        if (set.dds and doesFileExist(Files[set.dds])) or doesFileExist(Files[set.png]) then
+            safeToCreateTextures[set.flag][0] = true
+        elseif not firstMissing then
+            firstMissing = set.name
+        end
     end
-
-    if doesFileExist(Files.map) then
-        debugMessage("Map file already downloaded", false, true)
-        safeToCreateTextures.map[0] = true
-    else
-        return false, "Map"
+    if firstMissing then
+        return false, firstMissing
     end
-
-    if doesFileExist(Files.mapHD) then
-        debugMessage("Map HD file already downloaded", false, true)
-        safeToCreateTextures.mapHD[0] = true
-    else
-        return false, "Map HD"
-    end
-
-    if doesFileExist(Files.mapIcons) then
-        debugMessage("Map icons file already downloaded", false, true)
-        safeToCreateTextures.mapIcons[0] = true
-    else
-        return false, "Map Icons"
-    end
-
     return true
 end
 
 function downloadImageFiles()
+    -- DDS preferred (replace=false: only missing files download, so this
+    -- also backfills DDS on installs that already have the PNGs); icons
+    -- stay PNG. On a DDS failure the PNG is fetched as a fallback.
     local downloadList = {
-        {name = "Skins", url = Urls.skinImage, path = Files.skins, replace = false},
-        {name = "Map", url = Urls.mapImage, path = Files.map, replace = false},
-        {name = "Map HD", url = Urls.mapHDImage, path = Files.mapHD, replace = false},
+        {name = "Skins", url = Urls.skinImageDds, path = Files.skinsDds, fallbackUrl = Urls.skinImage, fallbackPath = Files.skins, replace = false},
+        {name = "Map", url = Urls.mapImageDds, path = Files.mapDds, fallbackUrl = Urls.mapImage, fallbackPath = Files.map, replace = false},
+        {name = "Map HD", url = Urls.mapHDImageDds, path = Files.mapHDDds, fallbackUrl = Urls.mapHDImage, fallbackPath = Files.mapHD, replace = false},
         {name = "Map Icons", url = Urls.mapIcons, path = Files.mapIcons, replace = false}
     }
     downloadFilesFromURL(downloadList, true, function(success, fileData)
         if success then
-            for _, item in pairs(safeToCreateTextures) do
-                item[0] = true
-            end
+            checkImageFiles()
             return
         end
 
-        local success, failed = checkImageFiles()
-        if not success then
-            print("Failed to download " .. failed .. " file")
+        local fallbacks = {}
+        for _, failure in ipairs(fileData and fileData.failures or {}) do
+            local file = failure.file
+            if file and file.fallbackUrl and not doesFileExist(file.fallbackPath) then
+                table.insert(fallbacks, {name = file.name, url = file.fallbackUrl, path = file.fallbackPath, replace = false})
+            end
+        end
+
+        local function finish()
+            local ok, failed = checkImageFiles()
+            if not ok then
+                print("Failed to download " .. failed .. " file")
+            end
+        end
+
+        if #fallbacks > 0 then
+            downloadFilesFromURL(fallbacks, true, finish)
+        else
+            finish()
         end
     end)
 end

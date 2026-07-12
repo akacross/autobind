@@ -4,6 +4,39 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b20] — 2026-07-12 (deployed to beta only) — asset loading Phase 2
+
+### Changed
+- **DDS assets**: sa_map / sa_map_hd (DXT1, 3072², 12 mips) and sa_skins
+  (DXT5, 12 mips) now ship on the assets repo; the texture loader prefers
+  `<name>Dds` files. D3DX loads DXT with ~zero decode (the PNGs measured
+  1530–1808 ms each) and the textures stay compressed in VRAM (~6 MB vs
+  ~36 MB per map). mapIcons stays PNG (56 ms; width not block-aligned).
+  mapHD was normalized 3076→3072 for a clean mip chain (UV-mapped, no
+  coordinate impact).
+- `checkImageFiles` accepts DDS-or-PNG per texture; `downloadImageFiles`
+  fetches the DDS variants (backfills existing installs via replace=false)
+  with automatic PNG fallback per failed file.
+- Fixed the reader lane failing with "package/preload/... not found in
+  destination transfer database": lanes.gen now passes explicit
+  package.path/cpath only (same pattern as the downloads/errors lanes)
+  instead of letting lanes copy MoonLoader's C preload registry.
+
+## [1.8.32b19] — 2026-07-12 (deployed to beta only)
+
+### Fixed
+- The texture reader lane never started: global `lanes` is only injected
+  for `required = true` dependencies and lanes is `required = false`, so
+  the loader's lane creation threw and every read silently used the sync
+  fallback. The loader now `require`s lanes directly.
+
+### Phase 0 results (from the b18 session log)
+- `mapIcons: read 0 ms, create 56 ms, 79 KB` / `mapHD: read 8 ms, create
+  1545 ms, 14512 KB` / `map: read 1 ms, create 1808 ms, 1999 KB` — the
+  create call (PNG decode) is >99% of the cost; reads are negligible.
+  Verdict: Phase 2 (pre-converted DDS) is decisively justified; the skins
+  atlas never loaded (on-demand working).
+
 ## [1.8.32b18] — 2026-07-12 (deployed to beta only) — asset loading Phase 0+1
 
 ### Changed

@@ -1,6 +1,15 @@
 {
     "entries": [
         {
+            "version": "1.8.32b20",
+            "date": "07/12/26",
+            "changes": [
+                "Map and skin images now come as pre-compressed DDS textures: loading drops from 1.5-1.8 seconds per image to near-instant, and they use ~85% less video memory",
+                "Existing installs download the DDS versions automatically in the background (PNG stays as fallback)",
+                "Fixed the background file reader failing to start (worker thread setup was incompatible with MoonLoader's module registry)"
+            ]
+        },
+        {
             "version": "1.8.32b19",
             "date": "07/12/26",
             "changes": [
