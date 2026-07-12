@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b11")
+script_version("1.8.32b12")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 

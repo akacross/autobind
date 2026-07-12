@@ -34,7 +34,7 @@ the manual hooks; configs also save on script terminate.
 | `moonloader/config/autobind/errors.json` | Error reporting (plain JSON, not cjc): `enabled`, `dsn` (Sentry-compatible; reporting is off until set), `includeNickname` (default false), `maxPerSession`, `lastCrashHash` (internal marker for the moonloader.log crash scan) |
 | `moonloader/config/autobind/errors_pending.json` | Error reports that couldn't be sent (offline / hard crash); retried on next script start |
 | `moonloader/logs/autobind/errors-YYYY-MM-DD.log` | Local error log: every captured error with full traceback, written whether or not remote reporting is on |
-| `changelog.json` (on the update branch, not local) | Source for `/ab changelog`: `{ branch, entries = [{version, date, changes[]}] }`, newest first |
+| `changelog.json` (on the update branch, not local) | Source for `/ab changelog`: `{ entries = [{version, date, changes[]}] }`, newest first, branch-agnostic (the dialog titles itself with the local branch) |
 | `moonloader/resource/autobind/` | Downloaded map/skin textures (`sa_map.png`, `sa_map_hd.png`, `sa_map_icons.png`, `sa_skins.png`) |
 | `moonloader/resource/fonts/` | Font Awesome + Samsung Sans fonts |
 | `moonloader/logs/autobind/` | Date-suffixed log files (`logToFile`) |

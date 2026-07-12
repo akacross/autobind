@@ -977,7 +977,9 @@ local autobindCommands = {
     ["changelog"] = function(newParams, cmd, alias)
         formattedAddChatMessage("Fetching changelog...")
         fetchJsonDataDirectlyFromURL(Urls.changelog, function(data)
-            -- expected shape: { branch = "beta", entries = { { version, date, changes = {...} }, ... } }, newest first
+            -- expected shape: { entries = { { version, date, changes = {...} }, ... } }, newest first.
+            -- The file is branch-agnostic (main mirrors beta 1:1); the dialog
+            -- title reports the LOCAL branch, which is where it was fetched from.
             if type(data) ~= "table" or type(data.entries) ~= "table" or #data.entries == 0 then
                 formattedAddChatMessage("Failed to fetch the changelog, please try again later.")
                 return
@@ -1005,7 +1007,7 @@ local autobindCommands = {
 
             sampShowDialog(
                 dialogIds.abCommand.changelog,
-                string.format("{%06x}%s{%06x} - Changelog (%s)", clr_GREY, shortName:upper(), clr_WHITE, data.branch or getBranchFile()),
+                string.format("{%06x}%s{%06x} - Changelog (%s branch)", clr_GREY, shortName:upper(), clr_WHITE, getBranchFile()),
                 text,
                 "Close",
                 "",
