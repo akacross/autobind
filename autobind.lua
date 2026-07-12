@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b18")
+script_version("1.8.32b19")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -2232,8 +2232,13 @@ end
 local function textureLoaderStartRead(name, path)
     if textureLoader.laneGen == nil then
         local ok, err = pcall(function()
-            textureLoader.linda = lanes.linda()
-            textureLoader.laneGen = lanes.gen('*', function(linda, key, filePath)
+            -- the dep loop only injects required=true deps into _G and lanes
+            -- is required=false — require it directly (cached instance,
+            -- already configured by akacross.downloads at dependency time)
+            local lanesMod = require('lanes')
+            if lanesMod.configure then pcall(lanesMod.configure) end
+            textureLoader.linda = lanesMod.linda()
+            textureLoader.laneGen = lanesMod.gen('*', function(linda, key, filePath)
                 local t0 = os.clock()
                 local file, openErr = io.open(filePath, "rb")
                 if not file then

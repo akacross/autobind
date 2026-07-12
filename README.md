@@ -5,7 +5,7 @@ parts of faction and family life: vest offers, wanted-list tracking, locker
 kits, capture timing, and dozens of quality-of-life commands — with a full
 mimgui settings UI and a draggable fast map.
 
-**Version:** 1.8.32b18 · **Author:** akacross · **Server:** Horizon Roleplay
+**Version:** 1.8.32b19 · **Author:** akacross · **Server:** Horizon Roleplay
 (HZRP); Lawless Roleplay handler slot exists but is currently empty.
 
 ## Layout

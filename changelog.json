@@ -1,6 +1,13 @@
 {
     "entries": [
         {
+            "version": "1.8.32b19",
+            "date": "07/12/26",
+            "changes": [
+                "Fixed the background image reader never starting (lanes was not visible to the loader, so reads silently fell back to the game thread)"
+            ]
+        },
+        {
             "version": "1.8.32b18",
             "date": "07/12/26",
             "changes": [
