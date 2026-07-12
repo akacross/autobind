@@ -73,6 +73,10 @@ local function writeFile(path, content)
 end
 
 local function jsonDecode(text)
+    -- CJSON logs a moonloader "(exception) ... T_END at character 1" line
+    -- for empty input even under pcall — never hand it empty/blank text
+    -- (first run: the config/pending files don't exist yet)
+    if type(text) ~= "string" or text:match("^%s*$") then return nil end
     local ok, decoded = pcall(decodeJson, text)
     if ok and type(decoded) == "table" then return decoded end
     return nil
@@ -532,7 +536,7 @@ end
 function M.init(coreModule)
     core = coreModule
 
-    local saved = jsonDecode(readFile(configPath()) or "")
+    local saved = jsonDecode(readFile(configPath()))
     if saved then
         for key, value in pairs(saved) do
             if cfg[key] ~= nil then cfg[key] = value end
@@ -545,7 +549,7 @@ function M.init(coreModule)
     math.randomseed(os.time() + math.floor(os.clock() * 1000))
 
     -- re-queue events that never made it out last session
-    local pending = jsonDecode(readFile(pendingPath()) or "")
+    local pending = jsonDecode(readFile(pendingPath()))
     if pending then
         for _, event in ipairs(pending) do
             table.insert(queue, event)

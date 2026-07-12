@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b16")
+script_version("1.8.32b17")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -240,7 +240,7 @@ local dependencies = {
         }
     },
     {required = true, name = 'carbJsonConfig', var = 'cjc', localFile = "carbJsonConfig.lua"},
-    {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.1.0"},
+    {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.1.1"},
     {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.4"},
     {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.1.7"},
     {required = true, name = "akacross.functions", var = "extra_funcs", localFile = "akacross/functions.lua", version = "0.0.2"}, -- was missing from this manifest: fresh installs had nothing to download it and died at require()
@@ -397,21 +397,13 @@ require('autobind.keybinds')
 require('autobind.commands').init(core)
 require('autobind.capture')
 require('autobind.vest')
-print("vest setup")
 require('autobind.lockers').init(core)
-print("lockers setup")
 require('autobind.hud')
-print("hud setup")
 require('autobind.ui.widgets') -- before ui.style: pivotTypes there uses getImGuiFontIcon at load
-print("widgets setup")
 require('autobind.ui.style')
-print("style setup")
 require('autobind.ui.menus').init(core)
-print("menus setup")
 require('autobind.features')          -- owns dialogIds + sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText
-print("features setup")
 require('autobind.chat').init(core)   -- owns clrRGBA + sampev.onServerMessage (single slots; do not redefine here)
-print("chat setup")
 
 for _, dep in ipairs(dependencies) do
     if dep.required then
@@ -419,7 +411,6 @@ for _, dep in ipairs(dependencies) do
         local depName = dep.name:gsub("^.-%.", "")
         if ok then
             table.insert(statusMessages.success, depName)
-            print(dep.var)
             _G[dep.var] = mod
 
             if dep.callback then

@@ -1,6 +1,13 @@
 {
     "entries": [
         {
+            "version": "1.8.32b17",
+            "date": "07/12/26",
+            "changes": [
+                "Fixed the 'CJSON: Expected value but found T_END' exception logged on first run - empty/missing JSON files (fresh installs) are no longer handed to the JSON decoder"
+            ]
+        },
+        {
             "version": "1.8.32b16",
             "date": "07/12/26",
             "changes": [

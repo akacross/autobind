@@ -29,7 +29,7 @@
 ]]
 
 local DownloadManager = {}
-DownloadManager._VERSION = '1.1.0'
+DownloadManager._VERSION = '1.1.1'
 DownloadManager.__index = DownloadManager
 
 local lanes = require('lanes')
@@ -559,8 +559,16 @@ function DownloadManager:updateFetches()
             -- the callback ALWAYS fires (nil on failure) so the fetch queue
             -- drains; callers must guard their payload
             if key == completedKey then
-                local success, decoded = pcall(decodeJson, val.content)
-                if success and type(decoded) == "table" then
+                -- guard empty bodies: CJSON logs a moonloader exception line
+                -- for "" input even under pcall (T_END at character 1)
+                local decoded = nil
+                if type(val.content) == "string" and not val.content:match("^%s*$") then
+                    local success, result = pcall(decodeJson, val.content)
+                    if success and type(result) == "table" then
+                        decoded = result
+                    end
+                end
+                if decoded then
                     fetch.onComplete(decoded)
                 else
                     print("Fetch JSON decode failed for " .. tostring(fetch.url))
