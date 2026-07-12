@@ -4,6 +4,25 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b13] — 2026-07-12 (deployed to beta + main)
+
+### Changed
+- **Channel-aware update check**: `updateCheck` now fetches BOTH branch
+  manifests and owns the main/beta choice — beta is used only when the
+  user opted in (the Beta button / `Settings.fetchBeta`) AND beta
+  advertises something newer than main. Beta users return to main
+  automatically once main catches up; a stale `branch.txt` can no longer
+  strand anyone on a dead channel.
+- Robustness: transient manifest-fetch failures keep the current channel
+  (no switching on incomplete information); malformed manifests
+  (non-string version fields) are treated as failed fetches; `alpha`/`dev`
+  branch users are never auto-switched (own manifest only).
+- The update window's Beta button no longer hard-switches the branch — it
+  toggles the opt-in and lets `updateCheck` decide (with a chat message
+  whenever the channel actually changes).
+- `getBranchUrl` exposed through `core.setup` for cross-branch manifest
+  fetches.
+
 ## [1.8.32b12] — 2026-07-12 (deployed to beta + main)
 
 ### Changed

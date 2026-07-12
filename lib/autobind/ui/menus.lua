@@ -617,10 +617,11 @@ function renderConfirm()
             local activeClr = Settings.fetchBeta[0] and imguiRGBA["RED"] or imguiRGBA["GREEN"]
             if imgui_funcs.CustomButton(getImGuiFontIcon("SYNC") .. ' Beta', betaClr, imguiRGBA["GREEN2"], activeClr, Windows.colors.text, confirmBetaSize) then
                 Settings.fetchBeta[0] = not Settings.fetchBeta[0]
-                setBranch(Settings.fetchBeta[0] and "beta" or "main")
+                -- updateCheck owns the main/beta channel choice: it switches
+                -- to beta only when beta is actually ahead of main
                 updateCheck()
             end
-            imgui_funcs.CustomTooltip("Turning this on will pull beta versions of autobind.")
+            imgui_funcs.CustomTooltip("Pull beta versions when the beta branch is ahead of main.\nThe channel switches back to main automatically once main catches up.")
             imgui.PopFont()
         end
         imgui.EndChild()
