@@ -1,6 +1,14 @@
 {
     "entries": [
         {
+            "version": "1.8.32b15",
+            "date": "07/12/26",
+            "changes": [
+                "Enabling Beta now puts you on the beta channel even when beta and main are level (previously beta had to be strictly newer, so the toggle appeared to do nothing)",
+                "You are moved back to main only when main is strictly newer than beta"
+            ]
+        },
+        {
             "version": "1.8.32b14",
             "date": "07/12/26",
             "changes": [

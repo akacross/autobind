@@ -4,6 +4,15 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b15] — 2026-07-12 (deployed to beta + main)
+
+### Fixed
+- Enabling Beta while the branches are level did nothing: the channel rule
+  required beta to be STRICTLY newer than main, and main mirrors beta 1:1,
+  so the toggle never actually moved anyone onto beta (URLs stayed on
+  main). Opted-in users now take beta on a tie (`>=`); main wins only when
+  it is strictly newer (stale/abandoned beta, hotfix on main).
+
 ## [1.8.32b14] — 2026-07-12 (deployed to beta + main)
 
 ### Fixed
