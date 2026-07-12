@@ -262,6 +262,7 @@ end
 -- alpha/dev users are power users: their own manifest only, never switched.
 function updateCheck(callback)
     local current = M.getBranchFile()
+    updateStatus = "checking" -- immediate UI feedback while manifests fetch
 
     if current ~= "main" and current ~= "beta" then
         fetchJsonDataDirectlyFromURL(Urls.update, function(data)

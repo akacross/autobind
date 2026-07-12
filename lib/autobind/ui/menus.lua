@@ -14,7 +14,7 @@ local M = { _VERSION = '0.1.0' }
 
 -- injected from autobind.lua via M.init (values come from core.setup)
 local scriptName, scriptVersion, scriptUrl, shortName, workingDir
-local Urls, setBranch
+local Urls, setBranch, getBranchFile
 
 function M.init(core)
     scriptName = core.scriptName
@@ -24,6 +24,7 @@ function M.init(core)
     workingDir = core.workingDir
     Urls = core.Urls
     setBranch = core.setBranch
+    getBranchFile = core.getBranchFile
 end
 
 local SKINS_ATLAS = {
@@ -541,10 +542,17 @@ function renderConfirm()
                 clr_WHITE,
                 currentContent.version
             ))
-            imgui_funcs.TextColoredRGB(string.format('{%06x}Last: {%06x}%s', 
-                clr_GREY, 
+            imgui_funcs.TextColoredRGB(string.format('{%06x}Last: {%06x}%s',
+                clr_GREY,
                 clr_WHITE,
                 currentContent.lastversion
+            ))
+            imgui_funcs.TextColoredRGB(string.format('{%06x}Channel: {%06x}%s{%06x}%s',
+                clr_GREY,
+                clr_WHITE,
+                getBranchFile(),
+                clr_GREY,
+                Settings.fetchBeta[0] and " (beta updates enabled)" or ""
             ))
             imgui_funcs.TextColoredRGB(string.format('{%06x}Updated by: {%06x}%s', 
                 clr_GREY, 
@@ -591,14 +599,14 @@ function renderConfirm()
             imgui.PushFont(fontData.medium.ptr)
             imgui_funcs.CustomTooltip("Close the update menu.")
             imgui.SameLine()
+            -- computed live from the CURRENT branch: update.json's commitURL
+            -- field is branch-agnostic (main mirrors beta 1:1), so relying on
+            -- it showed the wrong branch after a channel switch
+            local commitsUrl = ("%s-/commits/%s/"):format(scriptUrl, getBranchFile())
             if imgui_funcs.CustomButton(getImGuiFontIcon("QUESTION_CIRCLE") .. ' Changes', Windows.colors.main, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, confirmChangesBtnSize) then
-                if currentContent.commitURL then
-                    os.execute('start ' .. currentContent.commitURL)
-                else
-                    notification.Notification(scriptName:upperFirst(), "Commit URL Not Found!", "error", 4.0)
-                end
+                os.execute('start ' .. commitsUrl)
             end
-            imgui_funcs.CustomTooltip(currentContent.commitURL or "Not fetched.")
+            imgui_funcs.CustomTooltip(commitsUrl)
 
             imgui.SetCursorPos(confirmGitLinkPos)
             if imgui_funcs.CustomButton(getImGuiFontIcon("SEARCH_LOCATION") .. ' GitLab', Windows.colors.main, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, confirmGitLinkSize) then

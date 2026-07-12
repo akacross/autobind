@@ -1,6 +1,15 @@
 {
     "entries": [
         {
+            "version": "1.8.32b14",
+            "date": "07/12/26",
+            "changes": [
+                "Update window now shows your current channel (main/beta) and whether beta updates are enabled",
+                "The Changes button opens the commit history of your ACTUAL branch (it always pointed at beta before)",
+                "Update checks show a Checking state while release info is being fetched"
+            ]
+        },
+        {
             "version": "1.8.32b13",
             "date": "07/12/26",
             "changes": [
