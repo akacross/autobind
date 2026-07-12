@@ -283,7 +283,11 @@ function updateCheck(callback)
         local mainManifest, betaManifest = manifests.main, manifests.beta
 
         if mainManifest and betaManifest then
-            if Settings.fetchBeta[0] and compareVersions(betaManifest.version, mainManifest.version) == 1 then
+            -- opted-in users take beta on a TIE as well (>=): enabling the
+            -- Beta button must actually put you on the beta channel even
+            -- while the branches are level. Main wins only when it is
+            -- strictly newer (stale/abandoned beta, hotfix on main).
+            if Settings.fetchBeta[0] and compareVersions(betaManifest.version, mainManifest.version) >= 0 then
                 target, manifest = "beta", betaManifest
             else
                 target, manifest = "main", mainManifest
@@ -302,8 +306,8 @@ function updateCheck(callback)
         if target ~= current then
             M.setBranch(target)
             formattedAddChatMessage(target == "beta"
-                and "Update channel switched to beta (beta is ahead of main)."
-                or "Update channel switched to main (beta is not ahead of main).")
+                and "Update channel switched to beta."
+                or "Update channel switched to main (main is ahead of beta or beta updates are off).")
         end
 
         applyUpdateStatus(manifest)
