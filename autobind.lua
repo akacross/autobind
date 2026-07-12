@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b15")
+script_version("1.8.32b16")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -340,6 +340,8 @@ local function checkAndDownloadDependencies(callback)
     if #missingFiles > 0 then
         downloadFiles(missingFiles, function(downloadResult)
             if downloadResult then
+                -- pre-module path: errors.lua (safeThread) is NOT loaded when
+                -- dependencies are missing — must stay lua_thread.create here
                 lua_thread.create(function()
                     wait(1000)
                     thisScript():reload()
@@ -395,13 +397,21 @@ require('autobind.keybinds')
 require('autobind.commands').init(core)
 require('autobind.capture')
 require('autobind.vest')
+print("vest setup")
 require('autobind.lockers').init(core)
+print("lockers setup")
 require('autobind.hud')
+print("hud setup")
 require('autobind.ui.widgets') -- before ui.style: pivotTypes there uses getImGuiFontIcon at load
+print("widgets setup")
 require('autobind.ui.style')
+print("style setup")
 require('autobind.ui.menus').init(core)
+print("menus setup")
 require('autobind.features')          -- owns dialogIds + sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText
+print("features setup")
 require('autobind.chat').init(core)   -- owns clrRGBA + sampev.onServerMessage (single slots; do not redefine here)
+print("chat setup")
 
 for _, dep in ipairs(dependencies) do
     if dep.required then
@@ -409,6 +419,7 @@ for _, dep in ipairs(dependencies) do
         local depName = dep.name:gsub("^.-%.", "")
         if ok then
             table.insert(statusMessages.success, depName)
+            print(dep.var)
             _G[dep.var] = mod
 
             if dep.callback then
@@ -1488,7 +1499,7 @@ initFunctions = {
 colorEditor = new.bool(false)
 
 function setupRadio()
-    lua_thread.create(function()
+    safeThread("thread:entry:2", function()
         if isCharInAnyCar(ped) and not Settings.noRadio[0] then
             setRadioChannel(12)
             wait(1000)
@@ -1566,7 +1577,7 @@ function main()
     disableF1KeyAndDialog()
     setupRadio()
 
-    lua_thread.create(function()
+    safeThread("thread:entry:3", function()
         for index, func in ipairs(initFunctions) do
             local ok, result = safeCall("init:" .. index, func)
             if not ok then
@@ -1618,7 +1629,7 @@ function main()
         return
     end)
 
-    while true do wait(0)
+    local function mainTick()
         displayRadar(not menu.MiniMap.window[0])
 
         local ok, result = safeCall("main:listenToFunctions", listenToFunctions)
@@ -1628,38 +1639,52 @@ function main()
 
         errors.update()
     end
+
+    while true do wait(0)
+        safeCall("main:tick", mainTick)
+    end
 end
 
 function onScriptTerminate(scr, quitGame)
 	if scr == script.this then
-        for k, tex in pairs(imguiTextures) do
-            if tex then
-                imgui.ReleaseTexture(tex)
-            end
-        end
-        print("Textures released.")
-
-        if downloads and downloads.uninitialize then
-            downloads:uninitialize()
-            downloads = nil
-            print("Downloads uninitialized.")
-        end
-
-        errors.shutdown()
-
-		for _, command in pairs(clientCommands) do
-			sampUnregisterChatCommand(command.cmd)
-            if command.alt then
-                for _, alt in ipairs(command.alt) do
-                    sampUnregisterChatCommand(alt)
+        -- each step individually protected: one failing step must not skip
+        -- config saving, and errors.shutdown goes LAST so anything captured
+        -- during teardown still gets persisted
+        safeCall("terminate:textures", function()
+            for k, tex in pairs(imguiTextures) do
+                if tex then
+                    imgui.ReleaseTexture(tex)
                 end
             end
-		end
-        print("Commands Unregistered.")
+            print("Textures released.")
+        end)
 
-        saveAllConfigs()
+        safeCall("terminate:downloads", function()
+            if downloads and downloads.uninitialize then
+                downloads:uninitialize()
+                downloads = nil
+                print("Downloads uninitialized.")
+            end
+        end)
 
-        print("Configs saved.")
+        safeCall("terminate:commands", function()
+            for _, command in pairs(clientCommands) do
+                sampUnregisterChatCommand(command.cmd)
+                if command.alt then
+                    for _, alt in ipairs(command.alt) do
+                        sampUnregisterChatCommand(alt)
+                    end
+                end
+            end
+            print("Commands Unregistered.")
+        end)
+
+        safeCall("terminate:configs", function()
+            saveAllConfigs()
+            print("Configs saved.")
+        end)
+
+        errors.shutdown()
 	end
 end
 
@@ -1986,7 +2011,9 @@ local bikeBindData = {
 
 local heavyWeapons = {[22] = true, [25] = true, [26] = true, [27] = true, [28] = true, [30] = true, [31] = true, [32] = true, [33] = true, [34] = true}
 
-function onD3DPresent()
+-- body split out so the moonloader-called global can run it protected: an
+-- unhandled error in onD3DPresent kills the whole script
+local function d3dPresentTick()
     if not isSampLoaded() or not isSampAvailable() or not isSampfuncsLoaded() then return end
 
     if isCharOnAnyBike(ped) and Keybinds.BikeBind.Toggle[0] then
@@ -2005,7 +2032,7 @@ function onD3DPresent()
                 if not bikeBindActive then
                     bikeBindActive = true
                     setGameKeyState(data.key, data.keyState1)
-                    lua_thread.create(function(ms, key, keyState)
+                    safeThread("thread:entry:4", function(ms, key, keyState)
                         wait(ms)
                         setGameKeyState(key, keyState)
                         bikeBindActive = false
@@ -2038,10 +2065,14 @@ function onD3DPresent()
     ::skipOnD3DPresent::
 end
 
+function onD3DPresent()
+    safeCall("callback:onD3DPresent", d3dPresentTick)
+end
+
 local function LOWORD(d) return bit.band(d, 0xFFFF) end
 local function HIWORD(d) return bit.band(bit.rshift(d, 16), 0xFFFF) end
 
-function onWindowMessage(msg, wparam, lparam)
+local function windowMessageTick(msg, wparam, lparam)
     if msg == wm.WM_MOUSEMOVE then
         local x = LOWORD(lparam)
         local y = HIWORD(lparam)
@@ -2113,6 +2144,10 @@ function onWindowMessage(msg, wparam, lparam)
     end
 end
 
+function onWindowMessage(msg, wparam, lparam)
+    safeCall("callback:onWindowMessage", windowMessageTick, msg, wparam, lparam)
+end
+
 function computeAtlasRect(a, id)
     local W, H = a.atlas_sizes[1][1], a.atlas_sizes[1][2]
     local cw, ch = a.cell_size[1], a.cell_size[2]
@@ -2132,6 +2167,7 @@ function getTextureRect(a, id)
     local page = (rec.atlas or 0) + 1
 
     local sizes = a.atlas_sizes[page]
+    if not sizes then return end -- id beyond the last atlas page (out-of-range skin id)
     local W, H = sizes[1], sizes[2]
     local u0, v0 = rec.x / W, rec.y / H
     local u1, v1 = (rec.x + rec.w) / W, (rec.y + rec.h) / H
@@ -2174,7 +2210,7 @@ imguiTextures = {
 }
 
 function waitAndLoadTexture(textureName)
-    lua_thread.create(function()
+    safeThread("thread:entry:5", function()
         while not safeToCreateTextures[textureName][0] do wait(0) end
         if imguiTextures[textureName] == nil and doesFileExist(Files[textureName]) then
             local txd = imgui.CreateTextureFromFile(Files[textureName])

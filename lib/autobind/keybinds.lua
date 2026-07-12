@@ -353,7 +353,7 @@ function keyEditor(title, index, description)
             imgui.AlignTextToFramePadding()
             if imgui.Button(buttonText .. '##' .. index .. i, buttonSize) then
                 changeKey[index] = i
-                lua_thread.create(function()
+                safeThread("thread:keybinds:1", function()
                     while changeKey[index] == i do 
                         wait(0)
                         local keydown, result = getDownKeys(true)

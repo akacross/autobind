@@ -331,7 +331,7 @@ function updateScript()
 
     downloadFilesFromURL({{url = Urls.script, path = Files.script, replace = true}}, true, function(success)
         if success then
-            lua_thread.create(function()
+            safeThread("thread:core:1", function()
                 formattedAddChatMessage("Update downloaded successfully! Validating correct version before you can reload.")
 
                 wait(1000)

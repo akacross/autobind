@@ -541,7 +541,7 @@ clientCommands = {
             if params:match("^tgl$") then
                 Settings.noRadio[0] = toggleBind("Radio", Settings.noRadio[0])
 
-                lua_thread.create(function()
+                safeThread("thread:commands:1", function()
                     if isCharInAnyCar(ped) and not Settings.noRadio[0] then
                         setRadioChannel(12)
                         wait(500)
@@ -589,7 +589,7 @@ clientCommands = {
                 local channel = tonumber(params)
                 if channel and channel >= 0 and channel <= 11 then
                     formattedAddChatMessage(string.format("Radio channel has been set to {%06x}%s.", clr_LIGHTBLUE, getRadioStationName(channel)))
-                    lua_thread.create(function()
+                    safeThread("thread:commands:2", function()
                         if not Settings.noRadio[0] then
                             Settings.noRadio[0] = true
                             toggleRadio(true)
@@ -955,7 +955,7 @@ local autobindCommands = {
     end,
     ["reload"] = function()
         formattedAddChatMessage("This script will be reloaded in 1 second, please wait.")
-        lua_thread.create(function()
+        safeThread("thread:commands:3", function()
             wait(1000)
             thisScript():reload()
             return

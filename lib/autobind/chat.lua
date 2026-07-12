@@ -64,7 +64,7 @@ local messageHandlersHRP = {
         pattern = "^The time is now (%d+):(%d+)%.$",
         color = clrRGBA["WHITE"],
         action = function(hour, minute)
-            lua_thread.create(function()
+            safeThread("thread:chat:1", function()
                 wait(0)
                 handleCapture(_str(Settings.mode))
                 return
@@ -86,7 +86,7 @@ local messageHandlersHRP = {
                     return
                 end
 
-                lua_thread.create(function()
+                safeThread("thread:chat:2", function()
                     wait(0)
                     sampSendChat("/stats")
                     statsCmdSent[0] = true
@@ -208,7 +208,7 @@ local messageHandlersHRP = {
                 VehicleStorage()
                 debugMessage("Saved configs", true, true)
 
-                lua_thread.create(function()
+                safeThread("thread:chat:3", function()
                     wait(500)
                     statsCmdSent[0] = false
                     return
@@ -507,7 +507,7 @@ local messageHandlersHRP = {
                 local cleanPrice = price:gsub(",", "")
                 accepter.price[0] = tonumber(cleanPrice)
 
-                accepter.thread = lua_thread.create(function()
+                accepter.thread = safeThread("thread:chat:4", function()
                     wait(0)
                     if accepter.price[0] ~= 200 then
                         accepter.received[0] = true
@@ -881,7 +881,7 @@ local messageHandlersHRP = {
         color = clrRGBA["LIGHTBLUE"],
         action = function()
             if Settings.autoRepair[0] and not checkTimer(timers.Muted) then
-                lua_thread.create(function()
+                safeThread("thread:chat:5", function()
                     wait(0)
                     sampSendChat("/accept repair")
                     return
@@ -900,7 +900,7 @@ local messageHandlersHRP = {
 
             if Faction.autoBadge[0] and not checkTimer(timers.Muted) then
                 if _str(Settings.mode) == "Faction" then
-                    lua_thread.create(function()
+                    safeThread("thread:chat:6", function()
                         wait(0)
                         sampSendChat("/badge")
                         return
@@ -1006,7 +1006,7 @@ local messageHandlersHRP = {
         color = clrRGBA["WHITE"],
         action = function()
             if Settings.autoPicklockOnFail[0] then
-                lua_thread.create(function()
+                safeThread("thread:chat:7", function()
                     wait(0)
                     sampSendChat("/picklock")
                     return
@@ -1020,7 +1020,7 @@ local messageHandlersHRP = {
         color = clrRGBA["WHITE"],
         action = function()
             if Settings.autoPicklockOnSuccess[0] then
-                lua_thread.create(function()
+                safeThread("thread:chat:8", function()
                     wait(0)
                     sampSendChat("/pvl")
                     wait(1000)
@@ -1049,7 +1049,7 @@ local messageHandlersHRP = {
         color = clrRGBA["LIGHTBLUE"],
         action = function(amount)
             if Settings.autoFarm[0] then
-                lua_thread.create(function()
+                safeThread("thread:chat:9", function()
                     wait(0)
                     farmer.farming[0] = false
                     sampSendChat("/farm")
@@ -1065,7 +1065,7 @@ local messageHandlersHRP = {
         color = clrRGBA["LIGHTBLUE"],
         action = function(cropsHarvested)
             if Settings.autoFarm[0] then
-                lua_thread.create(function()
+                safeThread("thread:chat:10", function()
                     wait(0)
                     sampSendChat("/harvest")
                     farmer.harvestingCount[0] = cropsHarvested
@@ -1080,7 +1080,7 @@ local messageHandlersHRP = {
         color = clrRGBA["LIGHTBLUE"],
         action = function()
             if Settings.autoFarm[0] then
-                lua_thread.create(function()
+                safeThread("thread:chat:11", function()
                     wait(0)
                     local key = gkeys.player.ENTERVEHICLE
                     setGameKeyState(key, 255)
@@ -1102,7 +1102,7 @@ local messageHandlersHRP = {
         color = clrRGBA["LIGHTBLUE"],
         action = function()
             if Settings.autoFarm[0] then
-                lua_thread.create(function()
+                safeThread("thread:chat:12", function()
                     wait(0)
 
                     if not farmer.farming[0] then

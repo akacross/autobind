@@ -358,6 +358,16 @@ function safeCall(component, fn, ...)
     return xpcall(fn, handlerFor(component), ...)
 end
 
+-- lua_thread.create with a protected body: an unhandled error inside a
+-- MoonLoader thread otherwise terminates the whole script. Drop-in
+-- compatible (same arg forwarding, returns the thread handle, works with
+-- wait() — LuaJIT allows yielding across xpcall).
+function safeThread(component, fn, ...)
+    return lua_thread.create(function(...)
+        safeCall(component, fn, ...)
+    end, ...)
+end
+
 function M.wrap(component, fn)
     local function passthrough(ok, ...)
         if ok then return ... end
@@ -547,5 +557,6 @@ end
 
 M.captureError = captureError
 M.safeCall = safeCall
+M.safeThread = safeThread
 
 return M

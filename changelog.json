@@ -1,6 +1,15 @@
 {
     "entries": [
         {
+            "version": "1.8.32b16",
+            "date": "07/12/26",
+            "changes": [
+                "Crash-proofing pass: every background task the script runs is now protected - an error is logged and reported instead of killing the whole script",
+                "The frame, window-message and shutdown handlers are protected the same way; a failing shutdown step can no longer prevent your settings from saving",
+                "Fixed a crash when a skin ID beyond the skin atlas was drawn"
+            ]
+        },
+        {
             "version": "1.8.32b15",
             "date": "07/12/26",
             "changes": [

@@ -4,6 +4,28 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b16] — 2026-07-12 (deployed to beta + main)
+
+### Changed (crash-proofing pass)
+- **All 28 `lua_thread.create` sites converted to `safeThread`** (new in
+  errors.lua): an unhandled error inside a MoonLoader thread previously
+  terminated the entire script; now it's captured, logged, and reported
+  while the script keeps running. Drop-in compatible (arg forwarding,
+  thread handle return, `wait()` across the protection). The one
+  pre-module bootstrap thread (missing-deps reload) deliberately stays
+  raw — errors.lua isn't loaded yet on that path.
+- `onD3DPresent` and `onWindowMessage` bodies run protected (an error in
+  either killed the script per-frame / per-input-event); the `main` loop
+  tick likewise (previously `displayRadar` and the reporter pump were
+  outside any guard).
+- `onScriptTerminate` steps are individually protected — a failure
+  releasing textures or unregistering commands can no longer skip config
+  saving; the error-reporter flush runs last so teardown errors persist.
+
+### Fixed
+- `getTextureRect` crashed indexing a nil atlas page when given a skin id
+  beyond the last atlas page.
+
 ## [1.8.32b15] — 2026-07-12 (deployed to beta + main)
 
 ### Fixed

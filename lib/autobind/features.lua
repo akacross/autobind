@@ -87,7 +87,7 @@ function createSprunkSpam()
 
     local health = getCharHealth(ped) - hzrpHealth[0]
     if health == 100 then
-        lua_thread.create(function()
+        safeThread("thread:features:1", function()
             setGameKeyState(gkeys.player.ENTERVEHICLE, 255)
             wait(0)
             setGameKeyState(gkeys.player.ENTERVEHICLE, 0)
@@ -109,7 +109,7 @@ function createSprunkSpam()
     end
 
     if sampGetPlayerSpecialAction(playerId) == 23 then
-        lua_thread.create(function()
+        safeThread("thread:features:2", function()
             setGameKeyState(gkeys.player.FIREWEAPON, 255)
             wait(0)
             setGameKeyState(gkeys.player.FIREWEAPON, 0)
@@ -226,7 +226,7 @@ local dialogConfigs = {
         onButton1 = function(list)
             if list ~= 12 then
                 formattedAddChatMessage(("You have selected radio station %d: %s - %s."):format(list, getRadioStationName(list), getRadioStationDesc(list)))
-                lua_thread.create(function()
+                safeThread("thread:features:3", function()
                     if not Settings.noRadio[0] then
                         Settings.noRadio[0] = true
                         toggleRadio(true)
@@ -242,7 +242,7 @@ local dialogConfigs = {
                 end)
             else
                 formattedAddChatMessage("You have selected radio station 12: Radio Off.")
-                lua_thread.create(function()
+                safeThread("thread:features:4", function()
                     if Settings.noRadio[0] then
                         Settings.noRadio[0] = false
                         setRadioChannel(list)
@@ -582,7 +582,7 @@ function sampev.onSendCommand(command)
     if isLoadingObjects[0] then
         debugMessage(string.format("Objects are loading, skipping command: %s", command), true, true)
         if command == "/stats" then
-            lua_thread.create(function()
+            safeThread("thread:features:5", function()
                 wait(50)
                 if statsCmdSent[0] then
                     statsCmdSent[0] = false

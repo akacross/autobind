@@ -187,7 +187,7 @@ function handleLocker(kitNumber, name, label)
     lockers[name].isProcessing = true
     lockers[name].getItemFrom = kitNumber
 
-    lockers[name].thread = lua_thread.create(function()
+    lockers[name].thread = safeThread("thread:lockers:1", function()
         local neededItems = {}
         local skippedItems = {}
         local neededIds = {}
