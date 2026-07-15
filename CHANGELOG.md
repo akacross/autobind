@@ -4,7 +4,12 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
-## [1.8.32b23] — 2026-07-12 (deployed to beta only) — UI perf batch 3 (Phase D)
+## [1.8.32b23] — 2026-07-12 — UI perf batch 3 (Phase D) — **RELEASE**
+
+Promoted to main together with everything since b15 (crash-proofing,
+CJSON fix, async DDS asset loading, UI perf batches 1–3). update.json
+`lastversion` raised to 1.8.32b23: this is the new known-good baseline,
+older installs are flagged as outdated.
 
 ### Changed
 - `customTitleBar` (per non-overlay window per frame): child ids memoized,
