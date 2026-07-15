@@ -6,6 +6,10 @@ project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 
 ## [1.8.32b23] — 2026-07-12 — UI perf batch 3 (Phase D) — **RELEASE**
 
+**Measured results (2026-07-15):** minimap-only, unconnected: 300–400 fps
+(pre-b21) → 700–800 fps (b23) — ≈1.5–2 ms/frame of CPU removed. `/ab perf`
+with six windows open: UI ≈0.5–1.2 ms/frame, 1–4 KB/frame allocations.
+
 Promoted to main together with everything since b15 (crash-proofing,
 CJSON fix, async DDS asset loading, UI perf batches 1–3). update.json
 `lastversion` raised to 1.8.32b23: this is the new known-good baseline,

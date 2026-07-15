@@ -1,5 +1,13 @@
 # UI / mimgui Optimization Plan
 
+> **RESULTS (Phase E, measured after implementation — 2026-07-15):**
+> All phases shipped in 1.8.32b21–b23. In-game `/ab perf` with six windows
+> open simultaneously: whole UI ≈ 0.5–1.2 ms/frame, 1–4 KB/frame allocated,
+> 255–377 fps; largest single item is the MiniMap drawlist at 0.47–0.89 ms
+> (the area deliberately left un-pooled — data confirms that call).
+> Author-measured end result: minimap-only, unconnected, **300–400 fps
+> before → 700–800 fps after** (≈1.5–2 ms of per-frame CPU removed).
+
 Audit of autobind's mimgui rendering pipeline (per `autobind-planned-upgrades.json`).
 Planning deliverable — no code changed yet. Findings are from static analysis of the
 actual render paths; every claim carries a file:line reference. State as of 1.8.32b20.
