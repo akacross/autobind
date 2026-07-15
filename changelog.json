@@ -1,6 +1,13 @@
 {
     "entries": [
         {
+            "version": "1.8.32b23",
+            "date": "07/12/26",
+            "changes": [
+                "UI performance pass (3 of 3): window title bars and the HUD font editor rows no longer rebuild their labels, buffers and colors every frame"
+            ]
+        },
+        {
             "version": "1.8.32b22",
             "date": "07/12/26",
             "changes": [

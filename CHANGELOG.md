@@ -4,6 +4,20 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b23] — 2026-07-12 (deployed to beta only) — UI perf batch 3 (Phase D)
+
+### Changed
+- `customTitleBar` (per non-overlay window per frame): child ids memoized,
+  close icon resolved once at load, child size reuses one scratch ImVec2 —
+  removes a concat + ImVec2 + format per window per frame (style.lua).
+- `createFontMenuElement` (per HUD-element row per frame in the elements
+  tab): all 10 widget ids memoized per title, option tables hoisted to
+  file scope, single `_str` per row (was 2), small-int size labels
+  interned, and the two ColorEdit float[3] buffers are now per-row caches
+  that reconvert only when the stored color changes — removes 2 cdata
+  allocations + 2 color conversions per row per frame (widgets.lua).
+- style.lua localizes `imgui_funcs`.
+
 ## [1.8.32b22] — 2026-07-12 (deployed to beta only) — UI perf batch 2 (Phase C)
 
 ### Changed
