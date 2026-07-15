@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b20")
+script_version("1.8.32b21")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -70,9 +70,7 @@ end
 
 local currentBranches = {
     main = "main",
-    beta = "beta",
-    alpha = "alpha",
-    dev = "dev"
+    beta = "beta"
 }
 
 local function setBranchFile(branch)
@@ -254,7 +252,7 @@ local dependencies = {
     {required = true, name = 'carbJsonConfig', var = 'cjc', localFile = "carbJsonConfig.lua"},
     {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.1.1"},
     {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.4"},
-    {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.1.7"},
+    {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.2.0"},
     {required = true, name = "akacross.functions", var = "extra_funcs", localFile = "akacross/functions.lua", version = "0.0.2"}, -- was missing from this manifest: fresh installs had nothing to download it and died at require()
     {required = false, name = "autobind.modules", 
         localFiles = {
@@ -1633,7 +1631,7 @@ function main()
     end)
 
     local function mainTick()
-        displayRadar(not menu.MiniMap.window[0])
+        displayRadar(not FastMap.Enable[0])
 
         local ok, result = safeCall("main:listenToFunctions", listenToFunctions)
         if not ok then
@@ -2846,10 +2844,60 @@ local renderFunctions = {
     MiniMap = {renderMenu = renderMap, parameters = {"MiniMap"}}
 }
 
+-- render labels precomputed: the dispatcher runs per window per frame and
+-- must not concat its safeCall component each time
+for name, rf in pairs(renderFunctions) do
+    rf.label = "render:" .. name
+end
+
+-- /ab perf: UI performance monitor (docs/UI_OPTIMIZATION_PLAN.md Phase A).
+-- windows[name] = EMA render ms; allocKB = EMA of Lua heap growth per frame
+-- (GC collections show up as drops and are ignored); everything is inert
+-- behind one boolean when disabled.
+perfStats = {
+    enabled = false,
+    windows = {},
+    frameMs = 0,
+    allocKB = 0,
+    fps = 0,
+    lastFrame = 0,
+    lastMem = 0
+}
+
+local perfOverlayPos = imgui.ImVec2(10, 220)
+local perfOverlayFlags = imgui.WindowFlags.NoDecoration + imgui.WindowFlags.AlwaysAutoResize
+    + imgui.WindowFlags.NoFocusOnAppearing + imgui.WindowFlags.NoNav + imgui.WindowFlags.NoSavedSettings
+local function renderPerfOverlay()
+    imgui.SetNextWindowPos(perfOverlayPos, imgui.Cond.FirstUseEver)
+    imgui.SetNextWindowBgAlpha(0.65)
+    if imgui.Begin("##ab_perf", nil, perfOverlayFlags) then
+        imgui.Text(string.format("UI %.2f ms | alloc %.1f KB/f | %.0f fps", perfStats.frameMs, perfStats.allocKB, perfStats.fps))
+        for name, ms in pairs(perfStats.windows) do
+            imgui.Text(string.format("  %s: %.2f ms", name, ms))
+        end
+    end
+    imgui.End()
+end
+
 sampCursorActive = new.bool(false)
 imgui.OnFrame(function() return true end,
 function(self)
     if not isSampLoaded() or not isSampAvailable() or not isSampfuncsLoaded() then return end
+
+    local perfT0
+    if perfStats.enabled then
+        perfT0 = os.clock()
+        local mem = collectgarbage("count")
+        local memDelta = mem - perfStats.lastMem
+        if memDelta >= 0 then
+            perfStats.allocKB = perfStats.allocKB * 0.95 + memDelta * 0.05
+        end
+        local frameDt = perfT0 - perfStats.lastFrame
+        if frameDt > 0 and frameDt < 1 then
+            perfStats.fps = perfStats.fps * 0.95 + (1 / frameDt) * 0.05
+        end
+        perfStats.lastFrame = perfT0
+    end
 
     if escapePressed[0] then
         for key, state in pairs(menuData.states) do
@@ -3020,8 +3068,14 @@ function(self)
                 if not menu[name].overlay[0] then
                     customTitleBar(name, menu[name].title())
                 end
-                local renderMenu = renderFunctions[name].renderMenu
-                local ok, result = safeCall("render:" .. name, renderMenu, table.unpack(renderFunctions[name].parameters or {}))
+                local rf = renderFunctions[name]
+                local t0 = perfStats.enabled and os.clock() or nil
+                local ok, result = safeCall(rf.label, rf.renderMenu, table.unpack(rf.parameters))
+                if t0 then
+                    local ms = (os.clock() - t0) * 1000
+                    local prev = perfStats.windows[name]
+                    perfStats.windows[name] = prev and (prev * 0.9 + ms * 0.1) or ms
+                end
                 if not ok then
                     debugMessage(string.format("%s error: %s", name, removeScriptPath(result)), true, true)
                 end
@@ -3041,6 +3095,11 @@ function(self)
                 end
             end
         end
+    end
+    if perfStats.enabled and perfT0 then
+        perfStats.frameMs = perfStats.frameMs * 0.9 + (os.clock() - perfT0) * 1000 * 0.1
+        perfStats.lastMem = collectgarbage("count")
+        renderPerfOverlay()
     end
 end).HideCursor = true
 

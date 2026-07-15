@@ -12,6 +12,13 @@
 
 local M = { _VERSION = '0.1.0' }
 
+-- render-path locals: every renderer in this file runs per frame while its
+-- window is open; resolving imgui/imgui_funcs as globals on each of the
+-- hundreds of calls per frame is wasted work (same cached instances the
+-- dependency loop later injects into _G)
+local imgui = require('mimgui')
+local imgui_funcs = require('akacross.imgui_funcs')
+
 -- injected from autobind.lua via M.init (values come from core.setup)
 local scriptName, scriptVersion, scriptUrl, shortName, workingDir
 local Urls, setBranch, getBranchFile
@@ -139,10 +146,10 @@ function renderGuard()
     elseif mode == "Faction" then
         imgui.PushFont(fontData.medium.ptr)
 
-        imgui.Checkbox(string.format("Guard %s", AutoVest.guardFeatures and "Enabled" or "Disabled"), AutoVest.guardFeatures)
+        imgui.Checkbox(string.format("Guard %s", AutoVest.guardFeatures[0] and "Enabled" or "Disabled"), AutoVest.guardFeatures)
         imgui_funcs.CustomTooltip("When this is disabled all features related to sending guard requests will be disabled.")
         imgui.SameLine()
-        imgui.Checkbox(string.format("Accept %s", AutoVest.acceptFeatures and "Enabled" or "Disabled"), AutoVest.acceptFeatures)
+        imgui.Checkbox(string.format("Accept %s", AutoVest.acceptFeatures[0] and "Enabled" or "Disabled"), AutoVest.acceptFeatures)
         imgui_funcs.CustomTooltip("When this is disabled all features related to accepting vest requests will be disabled.")
 
         imgui.Text(string.format("Current Mode: %s", mode))

@@ -4,6 +4,32 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b21] — 2026-07-12 (deployed to beta only) — UI perf batch 1
+
+### Added
+- `/ab perf`: UI performance overlay — whole-frame ms, Lua allocation
+  KB/frame (EMA, GC drops ignored), fps, and per-window render cost
+  (measured around the dispatcher's renderMenu calls). Phase A of
+  docs/UI_OPTIMIZATION_PLAN.md; inert behind one boolean when off.
+
+### Changed
+- `TextColoredRGB` (imgui_funcs 0.2.0) rewritten — it runs for every
+  colored label and every tooltip: parsed segments (+ready ImVec4 colors)
+  are now cached per unique string (bounded, 512 entries), the chat
+  display mode is read once per frame instead of per text segment (native
+  call), plain strings take a token-free fast path, and the outline pass
+  (chat mode 2) reuses scratch vectors. Draw sequence verified against the
+  old behavior by an 8-case parity test (smoke_text.lua).
+- menus.lua / widgets.lua now resolve `imgui`/`imgui_funcs` as module
+  locals (they were global lookups on every call in the two biggest render
+  files); `getImGuiFontIcon` memoizes; render dispatcher labels
+  precomputed (no per-frame concat).
+
+### Fixed
+- Guard/Accept checkbox labels always displayed "Enabled": the condition
+  tested the cdata object (always truthy) instead of its value
+  (menus.lua:145,147).
+
 ## [1.8.32b20] — 2026-07-12 (deployed to beta only) — asset loading Phase 2
 
 ### Changed

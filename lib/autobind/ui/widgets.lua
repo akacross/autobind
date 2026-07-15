@@ -8,12 +8,22 @@
 
 local M = { _VERSION = '0.1.0' }
 
+-- render-path locals: these run per widget per frame; global lookups there
+-- are wasted work (same cached instances the dep loop injects into _G)
+local imgui = require('mimgui')
+local imgui_funcs = require('akacross.imgui_funcs')
+
 -- fAwesome5 icon table: same cached instance the dependency loop later
 -- injects as the global `fa`; set here so load-time icon lookups resolve.
 fa = fa or require('fAwesome5')
 
+local iconCache = {}
 function getImGuiFontIcon(icon)
-    return fa and fa["ICON_FA_" .. icon] or "?"
+    local cached = iconCache[icon]
+    if cached then return cached end
+    cached = fa and fa["ICON_FA_" .. icon] or "?"
+    iconCache[icon] = cached
+    return cached
 end
 
 function createFontMenuElement(name, title, element, disableColor)

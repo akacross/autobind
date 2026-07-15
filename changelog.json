@@ -1,6 +1,16 @@
 {
     "entries": [
         {
+            "version": "1.8.32b21",
+            "date": "07/12/26",
+            "changes": [
+                "UI performance pass (1 of 3): colored text and tooltips now cache their parsed form instead of re-parsing every frame - this path runs for every label in every menu",
+                "Menus resolve their UI libraries locally (faster per-frame lookups)",
+                "New /ab perf overlay: frame time, memory churn and per-window render cost, for measuring these improvements",
+                "Fixed: the Guard/Accept checkbox labels always said Enabled regardless of the actual setting"
+            ]
+        },
+        {
             "version": "1.8.32b20",
             "date": "07/12/26",
             "changes": [

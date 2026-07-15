@@ -70,6 +70,7 @@ for `/ab`.
 | `/ab editcolors` | Toggles the theme color editor window |
 | `/ab errors [toggle\|test]` | Shows this session's error stats and last delivery result; `toggle` switches remote reporting, `test` sends a test event |
 | `/ab changelog` | Fetches `changelog.json` from your update branch and shows recent changes in a dialog |
+| `/ab perf` | Toggles the UI performance overlay: frame ms, Lua allocations/frame, per-window render cost |
 
 ## Keybinds
 

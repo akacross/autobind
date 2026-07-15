@@ -768,7 +768,7 @@ local autobindCommands = {
         if #newParams < 1 then
             formattedAddChatMessage(string.format("%s | Type '/%s %s desc' to display the description of all commands.", cmd:upperFirst(), alias, cmd), clr_GREY)
             formattedAddChatMessage(string.format("/%s {%06x}cmds, detectmode, getskin, getanim, reload, debug, saveall, loadall", alias, clr_GREY))
-            formattedAddChatMessage(string.format("/%s {%06x}skins, names, bms, locker, charges, errors, changelog", alias, clr_GREY))
+            formattedAddChatMessage(string.format("/%s {%06x}skins, names, bms, locker, charges, errors, changelog, perf", alias, clr_GREY))
         elseif newParams:match("^desc$") then
             local commandDescriptions = {
                 {cmd = "", desc = "Opens the autobind main menu"},
@@ -787,7 +787,8 @@ local autobindCommands = {
                 {cmd = "saveall", desc = "Saves all configs"},
                 {cmd = "loadall", desc = "Loads all configs"},
                 {cmd = "errors", desc = "Shows error stats; 'toggle' switches remote reporting"},
-                {cmd = "changelog", desc = "Shows recent changes for your update branch"}
+                {cmd = "changelog", desc = "Shows recent changes for your update branch"},
+                {cmd = "perf", desc = "Toggles the UI performance overlay (frame ms, allocations, per-window cost)"}
             }
             
             local dialogContent = ""
@@ -1014,6 +1015,16 @@ local autobindCommands = {
                 0
             )
         end)
+    end,
+    ["perf"] = function()
+        perfStats.enabled = not perfStats.enabled
+        if perfStats.enabled then
+            perfStats.windows = {}
+            perfStats.frameMs, perfStats.allocKB, perfStats.fps = 0, 0, 0
+            perfStats.lastMem = collectgarbage("count")
+            perfStats.lastFrame = os.clock()
+        end
+        formattedAddChatMessage(string.format("UI performance monitor %s.", perfStats.enabled and "enabled" or "disabled"))
     end,
     ["errors"] = function(newParams, cmd, alias)
         local errors = require('autobind.errors')
