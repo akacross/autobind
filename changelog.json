@@ -1,6 +1,14 @@
 {
     "entries": [
         {
+            "version": "1.8.32b22",
+            "date": "07/12/26",
+            "changes": [
+                "UI performance pass (2 of 3): the skin lists, faction badge line, wanted overlay text, vehicle-storage window title and HUD texts now refresh a few times per second instead of being rebuilt every single frame",
+                "Nothing changes visually - values update within a quarter second as before, the wasted work between updates is simply gone"
+            ]
+        },
+        {
             "version": "1.8.32b21",
             "date": "07/12/26",
             "changes": [

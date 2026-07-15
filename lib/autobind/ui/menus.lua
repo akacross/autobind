@@ -19,6 +19,22 @@ local M = { _VERSION = '0.1.0' }
 local imgui = require('mimgui')
 local imgui_funcs = require('akacross.imgui_funcs')
 
+-- Short-TTL caches for per-frame data-model rebuilds (UI plan Phase C):
+-- these windows rebuilt + sorted their lists EVERY frame; 250 ms staleness
+-- is imperceptible in a settings window and, unlike dirty flags, cannot
+-- miss a mutation site.
+local listCache = {}
+local function cachedList(key, ttl, build)
+    local now = os.clock()
+    local entry = listCache[key]
+    if not entry or now - entry.stamp > ttl then
+        entry = build()
+        entry.stamp = now
+        listCache[key] = entry
+    end
+    return entry
+end
+
 -- injected from autobind.lua via M.init (values come from core.setup)
 local scriptName, scriptVersion, scriptUrl, shortName, workingDir
 local Urls, setBranch, getBranchFile
@@ -157,11 +173,14 @@ function renderGuard()
         imgui.SameLine()
            
         imgui.BeginGroup()
-        local factionColors = {}
-        for color, factionName in pairs(factions.badges) do
-            table.insert(factionColors, string.format("{%06x}%s", color, factionName))
-        end
-        imgui_funcs.TextColoredRGB(string.format("(%s{FFFFFF})", table.concat(factionColors, "{FFFFFF}, ")))
+        local badgeLine = cachedList("factionBadges", 0.5, function()
+            local parts = {}
+            for color, factionName in pairs(factions.badges) do
+                parts[#parts + 1] = string.format("{%06x}%s", color, factionName)
+            end
+            return { text = string.format("(%s{FFFFFF})", table.concat(parts, "{FFFFFF}, ")) }
+        end).text
+        imgui_funcs.TextColoredRGB(badgeLine)
         imgui.EndGroup()
         imgui_funcs.CustomTooltip("Colors you are currently guarding [Factions].")
 
@@ -785,14 +804,16 @@ function renderSkins()
                 AutoVest.skins = {}
             end
 
-            local skinList = {}
-            for skinId, _ in pairs(AutoVest.skins) do
-                table.insert(skinList, tonumber(skinId))
-            end
-            table.sort(skinList, function(a, b) return a < b end)
-
-            copy(skinSelectedText, table.concat(skinList, ","))
-            table.insert(skinList, "__edit_button__")
+            local skinList = cachedList("familySkins", 0.25, function()
+                local list = {}
+                for skinId, _ in pairs(AutoVest.skins) do
+                    list[#list + 1] = tonumber(skinId)
+                end
+                table.sort(list)
+                copy(skinSelectedText, table.concat(list, ","))
+                list[#list + 1] = "__edit_button__"
+                return { list = list }
+            end).list
 
             imgui.SetCursorPosX(8)
             imgui.PushItemWidth(skinSelectedWidth[0])
@@ -890,11 +911,14 @@ function renderSkins()
             imgui.EndChild()
         end
     elseif mode == "Faction" then
-        local skinList = {}
-        for skinId, _ in pairs(factions.skins) do
-            table.insert(skinList, skinId)
-        end
-        table.sort(skinList, function(a, b) return tonumber(a) < tonumber(b) end)
+        local skinList = cachedList("factionSkins", 0.25, function()
+            local list = {}
+            for skinId, _ in pairs(factions.skins) do
+                list[#list + 1] = skinId
+            end
+            table.sort(list, function(a, b) return tonumber(a) < tonumber(b) end)
+            return { list = list }
+        end).list
 
         imgui.SetCursorPos(cursorMenuPos)
         skinChildSize.y = menu.Skins.size.y - imgui.GetCursorPos().y - 8

@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b21")
+script_version("1.8.32b22")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -1240,8 +1240,15 @@ updateTypeStyles = {
     checking = "info"
 }
 
+-- memoized: window title() closures call this every frame with static text
+local titleBarCache = {}
 titleBar = function(message)
-    return ("{%06x}%s{%06x} %s - %s"):format(clr_GREEN, getImGuiFontIcon("CANNABIS"), clr_WHITE, shortName:upper(), message)
+    local cached = titleBarCache[message]
+    if not cached then
+        cached = ("{%06x}%s{%06x} %s - %s"):format(clr_GREEN, getImGuiFontIcon("CANNABIS"), clr_WHITE, shortName:upper(), message)
+        titleBarCache[message] = cached
+    end
+    return cached
 end
 
 safeToCreateTextures = {
@@ -1354,7 +1361,17 @@ menu = {
         _targetFocus = new.bool(true)
     },
     VehicleStorage = {
-        title = function() 
+        -- title scans the vehicle table; cache it at 2 Hz instead of every
+        -- frame (UI plan Phase C)
+        titleCache = { stamp = -1, text = "" },
+        title = function()
+            local cache = menu.VehicleStorage.titleCache
+            local now = os.clock()
+            if now - cache.stamp <= 0.5 then
+                return cache.text
+            end
+            cache.stamp = now
+
             local vehicles = _str(CurrentPlayerInfo.name) ~= "" and VehicleStorage.Vehicles[_str(CurrentPlayerInfo.name)] or nil
             if vehicles then
                 local spawnedVehicles = 0
@@ -1364,11 +1381,11 @@ menu = {
                     end
                 end
 
-                local freeSlots = 20 - #vehicles
-                return ("%s - Vehicle Storage [%s/4] - (Slots Available: %s)"):format(shortName:upper(), spawnedVehicles, 20 - #vehicles) 
+                cache.text = ("%s - Vehicle Storage [%s/4] - (Slots Available: %s)"):format(shortName:upper(), spawnedVehicles, 20 - #vehicles)
             else
-                return ("%s - Vehicle Storage"):format(shortName:upper()) 
+                cache.text = ("%s - Vehicle Storage"):format(shortName:upper())
             end
+            return cache.text
         end,
         flags = menuDefaultOverlayFlags,
 		window = new.bool(false),
@@ -2850,6 +2867,8 @@ for name, rf in pairs(renderFunctions) do
     rf.label = "render:" .. name
 end
 
+local wantedOverlayCache = { stamp = -1, sizeX = 0, sizeY = 0 }
+
 -- /ab perf: UI performance monitor (docs/UI_OPTIMIZATION_PLAN.md Phase A).
 -- windows[name] = EMA render ms; allocKB = EMA of Lua heap growth per frame
 -- (GC collections show up as drops and are ignored); everything is inert
@@ -3039,24 +3058,31 @@ function(self)
                 imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, Wanted.Padding)
                 imgui.PushStyleVarVec2(imgui.StyleVar.WindowMinSize, windowMinSize)
 
-                local textLines = {}
-                if Wanted.List and #Wanted.List > 0 then
-                    for i, entry in ipairs(Wanted.List) do
-                        table.insert(textLines, formatWantedString(entry, Wanted.Ping[0], Wanted.Stars[0]))
+                -- rebuilt at 4 Hz instead of per frame (UI plan Phase C):
+                -- suspect lines + window measurement are the overlay's whole
+                -- per-frame cost; pings/counts changing 250 ms later is
+                -- imperceptible. The size lerp below still runs every frame.
+                local now = os.clock()
+                if now - wantedOverlayCache.stamp > 0.25 then
+                    wantedOverlayCache.stamp = now
+                    local textLines = {}
+                    if Wanted.List and #Wanted.List > 0 then
+                        for i, entry in ipairs(Wanted.List) do
+                            table.insert(textLines, formatWantedString(entry, Wanted.Ping[0], Wanted.Stars[0]))
+                        end
+                    else
+                        textLines[1] = "No current wanted suspects."
                     end
-                else
-                    textLines = {"No current wanted suspects."}
+                    wantedOverlayCache.sizeX, wantedOverlayCache.sizeY = imgui_funcs.calculateWindowSize(textLines, Wanted.Padding)
+                    renderFunctions.Wanted.parameters[1] = textLines
                 end
 
-                local sizeX, sizeY = imgui_funcs.calculateWindowSize(textLines, Wanted.Padding)
-                if menu.Wanted.size.x ~= sizeX then
-                    menu.Wanted.size.x = lerp(menu.Wanted.size.x, sizeX, 0.5)
+                if menu.Wanted.size.x ~= wantedOverlayCache.sizeX then
+                    menu.Wanted.size.x = lerp(menu.Wanted.size.x, wantedOverlayCache.sizeX, 0.5)
                 end
-                if menu.Wanted.size.y ~= sizeY then
-                    menu.Wanted.size.y = lerp(menu.Wanted.size.y, sizeY, 0.5)
+                if menu.Wanted.size.y ~= wantedOverlayCache.sizeY then
+                    menu.Wanted.size.y = lerp(menu.Wanted.size.y, wantedOverlayCache.sizeY, 0.5)
                 end
-
-                renderFunctions.Wanted.parameters = {textLines}
             else
                 if name == "FastMap" or name == "MiniMap" then
                     imgui.PushStyleColor(imgui.Col.WindowBg, noBackground)

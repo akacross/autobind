@@ -4,6 +4,24 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b22] — 2026-07-12 (deployed to beta only) — UI perf batch 2 (Phase C)
+
+### Changed
+- Per-frame data rebuilds replaced with short-TTL caches (staleness ≤250 ms,
+  invisible; unlike dirty flags this cannot miss a mutation site):
+  - Skins window: family skin list (build+sort+concat+cdata copy) and
+    faction skin list rebuilt at 4 Hz instead of every frame (menus.lua).
+  - Guard tab faction badge line: 2 Hz.
+  - Wanted overlay: suspect lines + window measurement at 4 Hz (the size
+    lerp still animates per frame); parameters table reused.
+  - VehicleStorage window title (vehicle-table scan): 2 Hz.
+  - HUD elements: visibility + formatted text + measured width/height at
+    4 Hz (position is NOT cached — dragging stays live); removes
+    format+gsub+native-measure per element per frame from both
+    drawElements and dragElements.
+- `titleBar()` memoized — every window title ran a format per frame on
+  static text.
+
 ## [1.8.32b21] — 2026-07-12 (deployed to beta only) — UI perf batch 1
 
 ### Added

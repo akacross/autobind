@@ -129,22 +129,51 @@ function getAlignment(type, width)
     return align
 end
 
+-- Element text/visibility/width refresh at 4 Hz instead of per frame (UI
+-- plan Phase C): every displayed value is an integer countdown, name or
+-- count, and the old path ran string.format + a gsub + a native text
+-- measurement per element per frame. Position is NOT cached (dragging
+-- stays perfectly live).
+local elementStateCache = {}
+local function getElementState(key, value)
+    local now = os.clock()
+    local cached = elementStateCache[key]
+    if not cached then
+        cached = { stamp = -1 }
+        elementStateCache[key] = cached
+    end
+    if now - cached.stamp > 0.25 then
+        cached.stamp = now
+        cached.visible = elements[key].isVisible()
+        local font = myFonts[key]
+        if cached.visible and font then
+            local text = elements[key].textFunc()
+            cached.text = text
+            cached.width = renderGetFontDrawTextLength(font, removeHexBrackets(text))
+            cached.height = renderGetFontDrawHeight(font)
+        end
+    end
+    return cached
+end
+
 function drawElements()
     for key, value in pairs(Elements) do
-        if not value.enable[0] or not elements[key] or not elements[key].isVisible() then
+        if not value.enable[0] or not elements[key] then
             goto continue
         end
-        
+
         local font = myFonts[key]
         if not font then
             goto continue
         end
 
-        local text = elements[key].textFunc()
-        local width = renderGetFontDrawTextLength(font, removeHexBrackets(text))
-        local align = getAlignment(_str(value.align), width)
+        local state = getElementState(key, value)
+        if not state.visible or not state.text then
+            goto continue
+        end
 
-        renderFontDrawText(font, text, value.pos.x - align, value.pos.y, -1)
+        local align = getAlignment(_str(value.align), state.width)
+        renderFontDrawText(font, state.text, value.pos.x - align, value.pos.y, -1)
 
         ::continue::
     end
@@ -154,7 +183,7 @@ function dragElements()
     if not isCursorActive() then return end
 
     for key, value in pairs(Elements) do
-        if not value.enable[0] or not elements[key] or not elements[key].isVisible() then
+        if not value.enable[0] or not elements[key] then
             goto continue
         end
 
@@ -162,10 +191,14 @@ function dragElements()
         if not font then
             goto continue
         end
-                
-        local text = elements[key].textFunc()
-        local width = renderGetFontDrawTextLength(font, removeHexBrackets(text))
-        local height = renderGetFontDrawHeight(font)
+
+        local state = getElementState(key, value)
+        if not state.visible or not state.text then
+            goto continue
+        end
+
+        local width = state.width
+        local height = state.height
         local align = getAlignment(_str(value.align), width)
 
         local pos = value.pos
