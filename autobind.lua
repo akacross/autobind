@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b15")
+script_version("1.8.32b23")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -51,7 +51,13 @@ local Files = {
     mapIcons = Paths.assets .. 'sa_map_icons.png',
     map = Paths.assets .. 'sa_map.png',
     mapHD = Paths.assets .. 'sa_map_hd.png',
-    skins = Paths.assets .. 'sa_skins.png'
+    skins = Paths.assets .. 'sa_skins.png',
+    -- DXT-compressed variants: ~zero decode cost vs 1.5-1.8s per PNG; the
+    -- texture loader prefers <name>Dds when the file exists (mapIcons has
+    -- no DDS: its width isn't DXT block-aligned and it decodes in ~56ms)
+    mapDds = Paths.assets .. 'sa_map.dds',
+    mapHDDds = Paths.assets .. 'sa_map_hd.dds',
+    skinsDds = Paths.assets .. 'sa_skins.dds'
 }
 
 local configFilesNames = {
@@ -64,9 +70,7 @@ end
 
 local currentBranches = {
     main = "main",
-    beta = "beta",
-    alpha = "alpha",
-    dev = "dev"
+    beta = "beta"
 }
 
 local function setBranchFile(branch)
@@ -129,7 +133,10 @@ local Urls = {
     mapImage = assetsUrl .. "sa_map.png",
     mapHDImage = assetsUrl .. "sa_map_hd.png",
     mapIcons = assetsUrl .. "sa_map_icons.png",
-    skinImage = assetsUrl .. "sa_skins.png"
+    skinImage = assetsUrl .. "sa_skins.png",
+    mapImageDds = assetsUrl .. "sa_map.dds",
+    mapHDImageDds = assetsUrl .. "sa_map_hd.dds",
+    skinImageDds = assetsUrl .. "sa_skins.dds"
 }
 
 function updateBranchUrls()
@@ -145,6 +152,9 @@ function updateBranchUrls()
     Urls.mapHDImage = assetsUrl .. "sa_map_hd.png"
     Urls.mapIcons = assetsUrl .. "sa_map_icons.png"
     Urls.skinImage = assetsUrl .. "sa_skins.png"
+    Urls.mapImageDds = assetsUrl .. "sa_map.dds"
+    Urls.mapHDImageDds = assetsUrl .. "sa_map_hd.dds"
+    Urls.skinImageDds = assetsUrl .. "sa_skins.dds"
 end
 
 local function safeRequire(moduleName)
@@ -240,9 +250,9 @@ local dependencies = {
         }
     },
     {required = true, name = 'carbJsonConfig', var = 'cjc', localFile = "carbJsonConfig.lua"},
-    {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.1.0"},
+    {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.1.1"},
     {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.4"},
-    {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.1.7"},
+    {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.2.0"},
     {required = true, name = "akacross.functions", var = "extra_funcs", localFile = "akacross/functions.lua", version = "0.0.2"}, -- was missing from this manifest: fresh installs had nothing to download it and died at require()
     {required = false, name = "autobind.modules", 
         localFiles = {
@@ -340,6 +350,8 @@ local function checkAndDownloadDependencies(callback)
     if #missingFiles > 0 then
         downloadFiles(missingFiles, function(downloadResult)
             if downloadResult then
+                -- pre-module path: errors.lua (safeThread) is NOT loaded when
+                -- dependencies are missing — must stay lua_thread.create here
                 lua_thread.create(function()
                     wait(1000)
                     thisScript():reload()
@@ -1228,8 +1240,15 @@ updateTypeStyles = {
     checking = "info"
 }
 
+-- memoized: window title() closures call this every frame with static text
+local titleBarCache = {}
 titleBar = function(message)
-    return ("{%06x}%s{%06x} %s - %s"):format(clr_GREEN, getImGuiFontIcon("CANNABIS"), clr_WHITE, shortName:upper(), message)
+    local cached = titleBarCache[message]
+    if not cached then
+        cached = ("{%06x}%s{%06x} %s - %s"):format(clr_GREEN, getImGuiFontIcon("CANNABIS"), clr_WHITE, shortName:upper(), message)
+        titleBarCache[message] = cached
+    end
+    return cached
 end
 
 safeToCreateTextures = {
@@ -1342,7 +1361,17 @@ menu = {
         _targetFocus = new.bool(true)
     },
     VehicleStorage = {
-        title = function() 
+        -- title scans the vehicle table; cache it at 2 Hz instead of every
+        -- frame (UI plan Phase C)
+        titleCache = { stamp = -1, text = "" },
+        title = function()
+            local cache = menu.VehicleStorage.titleCache
+            local now = os.clock()
+            if now - cache.stamp <= 0.5 then
+                return cache.text
+            end
+            cache.stamp = now
+
             local vehicles = _str(CurrentPlayerInfo.name) ~= "" and VehicleStorage.Vehicles[_str(CurrentPlayerInfo.name)] or nil
             if vehicles then
                 local spawnedVehicles = 0
@@ -1352,11 +1381,11 @@ menu = {
                     end
                 end
 
-                local freeSlots = 20 - #vehicles
-                return ("%s - Vehicle Storage [%s/4] - (Slots Available: %s)"):format(shortName:upper(), spawnedVehicles, 20 - #vehicles) 
+                cache.text = ("%s - Vehicle Storage [%s/4] - (Slots Available: %s)"):format(shortName:upper(), spawnedVehicles, 20 - #vehicles)
             else
-                return ("%s - Vehicle Storage"):format(shortName:upper()) 
+                cache.text = ("%s - Vehicle Storage"):format(shortName:upper())
             end
+            return cache.text
         end,
         flags = menuDefaultOverlayFlags,
 		window = new.bool(false),
@@ -1488,7 +1517,7 @@ initFunctions = {
 colorEditor = new.bool(false)
 
 function setupRadio()
-    lua_thread.create(function()
+    safeThread("thread:entry:2", function()
         if isCharInAnyCar(ped) and not Settings.noRadio[0] then
             setRadioChannel(12)
             wait(1000)
@@ -1566,7 +1595,7 @@ function main()
     disableF1KeyAndDialog()
     setupRadio()
 
-    lua_thread.create(function()
+    safeThread("thread:entry:3", function()
         for index, func in ipairs(initFunctions) do
             local ok, result = safeCall("init:" .. index, func)
             if not ok then
@@ -1618,48 +1647,63 @@ function main()
         return
     end)
 
-    while true do wait(0)
-        displayRadar(not menu.MiniMap.window[0])
+    local function mainTick()
+        displayRadar(not FastMap.Enable[0])
 
         local ok, result = safeCall("main:listenToFunctions", listenToFunctions)
         if not ok then
             debugMessage("listenToFunctions error: " .. removeScriptPath(result), true, true)
         end
 
+        pumpTextureLoader()
         errors.update()
+    end
+
+    while true do wait(0)
+        safeCall("main:tick", mainTick)
     end
 end
 
 function onScriptTerminate(scr, quitGame)
 	if scr == script.this then
-        for k, tex in pairs(imguiTextures) do
-            if tex then
-                imgui.ReleaseTexture(tex)
-            end
-        end
-        print("Textures released.")
-
-        if downloads and downloads.uninitialize then
-            downloads:uninitialize()
-            downloads = nil
-            print("Downloads uninitialized.")
-        end
-
-        errors.shutdown()
-
-		for _, command in pairs(clientCommands) do
-			sampUnregisterChatCommand(command.cmd)
-            if command.alt then
-                for _, alt in ipairs(command.alt) do
-                    sampUnregisterChatCommand(alt)
+        -- each step individually protected: one failing step must not skip
+        -- config saving, and errors.shutdown goes LAST so anything captured
+        -- during teardown still gets persisted
+        safeCall("terminate:textures", function()
+            for k, tex in pairs(imguiTextures) do
+                if tex then
+                    imgui.ReleaseTexture(tex)
                 end
             end
-		end
-        print("Commands Unregistered.")
+            print("Textures released.")
+        end)
 
-        saveAllConfigs()
+        safeCall("terminate:downloads", function()
+            if downloads and downloads.uninitialize then
+                downloads:uninitialize()
+                downloads = nil
+                print("Downloads uninitialized.")
+            end
+        end)
 
-        print("Configs saved.")
+        safeCall("terminate:commands", function()
+            for _, command in pairs(clientCommands) do
+                sampUnregisterChatCommand(command.cmd)
+                if command.alt then
+                    for _, alt in ipairs(command.alt) do
+                        sampUnregisterChatCommand(alt)
+                    end
+                end
+            end
+            print("Commands Unregistered.")
+        end)
+
+        safeCall("terminate:configs", function()
+            saveAllConfigs()
+            print("Configs saved.")
+        end)
+
+        errors.shutdown()
 	end
 end
 
@@ -1986,7 +2030,9 @@ local bikeBindData = {
 
 local heavyWeapons = {[22] = true, [25] = true, [26] = true, [27] = true, [28] = true, [30] = true, [31] = true, [32] = true, [33] = true, [34] = true}
 
-function onD3DPresent()
+-- body split out so the moonloader-called global can run it protected: an
+-- unhandled error in onD3DPresent kills the whole script
+local function d3dPresentTick()
     if not isSampLoaded() or not isSampAvailable() or not isSampfuncsLoaded() then return end
 
     if isCharOnAnyBike(ped) and Keybinds.BikeBind.Toggle[0] then
@@ -2005,7 +2051,7 @@ function onD3DPresent()
                 if not bikeBindActive then
                     bikeBindActive = true
                     setGameKeyState(data.key, data.keyState1)
-                    lua_thread.create(function(ms, key, keyState)
+                    safeThread("thread:entry:4", function(ms, key, keyState)
                         wait(ms)
                         setGameKeyState(key, keyState)
                         bikeBindActive = false
@@ -2038,10 +2084,14 @@ function onD3DPresent()
     ::skipOnD3DPresent::
 end
 
+function onD3DPresent()
+    safeCall("callback:onD3DPresent", d3dPresentTick)
+end
+
 local function LOWORD(d) return bit.band(d, 0xFFFF) end
 local function HIWORD(d) return bit.band(bit.rshift(d, 16), 0xFFFF) end
 
-function onWindowMessage(msg, wparam, lparam)
+local function windowMessageTick(msg, wparam, lparam)
     if msg == wm.WM_MOUSEMOVE then
         local x = LOWORD(lparam)
         local y = HIWORD(lparam)
@@ -2113,6 +2163,10 @@ function onWindowMessage(msg, wparam, lparam)
     end
 end
 
+function onWindowMessage(msg, wparam, lparam)
+    safeCall("callback:onWindowMessage", windowMessageTick, msg, wparam, lparam)
+end
+
 function computeAtlasRect(a, id)
     local W, H = a.atlas_sizes[1][1], a.atlas_sizes[1][2]
     local cw, ch = a.cell_size[1], a.cell_size[2]
@@ -2132,6 +2186,7 @@ function getTextureRect(a, id)
     local page = (rec.atlas or 0) + 1
 
     local sizes = a.atlas_sizes[page]
+    if not sizes then return end -- id beyond the last atlas page (out-of-range skin id)
     local W, H = sizes[1], sizes[2]
     local u0, v0 = rec.x / W, rec.y / H
     local u1, v1 = (rec.x + rec.w) / W, (rec.y + rec.h) / H
@@ -2173,18 +2228,145 @@ imguiTextures = {
     mapIcons = nil
 }
 
-function waitAndLoadTexture(textureName)
-    lua_thread.create(function()
-        while not safeToCreateTextures[textureName][0] do wait(0) end
-        if imguiTextures[textureName] == nil and doesFileExist(Files[textureName]) then
-            local txd = imgui.CreateTextureFromFile(Files[textureName])
-            if txd then
-                imguiTextures[textureName] = txd
-            else
-                debugMessage("Failed to load " .. textureName .. " texture!", true, true)
+-- Async texture loader (asset plan Phase 0+1). A lanes worker reads the
+-- file bytes off the game thread (disk stalls live there); the main thread
+-- turns them into the D3D texture (that part MUST stay on the render
+-- thread); creations are staggered to at most ONE per main-loop tick so
+-- four PNG decodes can never stack into a single frame. Per-texture
+-- read/create timings are printed (Phase 0 data for the DDS decision).
+local textureLoader = {
+    queue = {},     -- name -> true: wanted, waiting on flag/file
+    reading = {},   -- name -> true: byte-read lane in flight
+    pending = {},   -- name -> {bytes, readMs}: ready to create
+    failed = {},    -- name -> true: gave up this session
+    linda = nil,
+    laneGen = nil
+}
+
+local function textureLoaderSyncRead(name, path)
+    local t0 = os.clock()
+    local file = io.open(path, "rb")
+    local bytes = file and file:read("*a")
+    if file then file:close() end
+    if bytes and #bytes > 0 then
+        textureLoader.pending[name] = { bytes = bytes, readMs = (os.clock() - t0) * 1000, sync = true }
+    else
+        textureLoader.failed[name] = true
+        print(string.format("[assets] %s: file read failed (sync)", name))
+    end
+end
+
+local function textureLoaderStartRead(name, path)
+    if textureLoader.laneGen == nil then
+        local ok, err = pcall(function()
+            -- the dep loop only injects required=true deps into _G and lanes
+            -- is required=false — require it directly (cached instance,
+            -- already configured by akacross.downloads at dependency time)
+            local lanesMod = require('lanes')
+            if lanesMod.configure then pcall(lanesMod.configure) end
+            textureLoader.linda = lanesMod.linda()
+            -- explicit package path/cpath ONLY (same pattern as downloads/
+            -- errors lanes): without it lanes tries to transfer MoonLoader's
+            -- package.preload C functions into the lane and fails with
+            -- "not found in destination transfer database"
+            textureLoader.laneGen = lanesMod.gen('*', {
+                package = {
+                    path = package.path,
+                    cpath = package.cpath,
+                },
+            },
+            function(linda, key, filePath)
+                local t0 = os.clock()
+                local file, openErr = io.open(filePath, "rb")
+                if not file then
+                    linda:send(key, { error = tostring(openErr) })
+                    return
+                end
+                local bytes = file:read("*a")
+                file:close()
+                if not bytes or #bytes == 0 then
+                    linda:send(key, { error = "empty file" })
+                    return
+                end
+                linda:send(key, { bytes = bytes, readMs = (os.clock() - t0) * 1000 })
+            end)
+        end)
+        if not ok then
+            textureLoader.laneGen = false -- lanes unavailable: fall back to sync reads
+            debugMessage("texture loader: lanes unavailable, sync fallback (" .. tostring(err) .. ")", false, true)
+        end
+    end
+
+    if textureLoader.laneGen then
+        local ok, err = pcall(textureLoader.laneGen, textureLoader.linda, "tex_" .. name, path)
+        if ok then
+            textureLoader.reading[name] = true
+            return
+        end
+        debugMessage("texture loader: lane start failed, sync fallback (" .. tostring(err) .. ")", false, true)
+    end
+
+    textureLoaderSyncRead(name, path)
+end
+
+function pumpTextureLoader()
+    local loader = textureLoader
+
+    for name in pairs(loader.queue) do
+        if imguiTextures[name] ~= nil or loader.failed[name] then
+            loader.queue[name] = nil
+        elseif not loader.reading[name] and not loader.pending[name]
+            and safeToCreateTextures[name][0] then
+            -- prefer the DXT-compressed variant: ~zero decode vs seconds
+            local ddsPath = Files[name .. "Dds"]
+            local path = (ddsPath and doesFileExist(ddsPath)) and ddsPath
+                or (doesFileExist(Files[name]) and Files[name] or nil)
+            if path then
+                textureLoaderStartRead(name, path)
             end
         end
-    end)
+    end
+
+    if loader.linda then
+        for name in pairs(loader.reading) do
+            local key, val = loader.linda:receive(0, "tex_" .. name)
+            if key and val then
+                loader.reading[name] = nil
+                if val.bytes then
+                    loader.pending[name] = { bytes = val.bytes, readMs = val.readMs or 0 }
+                else
+                    loader.failed[name] = true
+                    print(string.format("[assets] %s: read failed: %s", name, tostring(val.error)))
+                end
+            end
+        end
+    end
+
+    -- at most ONE texture creation per tick: this is the piece that must
+    -- run on the render thread, so it is the piece we ration
+    local name, data = next(loader.pending)
+    if not name then return end
+    loader.pending[name] = nil
+
+    local t0 = os.clock()
+    local tex = imgui.CreateTextureFromFileInMemory(data.bytes, #data.bytes)
+    local createMs = (os.clock() - t0) * 1000
+    if tex then
+        imguiTextures[name] = tex
+        print(string.format("[assets] %s: read %.0f ms (%s), create %.0f ms, %.0f KB",
+            name, data.readMs or 0, data.sync and "sync" or "worker", createMs, #data.bytes / 1024))
+    else
+        loader.failed[name] = true
+        print(string.format("[assets] %s: texture creation failed after %.0f ms", name, createMs))
+    end
+end
+
+-- Request a texture. Idempotent and cheap: renderers may call it every
+-- frame (skins/names menus and the HD map request on demand).
+function waitAndLoadTexture(textureName)
+    if imguiTextures[textureName] == nil and not textureLoader.failed[textureName] then
+        textureLoader.queue[textureName] = true
+    end
 end
 
 imgui.OnInitialize(function()
@@ -2212,9 +2394,11 @@ imgui.OnInitialize(function()
 
     apply_custom_style(Windows.colors.main)
 
-    for _, textureName in pairs({"skins", "map", "mapHD", "mapIcons"}) do
-        waitAndLoadTexture(textureName)
-    end
+    -- always wanted early: base map + icons (MiniMap is on by default).
+    -- mapHD is requested by fastmap when the HD toggle is on; the skins
+    -- atlas is requested by the skins/names menus on first open.
+    waitAndLoadTexture("map")
+    waitAndLoadTexture("mapIcons")
 end)
 
 noBackground = imgui.ImVec4(0, 0, 0, 0)
@@ -2677,10 +2861,62 @@ local renderFunctions = {
     MiniMap = {renderMenu = renderMap, parameters = {"MiniMap"}}
 }
 
+-- render labels precomputed: the dispatcher runs per window per frame and
+-- must not concat its safeCall component each time
+for name, rf in pairs(renderFunctions) do
+    rf.label = "render:" .. name
+end
+
+local wantedOverlayCache = { stamp = -1, sizeX = 0, sizeY = 0 }
+
+-- /ab perf: UI performance monitor (docs/UI_OPTIMIZATION_PLAN.md Phase A).
+-- windows[name] = EMA render ms; allocKB = EMA of Lua heap growth per frame
+-- (GC collections show up as drops and are ignored); everything is inert
+-- behind one boolean when disabled.
+perfStats = {
+    enabled = false,
+    windows = {},
+    frameMs = 0,
+    allocKB = 0,
+    fps = 0,
+    lastFrame = 0,
+    lastMem = 0
+}
+
+local perfOverlayPos = imgui.ImVec2(10, 220)
+local perfOverlayFlags = imgui.WindowFlags.NoDecoration + imgui.WindowFlags.AlwaysAutoResize
+    + imgui.WindowFlags.NoFocusOnAppearing + imgui.WindowFlags.NoNav + imgui.WindowFlags.NoSavedSettings
+local function renderPerfOverlay()
+    imgui.SetNextWindowPos(perfOverlayPos, imgui.Cond.FirstUseEver)
+    imgui.SetNextWindowBgAlpha(0.65)
+    if imgui.Begin("##ab_perf", nil, perfOverlayFlags) then
+        imgui.Text(string.format("UI %.2f ms | alloc %.1f KB/f | %.0f fps", perfStats.frameMs, perfStats.allocKB, perfStats.fps))
+        for name, ms in pairs(perfStats.windows) do
+            imgui.Text(string.format("  %s: %.2f ms", name, ms))
+        end
+    end
+    imgui.End()
+end
+
 sampCursorActive = new.bool(false)
 imgui.OnFrame(function() return true end,
 function(self)
     if not isSampLoaded() or not isSampAvailable() or not isSampfuncsLoaded() then return end
+
+    local perfT0
+    if perfStats.enabled then
+        perfT0 = os.clock()
+        local mem = collectgarbage("count")
+        local memDelta = mem - perfStats.lastMem
+        if memDelta >= 0 then
+            perfStats.allocKB = perfStats.allocKB * 0.95 + memDelta * 0.05
+        end
+        local frameDt = perfT0 - perfStats.lastFrame
+        if frameDt > 0 and frameDt < 1 then
+            perfStats.fps = perfStats.fps * 0.95 + (1 / frameDt) * 0.05
+        end
+        perfStats.lastFrame = perfT0
+    end
 
     if escapePressed[0] then
         for key, state in pairs(menuData.states) do
@@ -2822,24 +3058,31 @@ function(self)
                 imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, Wanted.Padding)
                 imgui.PushStyleVarVec2(imgui.StyleVar.WindowMinSize, windowMinSize)
 
-                local textLines = {}
-                if Wanted.List and #Wanted.List > 0 then
-                    for i, entry in ipairs(Wanted.List) do
-                        table.insert(textLines, formatWantedString(entry, Wanted.Ping[0], Wanted.Stars[0]))
+                -- rebuilt at 4 Hz instead of per frame (UI plan Phase C):
+                -- suspect lines + window measurement are the overlay's whole
+                -- per-frame cost; pings/counts changing 250 ms later is
+                -- imperceptible. The size lerp below still runs every frame.
+                local now = os.clock()
+                if now - wantedOverlayCache.stamp > 0.25 then
+                    wantedOverlayCache.stamp = now
+                    local textLines = {}
+                    if Wanted.List and #Wanted.List > 0 then
+                        for i, entry in ipairs(Wanted.List) do
+                            table.insert(textLines, formatWantedString(entry, Wanted.Ping[0], Wanted.Stars[0]))
+                        end
+                    else
+                        textLines[1] = "No current wanted suspects."
                     end
-                else
-                    textLines = {"No current wanted suspects."}
+                    wantedOverlayCache.sizeX, wantedOverlayCache.sizeY = imgui_funcs.calculateWindowSize(textLines, Wanted.Padding)
+                    renderFunctions.Wanted.parameters[1] = textLines
                 end
 
-                local sizeX, sizeY = imgui_funcs.calculateWindowSize(textLines, Wanted.Padding)
-                if menu.Wanted.size.x ~= sizeX then
-                    menu.Wanted.size.x = lerp(menu.Wanted.size.x, sizeX, 0.5)
+                if menu.Wanted.size.x ~= wantedOverlayCache.sizeX then
+                    menu.Wanted.size.x = lerp(menu.Wanted.size.x, wantedOverlayCache.sizeX, 0.5)
                 end
-                if menu.Wanted.size.y ~= sizeY then
-                    menu.Wanted.size.y = lerp(menu.Wanted.size.y, sizeY, 0.5)
+                if menu.Wanted.size.y ~= wantedOverlayCache.sizeY then
+                    menu.Wanted.size.y = lerp(menu.Wanted.size.y, wantedOverlayCache.sizeY, 0.5)
                 end
-
-                renderFunctions.Wanted.parameters = {textLines}
             else
                 if name == "FastMap" or name == "MiniMap" then
                     imgui.PushStyleColor(imgui.Col.WindowBg, noBackground)
@@ -2851,8 +3094,14 @@ function(self)
                 if not menu[name].overlay[0] then
                     customTitleBar(name, menu[name].title())
                 end
-                local renderMenu = renderFunctions[name].renderMenu
-                local ok, result = safeCall("render:" .. name, renderMenu, table.unpack(renderFunctions[name].parameters or {}))
+                local rf = renderFunctions[name]
+                local t0 = perfStats.enabled and os.clock() or nil
+                local ok, result = safeCall(rf.label, rf.renderMenu, table.unpack(rf.parameters))
+                if t0 then
+                    local ms = (os.clock() - t0) * 1000
+                    local prev = perfStats.windows[name]
+                    perfStats.windows[name] = prev and (prev * 0.9 + ms * 0.1) or ms
+                end
                 if not ok then
                     debugMessage(string.format("%s error: %s", name, removeScriptPath(result)), true, true)
                 end
@@ -2872,6 +3121,11 @@ function(self)
                 end
             end
         end
+    end
+    if perfStats.enabled and perfT0 then
+        perfStats.frameMs = perfStats.frameMs * 0.9 + (os.clock() - perfT0) * 1000 * 0.1
+        perfStats.lastMem = collectgarbage("count")
+        renderPerfOverlay()
     end
 end).HideCursor = true
 

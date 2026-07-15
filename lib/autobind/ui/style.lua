@@ -8,6 +8,7 @@
 local M = { _VERSION = '0.1.0' }
 
 local imgui = require('mimgui')
+local imgui_funcs = require('akacross.imgui_funcs') -- render path: avoid per-call global lookups
 local colors = require('akacross.colors')
 
 imguiRGBA = {}
@@ -201,13 +202,28 @@ function setupWindowDraggingAndSize(label)
     imgui.SetNextWindowSize(Menu.size, imgui.Cond.Always)
 end
 
+-- runs per (non-overlay) window per frame: ids memoized, the close icon is
+-- a constant (widgets loads before this module, so the icon resolves at
+-- load), and the child size reuses one scratch vector (UI plan Phase D)
+local titleBarIds = {}
+local titleChildSize = imgui.ImVec2(0, 30)
+local TITLEBAR_CLOSE_ICON = getImGuiFontIcon("WINDOW_CLOSE")
+
 function customTitleBar(label, title)
     local Menu = menu[label]
     if not Menu then return end
+
+    local childId = titleBarIds[label]
+    if not childId then
+        childId = "##titlebar_" .. label
+        titleBarIds[label] = childId
+    end
+
     imgui.SetCursorPos(titleMainPos)
     imgui.PushStyleColor(imgui.Col.ChildBg, Windows.colors.titleBar)
-    imgui.BeginChild("##titlebar_"..label, imgui.ImVec2(Menu.size.x - titleCloseBtnSize.x, 30), false)
-    
+    titleChildSize.x = Menu.size.x - titleCloseBtnSize.x
+    imgui.BeginChild(childId, titleChildSize, false)
+
     imgui.PushFont(fontData.medium.ptr)
     imgui.SetCursorPos(titleTextPos)
     imgui_funcs.TextColoredRGB(title)
@@ -217,8 +233,7 @@ function customTitleBar(label, title)
 
     imgui.SetCursorPosX(Menu.size.x - titleCloseBtnSize.x)
     imgui.SetCursorPosY(0)
-    local closeButton = string.format("%s", getImGuiFontIcon("WINDOW_CLOSE"))
-    if imgui_funcs.CustomButton(closeButton, Windows.colors.titleBar, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, titleCloseBtnSize) then
+    if imgui_funcs.CustomButton(TITLEBAR_CLOSE_ICON, Windows.colors.titleBar, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, titleCloseBtnSize) then
         Menu.window[0] = false
     end
     imgui.PopFont()

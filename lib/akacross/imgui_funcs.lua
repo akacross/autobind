@@ -1,5 +1,5 @@
 local imgui_funcs = {}
-imgui_funcs._VERSION = '0.1.7'
+imgui_funcs._VERSION = '0.2.0'
 imgui_funcs.__index = imgui_funcs
 
 local imgui = require("mimgui")
@@ -79,66 +79,136 @@ function imgui_funcs.calculateWindowSize(lines, padding)
     return maxWidth + padding.x * 2, totalHeight + padding.y * 2
 end
 
-function imgui_funcs.TextColoredRGB(text)
-    local style = imgui.GetStyle()
-    local colors = style.Colors
-    local col = imgui.Col
+-- ---- colored-text pipeline (hot path) -----------------------------------
+-- TextColoredRGB runs for every colored label and every tooltip, almost
+-- always with the SAME string as last frame. Parsing ({RRGGBB[AA]} tokens)
+-- is therefore cached per unique string (segment colors as ready ImVec4s;
+-- `false` = "use the style text color at draw time"), the chat display
+-- mode is read once per frame instead of per text segment, and plain
+-- strings take a token-free fast path.
 
-    local function designText(text__)
+local BLACK_OUTLINE = imgui.ImVec4(0, 0, 0, 1)
+local outlinePos = imgui.ImVec2(0, 0)
+
+local chatModeFrame, chatModeValue = -1, 0
+local function chatDisplayMode()
+    local frame = imgui.GetFrameCount()
+    if frame ~= chatModeFrame then
+        chatModeFrame = frame
+        chatModeValue = sampGetChatDisplayMode()
+    end
+    return chatModeValue
+end
+
+local function drawTextSegment(str, color)
+    if chatDisplayMode() == 2 then
         local pos = imgui.GetCursorPos()
-        if sampGetChatDisplayMode() == 2 then
-            for i = 1, 1 --[[Shadow degree]] do
-                imgui.SetCursorPos(imgui.ImVec2(pos.x + i, pos.y))
-                imgui.TextColored(imgui.ImVec4(0, 0, 0, 1), text__) -- shadow
-                imgui.SetCursorPos(imgui.ImVec2(pos.x - i, pos.y))
-                imgui.TextColored(imgui.ImVec4(0, 0, 0, 1), text__) -- shadow
-                imgui.SetCursorPos(imgui.ImVec2(pos.x, pos.y + i))
-                imgui.TextColored(imgui.ImVec4(0, 0, 0, 1), text__) -- shadow
-                imgui.SetCursorPos(imgui.ImVec2(pos.x, pos.y - i))
-                imgui.TextColored(imgui.ImVec4(0, 0, 0, 1), text__) -- shadow
-            end
-        end
+        outlinePos.x, outlinePos.y = pos.x + 1, pos.y
+        imgui.SetCursorPos(outlinePos)
+        imgui.TextColored(BLACK_OUTLINE, str)
+        outlinePos.x = pos.x - 1
+        imgui.SetCursorPos(outlinePos)
+        imgui.TextColored(BLACK_OUTLINE, str)
+        outlinePos.x, outlinePos.y = pos.x, pos.y + 1
+        imgui.SetCursorPos(outlinePos)
+        imgui.TextColored(BLACK_OUTLINE, str)
+        outlinePos.y = pos.y - 1
+        imgui.SetCursorPos(outlinePos)
+        imgui.TextColored(BLACK_OUTLINE, str)
         imgui.SetCursorPos(pos)
     end
+    imgui.TextColored(color, str)
+end
 
-    -- Ensure color codes are in the form of {RRGGBBAA}
-    text = text:gsub('{(%x%x%x%x%x%x)}', '{%1FF}')
+-- cache entry: { segments = {str1, color1, str2, color2, ...} (flat pairs),
+--               tail = string|nil, tailColor = ImVec4|false, visible = str }
+local textSegmentCache = {}
+local textSegmentCount = 0
 
-    local color = colors[col.Text]
+local function parseColoredText(text)
+    local cached = textSegmentCache[text]
+    if cached then return cached end
+
+    local norm = text:gsub('{(%x%x%x%x%x%x)}', '{%1FF}')
+    local segments = {}
+    local color = false
     local start = 1
-    local a, b = text:find('{........}', start)
-
+    local a, b = norm:find('{........}', 1)
     while a do
-        local t = text:sub(start, a - 1)
-        if #t > 0 then
-            designText(t)
-            imgui.TextColored(color, t)
-            imgui.SameLine(nil, 0)
+        local chunk = norm:sub(start, a - 1)
+        if #chunk > 0 then
+            segments[#segments + 1] = chunk
+            segments[#segments + 1] = color
         end
-
-        local clr = text:sub(a + 1, b - 1)
-        if clr:upper() == 'STANDART' then
-            color = colors[col.Text]
+        local token = norm:sub(a + 1, b - 1)
+        if token:upper() == 'STANDART' then
+            color = false
         else
-            clr = tonumber(clr, 16)
-            if clr then
-                local r = bit.band(bit.rshift(clr, 24), 0xFF)
-                local g = bit.band(bit.rshift(clr, 16), 0xFF)
-                local b = bit.band(bit.rshift(clr, 8), 0xFF)
-                local a = bit.band(clr, 0xFF)
-                color = imgui.ImVec4(r / 255, g / 255, b / 255, a / 255)
+            local value = tonumber(token, 16)
+            if value then
+                color = imgui.ImVec4(
+                    bit.band(bit.rshift(value, 24), 0xFF) / 255,
+                    bit.band(bit.rshift(value, 16), 0xFF) / 255,
+                    bit.band(bit.rshift(value, 8), 0xFF) / 255,
+                    bit.band(value, 0xFF) / 255
+                )
             end
         end
-
         start = b + 1
-        a, b = text:find('{........}', start)
+        a, b = norm:find('{........}', start)
     end
 
-    imgui.NewLine()
-    if #text >= start then
+    cached = {
+        segments = segments,
+        tail = (#norm >= start) and norm:sub(start) or nil,
+        tailColor = color,
+        visible = norm:gsub('{........}', '')
+    }
+
+    -- bounded: high-cardinality dynamic strings (countdowns in labels)
+    -- must not grow the cache forever
+    if textSegmentCount >= 512 then
+        textSegmentCache = {}
+        textSegmentCount = 0
+    end
+    textSegmentCache[text] = cached
+    textSegmentCount = textSegmentCount + 1
+    return cached
+end
+
+local function applyAlignment(align, visibleText)
+    if align and align ~= "left" then
+        local textWidth = imgui.CalcTextSize(visibleText).x
+        local availWidth = imgui.GetContentRegionAvail().x
+        if align == "center" then
+            imgui.SetCursorPosX(imgui.GetCursorPosX() + math.max((availWidth - textWidth) * 0.5, 0))
+        elseif align == "right" then
+            imgui.SetCursorPosX(imgui.GetCursorPosX() + math.max(availWidth - textWidth, 0))
+        end
+    end
+end
+
+function imgui_funcs.TextColoredRGB(text, align)
+    -- fast path: no color tokens at all
+    if not text:find('{', 1, true) then
+        applyAlignment(align, text)
+        drawTextSegment(text, imgui.GetStyle().Colors[imgui.Col.Text])
+        return
+    end
+
+    local parsed = parseColoredText(text)
+    applyAlignment(align, parsed.visible)
+
+    local styleColor = imgui.GetStyle().Colors[imgui.Col.Text]
+    local segments = parsed.segments
+    for i = 1, #segments, 2 do
+        drawTextSegment(segments[i], segments[i + 1] or styleColor)
         imgui.SameLine(nil, 0)
-        designText(text:sub(start))
-        imgui.TextColored(color, text:sub(start))
+    end
+    if parsed.tail then
+        drawTextSegment(parsed.tail, parsed.tailColor or styleColor)
+    else
+        imgui.NewLine()
     end
 end
 

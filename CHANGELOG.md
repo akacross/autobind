@@ -4,6 +4,150 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b23] — 2026-07-12 — UI perf batch 3 (Phase D) — **RELEASE**
+
+Promoted to main together with everything since b15 (crash-proofing,
+CJSON fix, async DDS asset loading, UI perf batches 1–3). update.json
+`lastversion` raised to 1.8.32b23: this is the new known-good baseline,
+older installs are flagged as outdated.
+
+### Changed
+- `customTitleBar` (per non-overlay window per frame): child ids memoized,
+  close icon resolved once at load, child size reuses one scratch ImVec2 —
+  removes a concat + ImVec2 + format per window per frame (style.lua).
+- `createFontMenuElement` (per HUD-element row per frame in the elements
+  tab): all 10 widget ids memoized per title, option tables hoisted to
+  file scope, single `_str` per row (was 2), small-int size labels
+  interned, and the two ColorEdit float[3] buffers are now per-row caches
+  that reconvert only when the stored color changes — removes 2 cdata
+  allocations + 2 color conversions per row per frame (widgets.lua).
+- style.lua localizes `imgui_funcs`.
+
+## [1.8.32b22] — 2026-07-12 (deployed to beta only) — UI perf batch 2 (Phase C)
+
+### Changed
+- Per-frame data rebuilds replaced with short-TTL caches (staleness ≤250 ms,
+  invisible; unlike dirty flags this cannot miss a mutation site):
+  - Skins window: family skin list (build+sort+concat+cdata copy) and
+    faction skin list rebuilt at 4 Hz instead of every frame (menus.lua).
+  - Guard tab faction badge line: 2 Hz.
+  - Wanted overlay: suspect lines + window measurement at 4 Hz (the size
+    lerp still animates per frame); parameters table reused.
+  - VehicleStorage window title (vehicle-table scan): 2 Hz.
+  - HUD elements: visibility + formatted text + measured width/height at
+    4 Hz (position is NOT cached — dragging stays live); removes
+    format+gsub+native-measure per element per frame from both
+    drawElements and dragElements.
+- `titleBar()` memoized — every window title ran a format per frame on
+  static text.
+
+## [1.8.32b21] — 2026-07-12 (deployed to beta only) — UI perf batch 1
+
+### Added
+- `/ab perf`: UI performance overlay — whole-frame ms, Lua allocation
+  KB/frame (EMA, GC drops ignored), fps, and per-window render cost
+  (measured around the dispatcher's renderMenu calls). Phase A of
+  docs/UI_OPTIMIZATION_PLAN.md; inert behind one boolean when off.
+
+### Changed
+- `TextColoredRGB` (imgui_funcs 0.2.0) rewritten — it runs for every
+  colored label and every tooltip: parsed segments (+ready ImVec4 colors)
+  are now cached per unique string (bounded, 512 entries), the chat
+  display mode is read once per frame instead of per text segment (native
+  call), plain strings take a token-free fast path, and the outline pass
+  (chat mode 2) reuses scratch vectors. Draw sequence verified against the
+  old behavior by an 8-case parity test (smoke_text.lua).
+- menus.lua / widgets.lua now resolve `imgui`/`imgui_funcs` as module
+  locals (they were global lookups on every call in the two biggest render
+  files); `getImGuiFontIcon` memoizes; render dispatcher labels
+  precomputed (no per-frame concat).
+
+### Fixed
+- Guard/Accept checkbox labels always displayed "Enabled": the condition
+  tested the cdata object (always truthy) instead of its value
+  (menus.lua:145,147).
+
+## [1.8.32b20] — 2026-07-12 (deployed to beta only) — asset loading Phase 2
+
+### Changed
+- **DDS assets**: sa_map / sa_map_hd (DXT1, 3072², 12 mips) and sa_skins
+  (DXT5, 12 mips) now ship on the assets repo; the texture loader prefers
+  `<name>Dds` files. D3DX loads DXT with ~zero decode (the PNGs measured
+  1530–1808 ms each) and the textures stay compressed in VRAM (~6 MB vs
+  ~36 MB per map). mapIcons stays PNG (56 ms; width not block-aligned).
+  mapHD was normalized 3076→3072 for a clean mip chain (UV-mapped, no
+  coordinate impact).
+- `checkImageFiles` accepts DDS-or-PNG per texture; `downloadImageFiles`
+  fetches the DDS variants (backfills existing installs via replace=false)
+  with automatic PNG fallback per failed file.
+- Fixed the reader lane failing with "package/preload/... not found in
+  destination transfer database": lanes.gen now passes explicit
+  package.path/cpath only (same pattern as the downloads/errors lanes)
+  instead of letting lanes copy MoonLoader's C preload registry.
+
+## [1.8.32b19] — 2026-07-12 (deployed to beta only)
+
+### Fixed
+- The texture reader lane never started: global `lanes` is only injected
+  for `required = true` dependencies and lanes is `required = false`, so
+  the loader's lane creation threw and every read silently used the sync
+  fallback. The loader now `require`s lanes directly.
+
+### Phase 0 results (from the b18 session log)
+- `mapIcons: read 0 ms, create 56 ms, 79 KB` / `mapHD: read 8 ms, create
+  1545 ms, 14512 KB` / `map: read 1 ms, create 1808 ms, 1999 KB` — the
+  create call (PNG decode) is >99% of the cost; reads are negligible.
+  Verdict: Phase 2 (pre-converted DDS) is decisively justified; the skins
+  atlas never loaded (on-demand working).
+
+## [1.8.32b18] — 2026-07-12 (deployed to beta only) — asset loading Phase 0+1
+
+### Changed
+- Textures (map, HD map, map icons, skins atlas) load through a new async
+  pipeline: a lanes worker reads the file bytes off the game thread, the
+  main loop creates AT MOST ONE texture per tick from memory
+  (`CreateTextureFromFileInMemory`), so four PNG decodes can no longer
+  stack into a single frame. Falls back to synchronous reads (still
+  staggered) if lanes is unavailable. Replaces the four busy-wait threads.
+- On-demand loading: `mapHD` is requested only while the HD toggle is on
+  (fastmap render), the skins atlas only on first Skins/Names menu open.
+  `waitAndLoadTexture(name)` is now an idempotent request that renderers
+  may call every frame.
+- Phase 0 instrumentation: every texture load prints
+  `[assets] <name>: read X ms (worker|sync), create Y ms, Z KB` — the
+  read-vs-decode split that decides Phase 2 (pre-converted DDS assets).
+
+## [1.8.32b17] — 2026-07-12 (deployed to beta only)
+
+### Fixed
+- "CJSON: Expected value but found T_END at character 1" exception logged
+  on first run: errors.lua handed `decodeJson` an empty string when the
+  config/pending files didn't exist yet (CJSON logs a moonloader exception
+  line even under pcall). Empty/blank input is filtered before decoding in
+  errors.lua and the downloads fetch path (`akacross/downloads.lua` 1.1.1).
+
+## [1.8.32b16] — 2026-07-12 (deployed to beta only; main stays b15)
+
+### Changed (crash-proofing pass)
+- **All 28 `lua_thread.create` sites converted to `safeThread`** (new in
+  errors.lua): an unhandled error inside a MoonLoader thread previously
+  terminated the entire script; now it's captured, logged, and reported
+  while the script keeps running. Drop-in compatible (arg forwarding,
+  thread handle return, `wait()` across the protection). The one
+  pre-module bootstrap thread (missing-deps reload) deliberately stays
+  raw — errors.lua isn't loaded yet on that path.
+- `onD3DPresent` and `onWindowMessage` bodies run protected (an error in
+  either killed the script per-frame / per-input-event); the `main` loop
+  tick likewise (previously `displayRadar` and the reporter pump were
+  outside any guard).
+- `onScriptTerminate` steps are individually protected — a failure
+  releasing textures or unregistering commands can no longer skip config
+  saving; the error-reporter flush runs last so teardown errors persist.
+
+### Fixed
+- `getTextureRect` crashed indexing a nil atlas page when given a skin id
+  beyond the last atlas page.
+
 ## [1.8.32b15] — 2026-07-12 (deployed to beta + main)
 
 ### Fixed

@@ -53,6 +53,7 @@ wired).
 | `safeCall(component, fn, ...)` → `ok, err` (global) | pcall-compatible; on error logs the full traceback locally, dedupes, and queues a remote report. Handlers are memoized per component — safe in per-frame paths. |
 | `captureError(err, ctx)` (global) | Manual capture; `ctx = {component, traceback, level}`. Never throws. |
 | `M.wrap(component, fn)` → fn | Wrapped function that passes through all return values; returns nothing on error. |
+| `safeThread(component, fn, ...)` → thread (global) | `lua_thread.create` with a protected body — an unhandled thread error otherwise terminates the whole script. Drop-in: forwards args, returns the handle, `wait()` works. Not available before errors.lua loads (the bootstrap reload thread stays raw). |
 | `M.wrapSampEvents()` | Wraps every installed `sampev.on*` handler; call once after all handlers are assigned. |
 | `M.update()` | Pump: drains worker results, sends one queued event per second. Called from the entry main loop. |
 | `M.shutdown()` | Persists unsent events, joins the HTTP lane (2s bound). |
