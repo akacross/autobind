@@ -4,6 +4,33 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b26] — 2026-07-16 — hotfix: lib install failed inside the download callback (Wine rename race)
+
+First real-world run of the b25 pin sync (author's rig, b23→b25 upgrade)
+installed core.lua but left fastmap.lua stale: the staged `.new` file was
+renamed **inside the `downloadUrlToFile` status-6 callback**, where the
+downloader can still hold the file handle — under Wine/Windows the rename
+of the bigger file failed, and the depsync marker was then written anyway,
+blocking retries.
+
+### Fixed
+- Pin-sync installs now happen OUTSIDE the download callbacks (deferred to
+  a thread that waits 500 ms after the last download, mirroring
+  updateScript's proven pattern).
+- New `installStagedFile` (entry, also passed to core via ctx
+  `installFile`): tries `os.rename`, falls back to a byte copy when the
+  rename is blocked. `updateScript`'s install phase uses it too.
+- depsync marker semantics corrected: the marker is written on install
+  SUCCESS (guards the repo-still-serves-old loop) or validation failure
+  (repo serves garbage) — an install FAILURE no longer writes a marker, so
+  it retries next launch instead of getting stuck.
+- Stale `.new` leftovers are cleared before each staged download.
+
+### Changed
+- core.lua and fastmap.lua `_VERSION` → 0.2.1, entry pins → 0.2.1: the pin
+  bump deliberately steps past the bad `0.2.0` depsync markers written by
+  b25, so affected installs (marker says 0.2.0) retry and self-heal.
+
 ## [1.8.32b25] — 2026-07-16 — dependency integrity: validated downloads, enforced lib pins, atomic updates
 
 Closes the two long-standing installer holes (404-poison, stale libs on

@@ -11,7 +11,7 @@
 
 local ffi = require('ffi')
 
-local M = { _VERSION = '0.2.0' }
+local M = { _VERSION = '0.2.1' }
 
 -- MiniMap rotate-with-camera state, set per frame by renderMap and read by
 -- the coordinate/render helpers below. Module-owned; not visible outside.

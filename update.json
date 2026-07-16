@@ -1,9 +1,9 @@
 {
-    "version": "1.8.32b25",
+    "version": "1.8.32b26",
     "lastversion": "1.8.32b23",
     "updatedBy": "akacross",
     "date": "07/16/26",
-    "time": "12:33",
+    "time": "16:01",
     "commitURL": "https://gitlab.com/akacross/autobind/-/commits/beta/",
     "files": [
         "autobind/capture.lua",

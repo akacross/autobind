@@ -1,6 +1,13 @@
 {
     "entries": [
         {
+            "version": "1.8.32b26",
+            "date": "07/16/26",
+            "changes": [
+                "Fixed: the new library self-update could fail to install a downloaded file (and then stop retrying) - installs are now retried safely and fall back to a copy when the file can't be moved"
+            ]
+        },
+        {
             "version": "1.8.32b25",
             "date": "07/16/26",
             "changes": [

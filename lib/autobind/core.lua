@@ -10,12 +10,12 @@
     so existing call sites keep working; mirrored on the module table.
 ]]
 
-local M = { _VERSION = '0.2.0' }
+local M = { _VERSION = '0.2.1' }
 
 -- entry-script context, injected once via M.setup
 local Paths, Files, Urls
 local scriptPath, scriptVersion, shortName, workingDir
-local updateFiles, validateFile
+local updateFiles, validateFile, installFile
 
 function M.setup(ctx)
     Paths, Files, Urls = ctx.Paths, ctx.Files, ctx.Urls
@@ -23,6 +23,7 @@ function M.setup(ctx)
     shortName, workingDir = ctx.shortName, ctx.workingDir
     updateFiles = ctx.updateFiles or {}   -- lib-relative paths of self-owned code (fallback file set for updates)
     validateFile = ctx.validateFile       -- 404-poison/parse validator from the entry bootstrap
+    installFile = ctx.installFile         -- staged-file installer with copy fallback (Wine rename quirk)
     M.Paths, M.Files, M.Urls = ctx.Paths, ctx.Files, ctx.Urls
     M.scriptPath = ctx.scriptPath
     M.scriptName = ctx.scriptName
@@ -411,12 +412,17 @@ function updateScript()
 
             -- Phase 2: install libs/modules first, entry last (commit point)
             for _, entry in ipairs(downloadList) do
-                os.remove(entry.target)
-                local okMove = os.rename(entry.path, entry.target)
+                local okMove
+                if installFile then
+                    okMove = installFile(entry.path, entry.target)
+                else
+                    os.remove(entry.target)
+                    okMove = os.rename(entry.path, entry.target)
+                end
                 if not okMove then
-                    -- near-impossible (same-dir rename of unlocked .lua);
-                    -- stop before the entry swap so the running version
-                    -- stays the installed one, and log what got through
+                    -- installFile already fell back to a byte copy; if even
+                    -- that failed, stop before the entry swap so the running
+                    -- version stays the installed one, and log the point
                     discardStaging()
                     logToFile(string.format("Update aborted mid-install: could not install %s — entry NOT swapped, rerun the update", entry.target), "error")
                     formattedAddChatMessage("Update could not be installed completely! Please run the update again.")

@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b25")
+script_version("1.8.32b26")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -310,6 +310,31 @@ local function validateDownloadedFile(path)
     return true
 end
 
+-- Install a staged download over its target. os.rename fails under
+-- Wine/Windows while ANY handle is still attached to either file (seen
+-- 2026-07-16: the downloader's handle on a just-finished .new); fall back
+-- to a byte copy, which only needs write access to the target.
+local function installStagedFile(staging, target)
+    os.remove(target)
+    if os.rename(staging, target) then
+        return true
+    end
+    local src = io.open(staging, "rb")
+    if not src then
+        return false, "cannot read staged file"
+    end
+    local content = src:read("*a")
+    src:close()
+    local dst, openErr = io.open(target, "wb")
+    if not dst then
+        return false, "cannot write target: " .. tostring(openErr)
+    end
+    dst:write(content)
+    dst:close()
+    os.remove(staging)
+    return true
+end
+
 local function downloadFiles(fileTable, onCompleteCallback)
     local downloadsInProgress = 0
     local downloadsStarted = false
@@ -457,7 +482,8 @@ core.setup({
     scriptUrl = scriptUrl, shortName = shortName, workingDir = workingDir,
     getBranchFile = getBranchFile, setBranch = setBranch,
     getBranchUrl = function(branch) return getBranchUrl(scriptUrl, branch) end,
-    updateFiles = updateFiles, validateFile = validateDownloadedFile
+    updateFiles = updateFiles, validateFile = validateDownloadedFile,
+    installFile = installStagedFile
 })
 local utils = require('autobind.utils')
 utils.init(core)
@@ -521,8 +547,10 @@ end
 -- module's _VERSION and its pin here whenever the entry starts relying on
 -- new behavior in it.
 for _, pin in ipairs({
-    {name = "core",    mod = core,    file = "autobind/core.lua",    required = "0.2.0"},
-    {name = "fastmap", mod = fastmap, file = "autobind/fastmap.lua", required = "0.2.0"},
+    -- 0.2.1 pins deliberately step past the 0.2.0 depsync markers left by
+    -- the b25 in-callback-rename bug, so affected installs retry
+    {name = "core",    mod = core,    file = "autobind/core.lua",    required = "0.2.1"},
+    {name = "fastmap", mod = fastmap, file = "autobind/fastmap.lua", required = "0.2.1"},
 }) do
     local installedVersion = (pin.mod and pin.mod._VERSION) or "0.0.0"
     if compareVersions(installedVersion, pin.required) == -1 then
@@ -578,39 +606,54 @@ do
         if dirty then writeDepsync(depsync) end
     else
         local pending = #toFetch
-        local installedCount = 0
+        local results = {}
         local function onOneDone()
             pending = pending - 1
             if pending > 0 then return end
-            writeDepsync(depsync)
-            if installedCount > 0 then
-                print(("Updated %d outdated librar%s — reloading to apply."):format(installedCount, installedCount == 1 and "y" or "ies"))
-                safeThread("thread:entry:depsync", function()
-                    wait(1000)
+            -- install OUTSIDE the download callbacks: when status 6 fires
+            -- the downloader can still hold the .new handle, which makes
+            -- os.rename fail under Wine/Windows (bit fastmap.lua on
+            -- 2026-07-16 — the bigger file lost the race, core.lua won it)
+            safeThread("thread:entry:depsync", function()
+                wait(500)
+                local installedCount = 0
+                for _, res in ipairs(results) do
+                    if res.valid then
+                        local okInstall, installErr = installStagedFile(res.staging, res.target)
+                        if okInstall then
+                            installedCount = installedCount + 1
+                            -- marker guards the served-version-still-old loop;
+                            -- cleared next launch once the pin is satisfied
+                            depsync[res.lib.file] = res.lib.required
+                        else
+                            -- deliberately NO marker: an install failure
+                            -- should retry next launch, not get stuck
+                            print(("Could not install the %s update (%s) — will retry next launch."):format(res.lib.name, tostring(installErr)))
+                        end
+                    else
+                        os.remove(res.staging)
+                        depsync[res.lib.file] = res.lib.required -- repo serves garbage; skip until the pin moves
+                        print(("Downloaded %s update failed validation (%s) — keeping the current version."):format(res.lib.name, res.why))
+                    end
+                end
+                writeDepsync(depsync)
+                if installedCount > 0 then
+                    print(("Updated %d outdated librar%s — reloading to apply."):format(installedCount, installedCount == 1 and "y" or "ies"))
+                    wait(500)
                     thisScript():reload()
-                end)
-            end
+                end
+            end)
         end
 
         for _, lib in ipairs(toFetch) do
             local target = Paths.libraries .. lib.file:gsub("/", "\\")
             local staging = target .. ".new"
+            os.remove(staging) -- clear a leftover from an earlier failed attempt
             print(("Lib %s is outdated (%s < %s), downloading update..."):format(lib.name, lib.installed, lib.required))
             downloadUrlToFile(Urls.libraries .. lib.file, staging, function(id, status)
                 if status ~= 6 then return end
-                depsync[lib.file] = lib.required -- one attempt per pinned version
                 local okFile, why = validateDownloadedFile(staging)
-                if okFile then
-                    os.remove(target)
-                    if os.rename(staging, target) then
-                        installedCount = installedCount + 1
-                    else
-                        print(("Could not install the %s update (rename failed) — it will be re-fetched as a missing file next launch."):format(lib.name))
-                    end
-                else
-                    os.remove(staging)
-                    print(("Downloaded %s update failed validation (%s) — keeping the current version."):format(lib.name, why))
-                end
+                table.insert(results, {lib = lib, staging = staging, target = target, valid = okFile, why = why})
                 onOneDone()
             end)
         end
