@@ -1,6 +1,22 @@
 {
     "entries": [
         {
+            "version": "1.8.32b25",
+            "date": "07/16/26",
+            "changes": [
+                "Downloads are now validated before install - a missing file on the server can no longer corrupt your installation with an error page saved as code",
+                "Outdated bundled libraries now update themselves on existing installations (previously only fresh installs received library fixes)",
+                "Script updates now install the whole release as one set - the script and its libraries can no longer end up on mismatched versions"
+            ]
+        },
+        {
+            "version": "1.8.32b24",
+            "date": "07/16/26",
+            "changes": [
+                "Internal cleanup (1 of a series): the FastMap/MiniMap module no longer shares its functions through the global namespace - no visible changes, this hardens the script against conflicts with other scripts and slightly speeds up map rendering"
+            ]
+        },
+        {
             "version": "1.8.32b23",
             "date": "07/12/26",
             "changes": [

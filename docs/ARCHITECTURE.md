@@ -70,8 +70,10 @@ construction (`factionData` reads `Faction.activeFactions`) or using
 
 - **Transitional globals**: moved functions are still defined as globals so
   historical call sites keep working; each module mirrors its public surface
-  onto the returned `M` table. The long-term plan is to de-globalize module
-  by module.
+  onto the returned `M` table. These are being de-globalized module by
+  module. Done so far: **fastmap** (b24) — everything module-local, entry
+  uses `fastmap.renderMap` / `fastmap.fastmapIconSizesUpdate`; the MiniMap
+  rotation state is module-owned.
 - **Injection**: entry-file locals a module needs (`Paths`, `Files`, `Urls`,
   script identity, `getBranchFile`, `setBranch`) flow through
   `core.setup(ctx)` once, then `module.init(core)`.
@@ -91,6 +93,23 @@ construction (`factionData` reads `Faction.activeFactions`) or using
   `dependencies` table (`autobind.modules` entry) so fresh installs download
   them. Any new module must be added there **and pushed to the GitLab branch
   together with the entry**.
+- **Download integrity (b25)**: every downloaded file passes
+  `validateDownloadedFile` (non-empty, not an HTML/404 error page, `.lua`
+  must parse) before it is trusted; invalid downloads are deleted, never
+  installed. The bootstrap will not reload-loop against a broken repo.
+- **Version pins (b25)**: the `version` fields on akacross libs in
+  `dependencies` are enforced at load — a stale lib is redownloaded
+  (staged + validated) and the script reloads once.
+  `config/autobind/depsync.json` records the last attempted pin per file
+  to prevent loops when the repo is behind. **When you change an akacross
+  lib, bump its `_VERSION` AND the pin in `dependencies` — that pair is
+  the depends contract that pushes the fix to existing installs.**
+- **Atomic updates (b25)**: `core.updateScript` upgrades the release as one
+  set — new entry + the release manifest's `files` list (update.json,
+  lib-relative paths; falls back to the entry's own module+akacross set).
+  Everything stages to `.new`, everything validates before anything
+  installs, entry swap last = commit point. The script version is the
+  master version of the whole file set.
 
 ## Verification workflow
 

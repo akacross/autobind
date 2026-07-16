@@ -10,16 +10,19 @@
     so existing call sites keep working; mirrored on the module table.
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.2.0' }
 
 -- entry-script context, injected once via M.setup
 local Paths, Files, Urls
 local scriptPath, scriptVersion, shortName, workingDir
+local updateFiles, validateFile
 
 function M.setup(ctx)
     Paths, Files, Urls = ctx.Paths, ctx.Files, ctx.Urls
     scriptPath, scriptVersion = ctx.scriptPath, ctx.scriptVersion
     shortName, workingDir = ctx.shortName, ctx.workingDir
+    updateFiles = ctx.updateFiles or {}   -- lib-relative paths of self-owned code (fallback file set for updates)
+    validateFile = ctx.validateFile       -- 404-poison/parse validator from the entry bootstrap
     M.Paths, M.Files, M.Urls = ctx.Paths, ctx.Files, ctx.Urls
     M.scriptPath = ctx.scriptPath
     M.scriptName = ctx.scriptName
@@ -334,59 +337,100 @@ function updateCheck(callback)
     end
 end
 
+-- Staged, validated, all-or-nothing update of the WHOLE release set — the
+-- entry plus every module/lib file the release ships. The file list comes
+-- from the release manifest (update.json `files`, lib-relative paths) so a
+-- new version can add files this entry doesn't know about; without it the
+-- entry's own module+akacross set (ctx.updateFiles) is used. Everything
+-- downloads to staging (.new), everything validates BEFORE anything
+-- installs, and the entry swap happens LAST as the commit point — a failed
+-- or 404-poisoned download leaves the current install untouched, and a new
+-- entry can never land next to stale modules.
 function updateScript()
     Settings.updateInProgress[0] = true
     copy(Settings.lastVersion, scriptVersion)
 
-    downloadFilesFromURL({{url = Urls.script, path = Files.script, replace = true}}, true, function(success)
-        if success then
-            safeThread("thread:core:1", function()
-                formattedAddChatMessage("Update downloaded successfully! Validating correct version before you can reload.")
+    local manifest = currentContent or {}
+    local fileList = type(manifest.files) == "table" and manifest.files or updateFiles
 
-                wait(1000)
+    local downloadList = {}
+    for _, relPath in ipairs(fileList) do
+        -- manifest data is remote input: allow only plain lib-relative paths
+        if type(relPath) == "string" and not relPath:find("%.%.") and not relPath:find("^[\\/]") then
+            local target = Paths.libraries .. relPath:gsub("/", "\\")
+            local folder = target:match("^(.*)[\\/].+$")
+            if folder then createDirectory(folder) end
+            table.insert(downloadList, {url = Urls.libraries .. relPath, path = target .. ".new", replace = true, target = target})
+        end
+    end
+    -- entry last: its swap is the commit point of the whole update
+    table.insert(downloadList, {url = Urls.script, path = Files.script, replace = true, target = scriptPath})
 
-                local okRemove, resultRemove = pcall(os.remove, scriptPath)
-                if not okRemove then
-                    logToFile("Error removing file: " .. resultRemove, "error")
-                    return
-                end
+    local function discardStaging()
+        for _, entry in ipairs(downloadList) do
+            os.remove(entry.path)
+        end
+    end
 
-                local okMove, resultMove = os.rename(Files.script, scriptPath)
-                if not okMove then
-                    logToFile("Error moving file: " .. resultMove, "error")
-                    return
-                end
-
-                wait(1000)
-
-                -- io.open returns (file, err), not (ok, result): the old code
-                -- indexed nil on SUCCESS and crashed the update thread here
-                local file, openErr = io.open(scriptPath, "r")
-                if not file then
-                    logToFile("Error opening file: " .. tostring(openErr), "error")
-                    return
-                end
-
-                local content = file:read("*a")
-                file:close()
-
-                if content then
-                    if autoReboot_Script[0] then
-                        script.load(workingDir .. "\\AutoReboot.lua")
-                    end
-
-                    if currentContent and content:find(currentContent.version) then
-                        formattedAddChatMessage(string.format("Update has been validated! Please type '/%s reload' to finish the update.", shortName))
-                    else
-                        formattedAddChatMessage("Update was not validated! Please try again later.")
-                    end
-                end
-                return
-            end)
-        else
+    downloadFilesFromURL(downloadList, true, function(success)
+        if not success then
+            discardStaging()
             formattedAddChatMessage("Update download failed! Please try again later.")
             Settings.updateInProgress[0] = false
+            return
         end
+
+        safeThread("thread:core:1", function()
+            formattedAddChatMessage(string.format("Update downloaded (%d files). Validating before install...", #downloadList))
+
+            wait(1000)
+
+            -- Phase 1: validate the ENTIRE set before touching the install
+            for _, entry in ipairs(downloadList) do
+                local okFile, why = true, nil
+                if validateFile then
+                    okFile, why = validateFile(entry.path)
+                end
+                if okFile and entry.target == scriptPath then
+                    -- the new entry must also carry the advertised version
+                    local file = io.open(entry.path, "r")
+                    local content = file and file:read("*a")
+                    if file then file:close() end
+                    if not (content and manifest.version and content:find(manifest.version, 1, true)) then
+                        okFile, why = false, "version mismatch"
+                    end
+                end
+                if not okFile then
+                    discardStaging()
+                    logToFile(string.format("Update aborted: %s failed validation (%s)", entry.target, tostring(why)), "error")
+                    formattedAddChatMessage("Update failed validation — nothing was changed. Please try again later.")
+                    Settings.updateInProgress[0] = false
+                    return
+                end
+            end
+
+            -- Phase 2: install libs/modules first, entry last (commit point)
+            for _, entry in ipairs(downloadList) do
+                os.remove(entry.target)
+                local okMove = os.rename(entry.path, entry.target)
+                if not okMove then
+                    -- near-impossible (same-dir rename of unlocked .lua);
+                    -- stop before the entry swap so the running version
+                    -- stays the installed one, and log what got through
+                    discardStaging()
+                    logToFile(string.format("Update aborted mid-install: could not install %s — entry NOT swapped, rerun the update", entry.target), "error")
+                    formattedAddChatMessage("Update could not be installed completely! Please run the update again.")
+                    Settings.updateInProgress[0] = false
+                    return
+                end
+            end
+
+            if autoReboot_Script[0] then
+                script.load(workingDir .. "\\AutoReboot.lua")
+            end
+
+            formattedAddChatMessage(string.format("Update has been validated! Please type '/%s reload' to finish the update.", shortName))
+        end)
     end)
 end
 

@@ -4,6 +4,78 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b25] — 2026-07-16 — dependency integrity: validated downloads, enforced lib pins, atomic updates
+
+Closes the two long-standing installer holes (404-poison, stale libs on
+existing installs) and adds a pacman-style "package" update so the entry
+and its modules/libs always move as one set.
+
+### Added
+- **Download validation everywhere** (`validateDownloadedFile`, entry):
+  every downloaded file must be non-empty, not an HTML/plain-text error
+  page, and `.lua` files must parse before being trusted. The bootstrap
+  deletes invalid downloads (they stay "missing") and skips the reload
+  with a clear per-file report instead of poisoning the install or
+  reload-looping against a 404.
+- **Version-pin enforcement** (entry dep loop): the `version` fields on
+  the akacross libs in `dependencies` are now enforced, not just printed.
+  A lib older than its pin is staged to `.new`, validated, installed, and
+  the script reloads once to apply. `config/autobind/depsync.json`
+  remembers the required version last attempted per file, so a repo that
+  still serves the old lib can't cause a download/reload loop; the marker
+  clears once the pin is satisfied. Lib fixes now reach EXISTING installs,
+  not just fresh ones.
+- **update.json `files` field** (optional, lib-relative paths): the
+  release manifest can now list every module/lib file the release ships.
+- **Module pins** (entry): core.lua (0.2.0) and fastmap.lua (0.2.0) are
+  pinned like the akacross libs, so installs upgraded by a pre-b25
+  updateScript (which replaces only the entry) self-heal their stale
+  modules on first launch. Bump a module's `_VERSION` + its pin whenever
+  the entry starts relying on new behavior in it.
+
+### Changed
+- **`updateScript` (core) is now a staged, validated, all-or-nothing set
+  update**: it downloads the new entry PLUS the manifest's `files` list
+  (fallback: the entry's own autobind-modules + akacross set) to `.new`
+  staging, validates everything (parse + entry version match) before
+  installing anything, installs libs/modules first and swaps the entry
+  LAST as the commit point. A failed or poisoned download leaves the
+  current install untouched, and a new entry can never land next to stale
+  modules — the script version is the master version of the whole set.
+  Manifest paths are sanitized (no absolute/`..` escapes).
+
+### Verified
+- Validator smoke: 11 cases (GitLab/GitHub 404 bodies, empty, truncated
+  lua, JSON error body, binary ttf/dll pass-through, missing file).
+- updateScript smoke against real core.lua: 20 checks across 6 scenarios
+  (happy path, poisoned lib abort, entry version mismatch, fallback file
+  list, transport failure, hostile manifest paths).
+- Entry/core parse, GSET audits (no new globals), full-chain require smoke.
+
+## [1.8.32b24] — 2026-07-16 — de-globalization 1 of N: fastmap
+
+First slice of the de-globalization pass (transitional globals →
+module-scoped functions, one module per session; keybinds→vest last).
+
+### Changed
+- `lib/autobind/fastmap.lua` no longer defines ANY globals: all 26
+  functions are module-local, and the MiniMap rotation state
+  (`currentMapRotationEnabled`/`CenterX`/`CenterY`) is module-owned
+  (the entry's init lines for it are gone). The entry reaches the public
+  surface via the existing `fastmap` require binding:
+  `fastmap.renderMap` (renderFunctions table) and
+  `fastmap.fastmapIconSizesUpdate` (startup sizing + FastMap open hook).
+  Internal calls are now local/upvalue lookups instead of `_G` reads on
+  the per-frame map render path.
+
+### Verified
+- Bytecode GSET audit of fastmap.lua: zero globals defined.
+- Bytecode GGET/GSET scan of the entry + all 16 modules: zero remaining
+  bare references to the 29 converted names.
+- Forward audit (module reads of entry locals): clean.
+- Full-chain require smoke (all modules, entry order, plain luajit):
+  passes; asserts none of the old names leak back into `_G`.
+
 ## [1.8.32b23] — 2026-07-12 — UI perf batch 3 (Phase D) — **RELEASE**
 
 **Measured results (2026-07-15):** minimap-only, unconnected: 300–400 fps

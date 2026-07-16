@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b23")
+script_version("1.8.32b25")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -284,12 +284,46 @@ if getMoonloaderVersion() >= 27 then
     end
 end
 
-local function downloadFiles(table, onCompleteCallback)
+-- 404-poison guard: a raw-URL 404 returns an HTML error page that the
+-- downloader happily saves as .lua, and the next require() then bricks the
+-- install. Every downloaded file must pass this BEFORE being trusted:
+-- non-empty, not an error page, and .lua files must actually parse.
+local function validateDownloadedFile(path)
+    local file = io.open(path, "rb")
+    if not file then
+        return false, "unreadable"
+    end
+    local head = file:read(256) or ""
+    file:close()
+    if #head == 0 then
+        return false, "empty file"
+    end
+    if head:find("^%s*<") or head:find("^%s*404") then
+        return false, "error page (404?)"
+    end
+    if path:lower():find("%.lua$") then
+        local chunk, parseErr = loadfile(path)
+        if not chunk then
+            return false, "Lua parse: " .. tostring(parseErr)
+        end
+    end
+    return true
+end
+
+local function downloadFiles(fileTable, onCompleteCallback)
     local downloadsInProgress = 0
     local downloadsStarted = false
     local callbackCalled = false
+    local invalidFiles = {}
 
-    for _, file in ipairs(table) do
+    local function finishIfDone()
+        if downloadsInProgress == 0 and onCompleteCallback and not callbackCalled then
+            callbackCalled = true
+            onCompleteCallback(downloadsStarted and #invalidFiles == 0, invalidFiles)
+        end
+    end
+
+    for _, file in ipairs(fileTable) do
         local folderPath = file.path:match("^(.*)[\\/].+$")
         if folderPath and #folderPath > 0 then
             createDirectory(folderPath)
@@ -299,19 +333,21 @@ local function downloadFiles(table, onCompleteCallback)
         downloadsStarted = true
         downloadUrlToFile(file.url, file.path, function(id, status, p1, p2)
             if status == 6 then
+                -- delete a poisoned download so it can't be require()d later;
+                -- the file stays missing and the next launch retries it
+                local okFile, why = validateDownloadedFile(file.path)
+                if not okFile then
+                    os.remove(file.path)
+                    table.insert(invalidFiles, {url = file.url, path = file.path, reason = why})
+                end
                 downloadsInProgress = downloadsInProgress - 1
-            end
-
-            if downloadsInProgress == 0 and onCompleteCallback and not callbackCalled then
-                callbackCalled = true
-                onCompleteCallback(downloadsStarted)
+                finishIfDone()
             end
         end)
     end
 
-    if not downloadsStarted and onCompleteCallback and not callbackCalled then
-        callbackCalled = true
-        onCompleteCallback(downloadsStarted)
+    if not downloadsStarted then
+        finishIfDone()
     end
 end
 
@@ -348,7 +384,7 @@ local function checkAndDownloadDependencies(callback)
 
     print("Missing dependencies: " .. #missingFiles)
     if #missingFiles > 0 then
-        downloadFiles(missingFiles, function(downloadResult)
+        downloadFiles(missingFiles, function(downloadResult, invalidFiles)
             if downloadResult then
                 -- pre-module path: errors.lua (safeThread) is NOT loaded when
                 -- dependencies are missing — must stay lua_thread.create here
@@ -356,6 +392,15 @@ local function checkAndDownloadDependencies(callback)
                     wait(1000)
                     thisScript():reload()
                 end)
+            elseif invalidFiles and #invalidFiles > 0 then
+                -- validation failures: the bad files were deleted (still
+                -- missing). Deliberately NOT reloading — that would loop
+                -- against a repo that keeps serving 404s.
+                print("Some downloads failed validation and were discarded:")
+                for _, file in ipairs(invalidFiles) do
+                    print(("  %s -> %s"):format(file.url, file.reason))
+                end
+                print("The server may be missing these files. Please try again later or report this.")
             else
                 print("Download failed. Please check your internet connection and try again.")
             end
@@ -386,22 +431,39 @@ local okScript, resultScript = pcall(checkAndDownloadDependencies, function()
 statusMessages = {success = {}, failed = {}}
 
 -- Modules split out of this file live in lib/autobind/ and load into this
--- same Lua state (their functions stay global for now). utils must load
--- before the dependency loop below: it provides compareVersions and
+-- same Lua state (most functions stay global transitionally; fastmap is
+-- fully module-scoped — use fastmap.*). utils must load before the
+-- dependency loop below: it provides compareVersions and
 -- removeScriptPath, which the loop's version checks and error paths use.
+-- Self-owned code that ships with every release (autobind modules +
+-- akacross libs). updateScript re-downloads this whole set together with
+-- the entry so a new entry can never run against stale modules — the
+-- script version acts as the master version of the set. The release
+-- manifest (update.json `files`) overrides this list when present, which
+-- also covers files a NEW version adds that this entry doesn't know about.
+local updateFiles = {}
+for _, dep in ipairs(dependencies) do
+    if dep.name == "autobind.modules" or dep.name:find("^akacross%.") then
+        for _, depFile in ipairs(dep.localFiles or {dep.localFile}) do
+            table.insert(updateFiles, depFile)
+        end
+    end
+end
+
 local core = require('autobind.core')
 core.setup({
     Paths = Paths, Files = Files, Urls = Urls,
     scriptPath = scriptPath, scriptName = scriptName, scriptVersion = scriptVersion,
     scriptUrl = scriptUrl, shortName = shortName, workingDir = workingDir,
     getBranchFile = getBranchFile, setBranch = setBranch,
-    getBranchUrl = function(branch) return getBranchUrl(scriptUrl, branch) end
+    getBranchUrl = function(branch) return getBranchUrl(scriptUrl, branch) end,
+    updateFiles = updateFiles, validateFile = validateDownloadedFile
 })
 local utils = require('autobind.utils')
 utils.init(core)
 local errors = require('autobind.errors') -- provides safeCall/captureError globals; logs to logs/autobind/errors-*.log and optionally reports to a Sentry-compatible API (config/autobind/errors.json)
 errors.init(core)
-local fastmap = require('autobind.fastmap')
+local fastmap = require('autobind.fastmap') -- de-globalized: all access via fastmap.* (renderMap, fastmapIconSizesUpdate)
 require('autobind.wanted') -- not bound to a local: the entry has a global `wanted` state table it must not shadow
 require('autobind.keybinds')
 require('autobind.commands').init(core)
@@ -415,6 +477,7 @@ require('autobind.ui.menus').init(core)
 require('autobind.features')          -- owns dialogIds + sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText
 require('autobind.chat').init(core)   -- owns clrRGBA + sampev.onServerMessage (single slots; do not redefine here)
 
+local staleLibs, satisfiedLibs = {}, {}
 for _, dep in ipairs(dependencies) do
     if dep.required then
         local ok, mod = safeRequire(dep.name)
@@ -430,13 +493,14 @@ for _, dep in ipairs(dependencies) do
                 end
             end
 
-            if dep.version then
-                print("Version check for " .. depName .. " (" .. mod._VERSION .. ") ".. versionTypes[compareVersions(mod._VERSION, dep.version)])
-                if compareVersions(mod._VERSION, dep.version) == -1 then
-                    --I want to test downloading libs and see if we can clear the old one without a reload
-                    --if not we will have to reload the script for new versions of my libs.
-                    --I will have to test this.
-                    --For now I will just skip the version check.
+            if dep.version and dep.localFile then
+                local installedVersion = mod._VERSION or "0.0.0"
+                local cmp = compareVersions(installedVersion, dep.version)
+                print("Version check for " .. depName .. " (" .. installedVersion .. ") " .. versionTypes[cmp])
+                if cmp == -1 then
+                    table.insert(staleLibs, {name = depName, file = dep.localFile, installed = installedVersion, required = dep.version})
+                else
+                    table.insert(satisfiedLibs, dep.localFile)
                 end
             end
         else
@@ -448,6 +512,109 @@ end
 print("Loaded modules: " .. table.concat(statusMessages.success, ", "))
 if #statusMessages.failed > 0 then
     print("Failed to load modules: " .. table.concat(statusMessages.failed, ", "))
+end
+
+-- Module pins: autobind's own modules are versioned as a set by the script
+-- version, but a pre-b25 updateScript (single-file) leaves them stale when
+-- it installs a newer entry. Pinning the modules this entry depends on lets
+-- the same staged-redownload machinery below heal such installs. Bump a
+-- module's _VERSION and its pin here whenever the entry starts relying on
+-- new behavior in it.
+for _, pin in ipairs({
+    {name = "core",    mod = core,    file = "autobind/core.lua",    required = "0.2.0"},
+    {name = "fastmap", mod = fastmap, file = "autobind/fastmap.lua", required = "0.2.0"},
+}) do
+    local installedVersion = (pin.mod and pin.mod._VERSION) or "0.0.0"
+    if compareVersions(installedVersion, pin.required) == -1 then
+        table.insert(staleLibs, {name = pin.name, file = pin.file, installed = installedVersion, required = pin.required})
+    else
+        table.insert(satisfiedLibs, pin.file)
+    end
+end
+
+-- Version-pin enforcement (the depends contract): a required lib older than
+-- its pin in `dependencies` is redownloaded — staged to .new, validated,
+-- installed — and the script reloads ONCE to pick it up. depsync.json
+-- records the required version last attempted per file, so a repo that
+-- still serves the old lib cannot cause a download/reload loop; the record
+-- clears itself once the pin is satisfied.
+do
+    local depsyncFile = Paths.settings .. "depsync.json"
+    local function readDepsync()
+        local file = io.open(depsyncFile, "r")
+        if not file then return {} end
+        local content = file:read("*a")
+        file:close()
+        if not content or content:find("^%s*$") then return {} end
+        local okDecode, data = pcall(decodeJson, content)
+        return (okDecode and type(data) == "table") and data or {}
+    end
+    local function writeDepsync(data)
+        local file = io.open(depsyncFile, "w")
+        if not file then return end
+        file:write(encodeJson(data))
+        file:close()
+    end
+
+    local depsync = readDepsync()
+    local dirty = false
+    for _, libFile in ipairs(satisfiedLibs) do
+        if depsync[libFile] ~= nil then
+            depsync[libFile] = nil
+            dirty = true
+        end
+    end
+
+    local toFetch = {}
+    for _, lib in ipairs(staleLibs) do
+        if depsync[lib.file] == lib.required then
+            print(("Lib %s is still %s (need %s) after a previous redownload — the repo may not carry it yet, skipping."):format(lib.name, lib.installed, lib.required))
+        else
+            table.insert(toFetch, lib)
+        end
+    end
+
+    if #toFetch == 0 then
+        if dirty then writeDepsync(depsync) end
+    else
+        local pending = #toFetch
+        local installedCount = 0
+        local function onOneDone()
+            pending = pending - 1
+            if pending > 0 then return end
+            writeDepsync(depsync)
+            if installedCount > 0 then
+                print(("Updated %d outdated librar%s — reloading to apply."):format(installedCount, installedCount == 1 and "y" or "ies"))
+                safeThread("thread:entry:depsync", function()
+                    wait(1000)
+                    thisScript():reload()
+                end)
+            end
+        end
+
+        for _, lib in ipairs(toFetch) do
+            local target = Paths.libraries .. lib.file:gsub("/", "\\")
+            local staging = target .. ".new"
+            print(("Lib %s is outdated (%s < %s), downloading update..."):format(lib.name, lib.installed, lib.required))
+            downloadUrlToFile(Urls.libraries .. lib.file, staging, function(id, status)
+                if status ~= 6 then return end
+                depsync[lib.file] = lib.required -- one attempt per pinned version
+                local okFile, why = validateDownloadedFile(staging)
+                if okFile then
+                    os.remove(target)
+                    if os.rename(staging, target) then
+                        installedCount = installedCount + 1
+                    else
+                        print(("Could not install the %s update (rename failed) — it will be re-fetched as a missing file next launch."):format(lib.name))
+                    end
+                else
+                    os.remove(staging)
+                    print(("Downloaded %s update failed validation (%s) — keeping the current version."):format(lib.name, why))
+                end
+                onOneDone()
+            end)
+        end
+    end
 end
 
 script_dependencies(table.unpack(statusMessages.success))
@@ -2610,8 +2777,8 @@ customMapData = {
     }
 }
 
-fastmapIconSizesUpdate("FastMap")
-fastmapIconSizesUpdate("MiniMap")
+fastmap.fastmapIconSizesUpdate("FastMap")
+fastmap.fastmapIconSizesUpdate("MiniMap")
 
 ignoreMapIcons = {
     {x = 1099.5510253906, y = 1601.4969482422},
@@ -2630,9 +2797,6 @@ lastMouseX = new.float(0)
 lastMouseY = new.float(0)
 baseSize = new.int(256)
 fastmapOceanOffsets = imgui.ImVec4(0.5833333333333334, 0.9166666666666666, 0.6666666666666666, 1.0)
-
-currentMapRotationEnabled = false
-currentMapRotationCenterX, currentMapRotationCenterY = nil, nil
 
 atmBtnSize = imgui.ImVec2(90, 34)
 atmBtnSpacing = new.float(15)
@@ -2857,8 +3021,8 @@ local renderFunctions = {
     ATM = {renderMenu = renderATM, parameters = {}},
     VehicleStorage = {renderMenu = renderVStorageMenu, parameters = {}},
     Wanted = {renderMenu = renderWantedMenu, parameters = {}},
-    FastMap = {renderMenu = renderMap, parameters = {"FastMap"}},
-    MiniMap = {renderMenu = renderMap, parameters = {"MiniMap"}}
+    FastMap = {renderMenu = fastmap.renderMap, parameters = {"FastMap"}},
+    MiniMap = {renderMenu = fastmap.renderMap, parameters = {"MiniMap"}}
 }
 
 -- render labels precomputed: the dispatcher runs per window per frame and
@@ -2969,7 +3133,7 @@ function(self)
                 end
 
                 if key == "FastMap" then
-                    fastmapIconSizesUpdate("FastMap")
+                    fastmap.fastmapIconSizesUpdate("FastMap")
                     refreshGangZonePool()
                 end
             end

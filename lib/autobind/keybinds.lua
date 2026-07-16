@@ -264,6 +264,10 @@ function createKeybinds()
             goto skipKeybinds
         end
 
+        if not value.Toggle[0] then
+            goto skipKeybinds
+        end
+
         if keycheck(value) and #value.Keys > 0 and #value.Types > 0 then
             if checkChatDialogScoreboardConsolePause(true, true, true, true, true) then
                 if not timers.Binds.last[key] or (currentTime - timers.Binds.last[key]) >= timers.Binds.timer then
