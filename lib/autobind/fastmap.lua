@@ -895,7 +895,7 @@ local function fastmapPlayers(drawList, scrollX, scrollY, windowPos, name)
         if capturedIds[id] or not data.active then
             goto continue
         end
-        local playerColor = sampGetPlayerColor(id)
+        local playerColor = safeGetPlayerColor(id)
         renderPlayer(drawList, scrollX, scrollY, windowPos, name, data.x, data.y, data.z, playerColor)
         ::continue::
     end

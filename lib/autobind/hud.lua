@@ -86,7 +86,7 @@ local elements = {
         textFunc = function()
             local okId, playerId = sampGetPlayerIdByCharHandle(ped)
             if not okId then return "" end
-            local playerColor = colors.changeAlpha(sampGetPlayerColor(playerId), 0)
+            local playerColor = colors.changeAlpha(safeGetPlayerColor(playerId), 0)
             local badges = factions.badges[playerColor] or extraBadges[playerColor]
             return badges and string.format("{%06x}%s", playerColor, badges) or ""
         end,

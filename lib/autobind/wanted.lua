@@ -11,13 +11,14 @@
     `lockers`, UI color arrays) still lives in autobind.lua as globals.
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.1.1' }
 
 function formatWantedString(entry, usePing, useStars)
     if entry.charges > 0 then
-        -- entry.id can be nil once a suspect disconnects; the zero-charge
-        -- branch below already defends the same way
-        local pingInfo = usePing and string.format(" (Ping: %d):", entry.demo and entry.ping or (entry.id and sampGetPlayerPing(entry.id) or 0)) or ""
+        -- entry.id is nil for unstreamed/disconnected suspects (never -1
+        -- now); isValidPlayerId gates the native so a bad id can't reach
+        -- the SA-MP pool (the HQ-dispatch crash class)
+        local pingInfo = usePing and string.format(" (Ping: %d):", entry.demo and entry.ping or (isValidPlayerId(entry.id) and sampGetPlayerPing(entry.id) or 0)) or ""
         local chargeColor = entry.charges == 6 and Wanted.MostWantedColor or clr_LIGHTGREY
         local chargeInfo = useStars and
             string.rep(getImGuiFontIcon("STAR"), entry.charges) or
@@ -138,7 +139,7 @@ function updateWantedList(updateId, updateType, playerName, playerId, playerChar
         table.insert(Wanted.List, newEntry)
         
         table.sort(Wanted.List, function(a, b)
-            return a.id > b.id
+            return (a.id or -1) > (b.id or -1)
         end)
     end
 end
@@ -159,12 +160,15 @@ function checkWantedList(updateType, playerName, playerId)
                 if entry.active and not entry.markedDeactivated then
                     entry = resetEntry(entry, currentTime)
 
-                    local playerColor = sampGetPlayerColor(entry.id)
+                    -- safeGetPlayerColor returns a default for a nil/invalid
+                    -- id, so it never matches clr_ORANGE — unstreamed
+                    -- suspects simply aren't flagged processed here
+                    local playerColor = safeGetPlayerColor(entry.id)
                     if playerColor == clr_ORANGE then
                         entry.processed = true
                     end
 
-                    if not sampIsPlayerConnected(entry.id) then
+                    if not isValidPlayerId(entry.id) then
                         entry.disconnected = true
                     end
 

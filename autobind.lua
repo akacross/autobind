@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b28")
+script_version("1.8.32b31")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -486,6 +486,9 @@ function main()
 
     while not isSampAvailable() do wait(100) end
 
+    local defaultFont = Files.trebucbd
+    assert(doesFileExist(defaultFont), string.format('[%s] Font "%s" doesn\'t exist!', shortName:upper(), defaultFont))
+
     if #missingFiles > 0 then
         local missingFileText = #missingFiles == 1 and "file" or "files"
         sampAddChatMessage(("[%s] {FFFFFF}Some dependencies are missing, downloading now... (Missing: %d %s)"):format(shortName:upper(), #missingFiles, missingFileText), 0xBA4747) -- #BA4747
@@ -580,7 +583,8 @@ require('autobind.keybinds')
 require('autobind.commands').init(core)
 require('autobind.capture')
 require('autobind.vest')
-require('autobind.lockers').init(core)
+local lockersM = require('autobind.lockers') -- NOT `lockers`: that's the entry's runtime state table (shadowing hazard)
+lockersM.init(core)
 require('autobind.hud')
 require('autobind.ui.widgets') -- before ui.style: pivotTypes there uses getImGuiFontIcon at load
 require('autobind.ui.style')
@@ -651,6 +655,9 @@ for _, pin in ipairs({
     -- the b25 in-callback-rename bug, so affected installs retry
     {name = "core",    mod = core,    file = "autobind/core.lua",    required = "0.2.1"},
     {name = "fastmap", mod = fastmap, file = "autobind/fastmap.lua", required = "0.2.3"},
+    -- pinned for the b30 crash fix: guarantees the safe player-id helpers
+    -- reach installs even if only the entry updated (see CRASH_ANALYSIS.md)
+    {name = "utils",   mod = utils,   file = "autobind/utils.lua",   required = "0.2.0"},
 }) do
     local installedVersion = (pin.mod and pin.mod._VERSION) or "0.0.0"
     if compareVersions(installedVersion, pin.required) == -1 then
@@ -2124,7 +2131,7 @@ function sampev.onShowDialog(id, style, title, button1, button2, text)
         end
     end
     
-    local okBM, handledBM = safeCall("dialog:BlackMarket", handleLockerDialog, id, title, lockers.BlackMarket, {
+    local okBM, handledBM = safeCall("dialog:BlackMarket", lockersM.handleLockerDialog, id, title, lockers.BlackMarket, {
         mainWords = {{"Black Market"}}
     })
     if not okBM then
@@ -2135,7 +2142,7 @@ function sampev.onShowDialog(id, style, title, button1, button2, text)
         return handledBM
     end
 
-    local okFL, handledFL = safeCall("dialog:FactionLocker", handleLockerDialog, id, title, lockers.FactionLocker, {
+    local okFL, handledFL = safeCall("dialog:FactionLocker", lockersM.handleLockerDialog, id, title, lockers.FactionLocker, {
         mainWords = {{"LSPD", "FBI", "ARES"}, {"Equipment", "Weapons"}},
         intermediateWords = {{"LSPD", "FBI", "ARES"}, {"Menu"}},
         intermediateMenuIndex = 1
@@ -2688,12 +2695,12 @@ imgui.OnInitialize(function()
     imgui.GetIO().IniFilename = nil
 
     local defaultFont = Files.trebucbd
+    assert(doesFileExist(defaultFont), string.format('[%s] Font "%s" doesn\'t exist!', shortName:upper(), defaultFont))
     if doesFileExist(Files.samsungSans) then
         debugMessage("Font Samsung Sans found, using it as default font.", true, true)
         defaultFont = Files.samsungSans
     else
         debugMessage("Font Samsung Sans not found, using default font.", true, true)
-        assert(doesFileExist(defaultFont), string.format('[%s] Font "%s" doesn\'t exist!', shortName:upper(), defaultFont))
     end
 
     for _, font in pairs(fontData) do
@@ -3113,7 +3120,7 @@ topMenuButtons = {
         id = 3,
         icon = getImGuiFontIcon("SHOPPING_CART") .. " Lockers",
         tooltip = "Open Lockers",
-        render = function() renderLockers() end,
+        render = function() lockersM.renderLockers() end,
         padding = topMenuButtonsPadding
     },
     {

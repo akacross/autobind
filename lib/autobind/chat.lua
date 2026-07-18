@@ -16,8 +16,9 @@
 
 local sampev = require('samp.events')
 local colors = require('akacross.colors')
+local lockersM = require('autobind.lockers') -- cached (entry loads it earlier); NOT `lockers` — that's the entry's state table
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.1.1' }
 
 -- injected from autobind.lua via M.init (values come from core.setup)
 local shortName
@@ -132,9 +133,9 @@ local messageHandlersHRP = {
         pattern = "%*%* Radio %((%-?%d+) kHz%) %*%* (.-): (.+)",
         color = clrRGBA["PUBLICRADIO_COLOR"],
         action = function(freq, playerName, message)
-            local playerId = sampGetPlayerIdByNickname(playerName:gsub("%s+", "_"))
+            local playerId = resolvePlayerId(playerName:gsub("%s+", "_"))
             if playerId then
-                local playerColor = sampGetPlayerColor(playerId)
+                local playerColor = safeGetPlayerColor(playerId)
                 return {clrRGBA["PUBLICRADIO_COLOR"], string.format("** %s Radio ** {%06x}%s (%d){%06x}: %s", _str(Settings.mode), colors.changeAlpha(playerColor, 0), playerName, playerId, clr_PUBLICRADIO_COLOR, message)}
             end
         end
@@ -329,7 +330,9 @@ local messageHandlersHRP = {
 
             -- Format and return the modified radio chat message
             if playerName then
-                local playerId = sampGetPlayerIdByNickname(playerName:gsub("%s+", "_"))
+                -- id is only formatted (%d), never passed to a native here;
+                -- -1 fallback preserves the prior display for unstreamed
+                local playerId = resolvePlayerId(playerName:gsub("%s+", "_")) or -1
                 local divOrRank = skipDiv and rank or string.format("%s %s", div, rank)
                 return {
                     clrRGBA["TEAM_FBI_COLOR"],
@@ -823,9 +826,11 @@ local messageHandlersHRP = {
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(nickname, location)
             local cleanLocation = location:match("^%s*(.-)%s*$") or ""
-            local playerId = sampGetPlayerIdByNickname(nickname:gsub("%s+", "_"))
-            local playerColor = sampGetPlayerColor(playerId)
-            if playerId and cleanLocation then
+            -- resolvePlayerId → nil when the requester isn't streamed (the
+            -- HQ-dispatch case); safeGetPlayerColor never touches a bad id
+            local playerId = resolvePlayerId(nickname:gsub("%s+", "_"))
+            local playerColor = safeGetPlayerColor(playerId)
+            if playerId then
                 local _, localPlayerId = sampGetPlayerIdByCharHandle(ped)
                 if localPlayerId == playerId then
                     backup.enable[0] = true
@@ -834,8 +839,11 @@ local messageHandlersHRP = {
                     backup.playerId[0] = playerId
                     copy(backup.location, location, sizeof(backup.location))
                 end
-                return {clrRGBA["WHITE"], string.format("{%06x}%s (%d) {%06x}is requesting immediate backup %s.", colors.changeAlpha(playerColor, 0), nickname, playerId, clr_GREY, (cleanLocation == "" and "out of the map or no location was provided" or string.format("at {%06x}%s", clr_YELLOW, cleanLocation)))}
             end
+            -- always render the line (streamed or not); only show the id
+            -- when known
+            local idText = playerId and string.format(" (%d)", playerId) or ""
+            return {clrRGBA["WHITE"], string.format("{%06x}%s%s {%06x}is requesting immediate backup %s.", colors.changeAlpha(playerColor, 0), nickname, idText, clr_GREY, (cleanLocation == "" and "out of the map or no location was provided" or string.format("at {%06x}%s", clr_YELLOW, cleanLocation)))}
         end
     },
     {
@@ -861,7 +869,7 @@ local messageHandlersHRP = {
         pattern = "^(.+) is requesting help at (.+).$",
         color = clrRGBA["YELLOW"],
         action = function(nickname, location)
-            local playerId = sampGetPlayerIdByNickname(nickname:gsub("%s+", "_"))
+            local playerId = resolvePlayerId(nickname:gsub("%s+", "_"))
             if playerId and location then
                 local _, localPlayerId = sampGetPlayerIdByCharHandle(ped)
                 if localPlayerId == playerId then
@@ -1108,7 +1116,7 @@ local messageHandlersHRP = {
                     if not farmer.farming[0] then
                         farmer.farming[0] = true
                     end
-                    createFarmerDialog()
+                    lockersM.createFarmerDialog()
                     while isCharInAnyCar(ped) do
                         local vehid = storeCarCharIsInNoSave(ped)
                         if getCarSpeed(vehid) > 0.1 then
@@ -1197,17 +1205,20 @@ local messageHandlersHRP = {
         pattern = "^HQ:%s*Suspect:%s*%{%x+%}(.-)%{%x+%}%s*-%s*Crime:%s*%{%x+%}(.-)$",
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(suspect, crime)
-            local suspectId = sampGetPlayerIdByNickname(suspect:gsub(" ", "_"))
+            -- nil (not -1) for unstreamed APB subjects: the id is stored as
+            -- entry.id and later read by sampGetPlayerColor in wanted.lua —
+            -- feeding -1 there is report 3's crash. -1 kept only for display.
+            local suspectId = resolvePlayerId(suspect:gsub(" ", "_"))
             updateWantedList("charged", "add", suspect, suspectId, 1)
 
             if factionChargeReporter then
                 if Faction.hideChargeReporter[0] then
                     local reporter = factionChargeReporter
-                    local reporterId = sampGetPlayerIdByNickname(reporter:gsub(" ", "_"))
+                    local reporterId = resolvePlayerId(reporter:gsub(" ", "_"))
                     factionChargeReporter = nil
                     return {
-                        clrRGBA["TEAM_BLUE_COLOR"], 
-                        string.format("HQ: %s (%d) has charged %s (%d) with {%06x}'%s'", reporter, reporterId, suspect, suspectId, clr_WHITE, crime)
+                        clrRGBA["TEAM_BLUE_COLOR"],
+                        string.format("HQ: %s (%d) has charged %s (%d) with {%06x}'%s'", reporter, reporterId or -1, suspect, suspectId or -1, clr_WHITE, crime)
                     }
                 end
             end
@@ -1219,7 +1230,7 @@ local messageHandlersHRP = {
         color = clrRGBA["DEPTRADIO"],
         action = function(name, charges)
             charges = tonumber(charges)
-            local id = sampGetPlayerIdByNickname(name:gsub(" ", "_"))
+            local id = resolvePlayerId(name:gsub(" ", "_"))
             updateWantedList("returned", "set", name, id, charges)
         end
     },
@@ -1228,7 +1239,7 @@ local messageHandlersHRP = {
         pattern = "^HQ:%s*(.-)%s*has been reported for a robbery on a%s*(.-)%s*in%s*(.-)%.$",
         color = clrRGBA["DEPTRADIO"],
         action = function(name, store, location)
-            local id = sampGetPlayerIdByNickname(name:gsub(" ", "_"))
+            local id = resolvePlayerId(name:gsub(" ", "_"))
             updateWantedList("robbery", "add", name, id, 1)
         end
     },
@@ -1248,17 +1259,17 @@ local messageHandlersHRP = {
         pattern = "^HQ:%s*(.-)%s*has been processed, was arrested%.$",
         color = clrRGBA["ARRESTED"],
         action = function(suspect)
-            local suspectId = sampGetPlayerIdByNickname(suspect:gsub(" ", "_"))
+            local suspectId = resolvePlayerId(suspect:gsub(" ", "_"))
             checkWantedList("processed", suspect, nil)
 
             if factionArrestReporter then
                 if Faction.hideArrestReporter[0] then
                     local reporter = factionArrestReporter
-                    local reporterId = sampGetPlayerIdByNickname(reporter:gsub(" ", "_"))
+                    local reporterId = resolvePlayerId(reporter:gsub(" ", "_"))
                     factionArrestReporter = nil
                     return {
-                        clrRGBA["TEAM_BLUE_COLOR"], 
-                        string.format("HQ: %s (%d) has arrested %s (%d).", reporter, reporterId, suspect, suspectId)
+                        clrRGBA["TEAM_BLUE_COLOR"],
+                        string.format("HQ: %s (%d) has arrested %s (%d).", reporter, reporterId or -1, suspect, suspectId or -1)
                     }
                 end
             end

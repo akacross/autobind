@@ -4,6 +4,95 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b31] — 2026-07-18 — fix: dialog-response handler crash (nil listitem/input)
+
+The error tracker caught a recurring crash on the VehicleStorage dialog
+(`sampSendDialogResponse` at raknet.lua:603/604): autobind called it with
+`nil` for `listitem` and/or `input`. SF.lua writes `listitem` as an Int16
+(nil fails sol overload resolution) and takes `#input` (nil errors), so the
+whole dialog handler died — the earlier 07-16 report was the same root
+cause on the `#input` line, this one on the Int16 line.
+
+### Fixed
+- All four autobind `sampSendDialogResponse` call sites
+  (features.lua ×2, lockers.lua ×2) pass the SA-MP defaults `listitem = -1`
+  and `input = ""` for non-list / no-text responses instead of `nil`;
+  `locker.currentKey` is guarded (`or -1`).
+- **SF.lua raknet.lua** (defensive keystone) — `sampSendDialogResponse`
+  now defaults `listitem or -1` / `input or ""`, making the call
+  crash-proof for any caller. (4th autobind SF.lua patch — clobbered by an
+  SF update, reapply; the others: player.lua RefInputBox +
+  sampIsPlayerConnected bounds guard, input.lua RefInputBox.)
+
+### Verified
+- Parse + full-chain smoke; static scan shows no `sampSendDialogResponse`
+  call passing `nil`.
+
+## [1.8.32b30] — 2026-07-16 — fix: HQ/dispatch client crash (invalid player id → SAMP pool OOB)
+
+Root-caused and fixed the deterministic client crash on faction/HQ
+dispatch broadcasts ("… requesting immediate backup at …", "HQ: Suspect:
+…") documented in docs/CRASH_ANALYSIS.md.
+
+### Root cause
+`sampGetPlayerIdByNickname` returns `-1` for a player who isn't streamed —
+and dispatch/HQ lines name exactly those players. `-1` is truthy in Lua,
+so `if playerId then` guards passed it through to `sampGetPlayerColor(-1)`,
+which made SF.lua index the SA-MP player pool at `[-1]`, read a garbage
+pointer, and `__thiscall` it → the null-`this` access violation
+(`lua51.dll+0x4C713`). Regular chat names the *streamed speaker* (valid
+id), so only dispatch/HQ lines crashed — matching all three reports.
+
+### Fixed — defense in depth
+- **utils.lua** (`_VERSION` 0.2.0) — one validated chokepoint:
+  `isValidPlayerId` (range check BEFORE `sampIsPlayerConnected`, so the OOB
+  read can't happen), `resolvePlayerId` (normalizes `-1` → nil so
+  `if id then` works), `safeGetPlayerColor` (default for invalid ids,
+  never passes a bad id to the native).
+- **chat.lua** — every dispatch/radio/APB handler now resolves nicknames
+  via `resolvePlayerId` and colours via `safeGetPlayerColor`; unstreamed
+  subjects render without a valid id instead of crashing; APB/robbery/
+  arrest store nil (not `-1`) into the wanted list.
+- **wanted.lua** (`_VERSION` 0.1.1) — the report-3 path: `sampGetPlayerColor`/
+  `sampIsPlayerConnected`/`sampGetPlayerPing` on `entry.id` are all guarded
+  now; nil-safe wanted-list sort.
+- **hud.lua / fastmap.lua** — remaining colour sites routed through
+  `safeGetPlayerColor` for uniformity.
+- **SF.lua** (player.lua, Layer 2 keystone) — `sampIsPlayerConnected` now
+  bounds-checks the id before `playerpool():IsConnected`, structurally
+  neutralizing the `[-1]` OOB read for every caller. This is a bundled-lib
+  patch (clobbered by an SF.lua update, like the existing two) — the
+  utils/chat/wanted guards are what ship to existing installs via update.
+
+### Verified
+- Player-id smoke (15 checks): the native is never reached with an
+  out-of-range id (stub throws on `< 0` / `>= 1004` to prove it);
+  `resolvePlayerId(-1) == nil`; colour native called only for valid ids.
+- Static scan: no unguarded `sampGetPlayerColor`/`sampGetPlayerPing`
+  remain. Entry/module parse + full-chain smoke pass.
+
+## [1.8.32b29] — 2026-07-16 — de-globalization 2 of N: lockers
+
+Second slice of the de-globalization pass (fastmap was b24).
+
+### Changed
+- `lib/autobind/lockers.lua` (`_VERSION` 0.2.0) no longer defines ANY
+  globals: all 14 functions are module-local (one forward declaration:
+  `renderLockers` → `createLockerMenu`). Consumers go through the module
+  table, bound as **`lockersM`** everywhere — never `lockers`, which is
+  the entry's runtime state table (shadowing hazard):
+  entry (`handleLockerDialog` ×2, `renderLockers`), keybinds
+  (`handleLocker`), features (`createFarmerDialog`,
+  `resetLockerProcessing`), chat (`createFarmerDialog`).
+- keybinds now requires lockers at load (slightly earlier than the
+  entry's own require — safe: lockers has no eager global reads; the
+  entry still runs `.init(core)` afterwards).
+
+### Verified
+- lockers GSET audit: zero globals. Codebase-wide bytecode scan: zero
+  bare references to the 14 converted names. Forward audit clean.
+  Full-chain smoke extended with lockers surface + no-leak assertions.
+
 ## [1.8.32b28] — 2026-07-16 — deterministic startup: barrier, validated bootstrap, no reload — local, not deployed
 
 Startup reliability overhaul (approved plan, phases 0–3). Root cause of

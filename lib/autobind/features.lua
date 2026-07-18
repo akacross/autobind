@@ -13,6 +13,7 @@
 
 local sampev = require('samp.events')
 local gkeys = require('game.keys')
+local lockersM = require('autobind.lockers') -- cached (entry loads it earlier); NOT `lockers` — that's the entry's state table
 
 local M = { _VERSION = '0.1.0' }
 
@@ -197,7 +198,7 @@ local dialogConfigs = {
         onButton1 = function()
             if isCharInAnyCar(ped) or isCharSittingInAnyCar(ped) then
                 formattedAddChatMessage("You cannot close this dialog while in a vehicle.")
-                createFarmerDialog()
+                lockersM.createFarmerDialog()
             end
         end,
         onButton0 = function()
@@ -488,7 +489,7 @@ local functionsToRun = {
         name = "LockerProcessing",
         func = function()
             for name, _ in pairs(lockers) do
-                resetLockerProcessing(name, Lockers[name].Locations)
+                lockersM.resetLockerProcessing(name, Lockers[name].Locations)
             end
         end,
         interval = 500 / 1000,
@@ -683,13 +684,15 @@ function DialogVehicleStorage(id, style, title, button1, button2, text)
     end
 
     if vehicles.populating[0] then
-        sampSendDialogResponse(id, 0, nil, nil)
+        -- listitem -1 / input "" are the SA-MP "no list selection / no text"
+        -- defaults; nil crashes the raknet Int16/#input writes (SF.lua)
+        sampSendDialogResponse(id, 0, -1, "")
         vehicles.populating[0] = false
         return false
     end
 
     if vehicles.spawning[0] and vehicles.currentIndex[0] ~= -1 then
-        sampSendDialogResponse(id, 1, vehicles.currentIndex[0], nil)
+        sampSendDialogResponse(id, 1, vehicles.currentIndex[0], "")
         vehicles.spawning[0] = false
         return false
     end

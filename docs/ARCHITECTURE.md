@@ -75,9 +75,10 @@ construction (`factionData` reads `Faction.activeFactions`) or using
 - **Transitional globals**: moved functions are still defined as globals so
   historical call sites keep working; each module mirrors its public surface
   onto the returned `M` table. These are being de-globalized module by
-  module. Done so far: **fastmap** (b24) — everything module-local, entry
-  uses `fastmap.renderMap` / `fastmap.fastmapIconSizesUpdate`; the MiniMap
-  rotation state is module-owned.
+  module. Done so far: **fastmap** (b24) and **lockers** (b29) — all
+  module-local, consumers use `fastmap.*` / `lockersM.*` (the lockers
+  binding is `lockersM` everywhere because `lockers` is the entry's
+  runtime state table — shadowing hazard).
 - **Injection**: entry-file locals a module needs (`Paths`, `Files`, `Urls`,
   script identity, `getBranchFile`, `setBranch`) flow through
   `core.setup(ctx)` once, then `module.init(core)`.

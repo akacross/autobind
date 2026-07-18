@@ -10,9 +10,16 @@
     decodeKeyLParam, and the settings tabs call renderKeybinds/keyEditor.
     Shared state (Keybinds config, timers, lockers, menu, UI size globals)
     still lives in autobind.lua.
+
+    lockersM: the lockers module is required here (loads it slightly before
+    the entry's own require — safe: lockers has no eager global reads at
+    load; entry still calls its .init(core) afterwards). Named lockersM
+    because `lockers` is the entry's runtime state table.
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local lockersM = require('autobind.lockers')
+
+local M = { _VERSION = '0.1.1' }
 
 local keyFunctions = {
     Accept = function()
@@ -180,7 +187,7 @@ function setLockerKeyFunctions(name)
     for kitId = maxKits, 1, -1 do
         if keyFunctions[name .. kitId] == nil then
             keyFunctions[name .. kitId] = function()
-                local success = handleLocker(kitId, name, label)
+                local success = lockersM.handleLocker(kitId, name, label)
                 if not success then
                     return
                 end

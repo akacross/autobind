@@ -1,6 +1,27 @@
 {
     "entries": [
         {
+            "version": "1.8.32b31",
+            "date": "07/18/26",
+            "changes": [
+                "Fixed a crash in the vehicle-storage dialog handling (and any locker dialog) caused by sending a dialog response without a list item or input text"
+            ]
+        },
+        {
+            "version": "1.8.32b30",
+            "date": "07/16/26",
+            "changes": [
+                "Fixed a client crash that happened whenever a faction/HQ dispatch message arrived (backup requests, APB suspect/arrest lines) - caused by looking up a player who wasn't streamed nearby"
+            ]
+        },
+        {
+            "version": "1.8.32b29",
+            "date": "07/16/26",
+            "changes": [
+                "Internal cleanup (2 of a series): the Black Market / Faction Locker module no longer shares its functions through the global namespace - no visible changes, hardens against conflicts with other scripts"
+            ]
+        },
+        {
             "version": "1.8.32b28",
             "date": "07/16/26",
             "changes": [

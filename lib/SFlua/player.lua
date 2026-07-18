@@ -22,6 +22,17 @@ end
 jit.off(sampGetPlayerPoolPtr, true)
 
 function sampIsPlayerConnected(id)
+    -- [autobind patch] bounds guard — the keystone against the HQ/dispatch
+    -- client crash. An out-of-range id (most often -1, returned by
+    -- sampGetPlayerIdByNickname for an unstreamed player) makes IsConnected
+    -- index the player pool out of bounds; sampGetPlayerColor/Nickname then
+    -- read a garbage pointer and __thiscall it → access violation. Rejecting
+    -- the id here neutralizes it at the source for every caller. See
+    -- docs/CRASH_ANALYSIS.md. NOTE: clobbered by an SF.lua update (like the
+    -- player.lua:RefInputBox and input.lua patches) — reapply after.
+    if type(id) ~= 'number' or id < 0 or id >= ffi.C.MAX_PLAYERS then
+        return false
+    end
     return playerpool():IsConnected(id)
 end
 jit.off(sampIsPlayerConnected, true)
