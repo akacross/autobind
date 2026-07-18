@@ -6,28 +6,38 @@ and how it heals a broken install along the way. State as of 1.8.32b28.
 ## Design goals
 
 - **Deterministic**: every stage waits on explicit readiness, not timing.
-- **Self-healing without reloads**: missing/corrupt dependencies are
-  downloaded, validated, and initialization continues in the same launch.
+- **SAMP-free dependency phase (b32)**: the whole scan/download/validate
+  phase runs at game load with **zero SAMP dependency** — no SAMPFUNCS/CLEO
+  required, no chat. The SAMP-API compat libs (RakLua/SF.lua) load *after*
+  downloads (`loadSampCompat`, past the download gate); the SAMP gate lives
+  only in `runMain`. Progress shows in a native-rendered window, not chat.
+- **Self-healing without reloads**: missing/corrupt dependencies — now
+  including the RakLua/SF.lua/sampapi compat libs — are downloaded,
+  validated, and initialization continues in the same launch.
   `thisScript():reload()` exists only as a last-resort fallback.
 - **Validate before trust**: no downloaded file is used until it is
   non-empty, not an HTML error page, and (for `.lua`) actually parses.
-- **Fully logged**: every phase prints a timestamped `[startup]` line.
+- **Fully logged**: every phase prints a timestamped `[startup]` line, and
+  a native progress window mirrors it on screen while downloading.
 
 ## Startup flow
 
 ```
 MoonLoader loads autobind.lua (top level runs)
 │
-├─ paths/files/urls built, branch file read
-├─ dependency manifest (`dependencies` table) declared
+├─ paths/files/urls built, branch file read   (NO SAMP-API require here)
+├─ dependency manifest (`dependencies` table) declared — now includes the
+│  RakLua/SF.lua/sampapi compat libs (required=false, self-heal)
 ├─ validators defined: validateDownloadedFile, installStagedFile,
-│  fileMissingOrEmpty; `startup` barrier table created
+│  fileMissingOrEmpty; `startup` barrier + `startup.progress` created;
+│  loadSampCompat() defined; bootstrap onD3DPresent (native window) defined
 │
 ├─ checkAndDownloadDependencies(initCallback)          [top level, pcall]
 │   ├─ scan every dependency file: MISSING = absent OR zero-byte OR unreadable
 │   │
 │   ├─ nothing missing ──────────► initCallback() runs SYNCHRONOUSLY:
 │   │                              ┌────────────────────────────────────┐
+│   │                              │ loadSampCompat() (RakLua/SF.lua)   │
 │   │                              │ require all autobind modules       │
 │   │                              │ core.setup(ctx); module .init(core)│
 │   │                              │ dependency require loop (+ logs)   │
@@ -43,16 +53,31 @@ MoonLoader loads autobind.lua (top level runs)
 │                                  (async; validation happens in a thread
 │                                   AFTER the whole batch completes)
 │
-└─ MoonLoader invokes main()  ──── the BOOTSTRAP main (barrier loop):
+└─ MoonLoader invokes main()  ──── the BOOTSTRAP main (barrier loop; SAMP-FREE):
+    (no isSampLoaded/isSampAvailable here — download phase needs no SAMP)
     while not startup.ready:
-        • startup.failed?          announce, park (no reload loop)
+        • startup.failed?          → progress window "failed", park (no loop)
         • startup.downloadResult?  ok → pcall(startup.initCallback) HERE,
         │                          in the main coroutine (in-place init;
         │                          reload only if that pcall fails)
         │                          not ok → per-file report, startup.failed
         • 30 s heartbeat if downloads are still running
-    startup.runMain()  ──────────► the real main loop (game init, mainTick)
+    startup.runMain()  ──────────► the real main loop: SAMP gate
+                                    (isSampLoaded / wait isSampAvailable),
+                                    game init, mainTick
 ```
+
+## Native progress window (b32)
+
+While dependencies download, a bootstrap `onD3DPresent` draws a small
+centred panel using MoonLoader's core `render*` API only — no chat, no
+mimgui (which may itself be downloading), no SAMP. It reads
+`startup.progress` (`status`, `current` file, `done`/`total`, `message`),
+lazy-creates one `DxFont`, and every draw is pcall-wrapped so a render
+hiccup can never break the bootstrap. The **real** `onD3DPresent` (defined
+in the init callback) overwrites the global once init completes, so the
+window disappears on its own; it never draws on a clean boot (status stays
+`checking`) or after `startup.ready`.
 
 ## Download validation (the flush race)
 
@@ -128,6 +153,22 @@ Every line: `[startup] <seconds since load> <message>`.
 | `dependency <name>: <file> ...` | require-failure post-mortem (missing / empty / parse) |
 | `version pins checked` | pin sync evaluated |
 | `initialization complete — ready` | barrier open; real main starts |
+
+## Vendored / SAMP-API libs
+
+Three tiers of lib management:
+- **Managed** (versioned + pinned + in the update `files` manifest):
+  autobind modules, the akacross libs. Change → bump version → reaches
+  everyone via updateScript.
+- **Download-if-missing** (in `dependencies`, no version): third-party
+  vendored libs (mimgui, samp.events, lanes, …) **and now RakLua/SF.lua/
+  sampapi** (b32). Auto-downloaded when missing/zero-byte; not re-fetched
+  on update. A patched vendored file only reaches existing installs if it
+  is *also* added to the update `files` manifest — **rule: any vendored lib
+  autobind patches gets a manifest entry** (done for notifications.lua and
+  the two patched SF.lua files).
+- sampapi's 186 files are download-if-missing but intentionally kept OUT of
+  the update manifest (they'd bloat every atomic update; they rarely change).
 
 ## Failure modes & recovery
 

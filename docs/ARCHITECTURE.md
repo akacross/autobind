@@ -114,6 +114,13 @@ construction (`factionData` reads `Faction.activeFactions`) or using
 - **Startup barrier (b28)**: the real main loop is `startup.runMain`,
   gated on `startup.ready`; missing dependencies download + validate and
   initialization continues in place — no reload. Details: STARTUP.md.
+- **SAMP-free bootstrap (b32)**: the dependency phase runs at game load
+  with no SAMP dependency. `RakLua`/`SF.lua` load in `loadSampCompat` AFTER
+  the download gate (not at the top of the file); the SAMP gate is only in
+  `runMain`; download progress shows in a native `render*` window, not
+  chat. RakLua/SF.lua/sampapi are in the `dependencies` table (self-heal).
+  **Do not add a `samp*`/`isSamp*` call above the init callback** — it
+  would re-couple the download phase to SAMP.
 - **Atomic updates (b25)**: `core.updateScript` upgrades the release as one
   set — new entry + the release manifest's `files` list (update.json,
   lib-relative paths; falls back to the entry's own module+akacross set).

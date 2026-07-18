@@ -4,6 +4,50 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b32] — 2026-07-18 — SAMP-free bootstrap + native progress window + SAMP-lib self-heal
+
+The dependency/download phase now runs at game load with **zero SAMP
+dependency** — no waiting on SAMPFUNCS/CLEO, no chat spam — and shows a
+native-rendered progress window instead. The SAMP-API compat libs are now
+part of the managed dependency set, so a missing/partial install self-heals
+instead of dying at load.
+
+### Changed
+- **SAMP-API requires relocated**: `RakLua` / `SF.lua` no longer load at the
+  top of the script. They load in `loadSampCompat()` **after** the
+  dependency phase (past the download gate), pcall-guarded — a failure
+  surfaces in the progress window instead of a hard crash. The SAMPFUNCS/
+  CLEO toggle is preserved (comment the two lines in `loadSampCompat`).
+- **Bootstrap `main()` is SAMP-free**: the `isSampLoaded`/`isSampfuncsLoaded`/
+  `isSampAvailable` gate and the `sampAddChatMessage` announcements are gone
+  from the download phase. The SAMP gate stays in `runMain` (the real init),
+  so downloads/upgrades happen at game load without SAMP present.
+- **Native progress window**: a bootstrap `onD3DPresent` (MoonLoader core
+  `render*` API only — no chat, no mimgui) draws a small centred panel with
+  the download counter and current file while dependencies are fetched;
+  the real `onD3DPresent` takes over once init completes, so it disappears
+  on its own. Nothing draws on a clean boot with nothing to download.
+
+### Added
+- **SAMP-lib self-heal**: RakLua (2 files), SF.lua (21), and sampapi (186)
+  are now in the `dependencies` table (`required=false`), so a missing or
+  zero-byte file is auto-downloaded and validated like any other dependency
+  — no more instant death at `require`. Deliberately **not** in the
+  updateScript `files` manifest (186 sampapi files would bloat every atomic
+  update; they rarely change) — download-if-missing only.
+- **#1 (deploy-time)**: the two patched SF.lua files (`SFlua/player.lua`,
+  `SFlua/raknet.lua`) go into update.json's `files` manifest so the b30/b31
+  crash guards reach existing installs, not just fresh ones. Standing rule:
+  a vendored lib autobind patches gets a manifest entry.
+
+### Verified
+- Parse + full-chain smoke; bootstrap smoke (flush race etc.); new
+  window-gating smoke (7 checks: draws only while downloading/validating/
+  initializing/failed, never when checking or ready, font created once).
+- Static: no `samp*`/`isSamp*` call remains in the bootstrap; `RakLua`/
+  `sflua` requires live only in `loadSampCompat` past the download gate.
+- All 209 generated vendored paths verified present on disk.
+
 ## [1.8.32b31] — 2026-07-18 — fix: dialog-response handler crash (nil listitem/input)
 
 The error tracker caught a recurring crash on the VehicleStorage dialog

@@ -1,14 +1,12 @@
 script_name("autobind")
-script_version("1.8.32b31")
+script_version("1.8.32b32")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
--- Compatibility layer: by default autobind uses SF.lua + RakLua, so it works
--- WITHOUT SAMPFUNCS.asi and CLEO.asi. If you'd rather use SAMPFUNCS + CLEO
--- (which provide the SAMP API themselves), comment out the three lines below.
-local RakLua = require 'RakLua'
-RakLua.defineSampLuaCompatibility()
-pcall(require, 'sflua')
+-- SAMP-API compat layer (RakLua + SF.lua) is loaded LATER — see
+-- loadSampCompat() past the dependency download below. The whole
+-- dependency/download phase runs with zero SAMP dependency (at game load,
+-- no SAMPFUNCS/CLEO needed), so the compat libs must not be required here.
 
 local scriptPath = thisScript().path
 local scriptName = thisScript().name
@@ -273,7 +271,234 @@ local dependencies = {
             "autobind/ui/widgets.lua", 
             "autobind/ui/menus.lua"
         }
-    }
+    },
+    -- SAMP-API compatibility libs (RakLua + SF.lua + sampapi). Listed so
+    -- the download bootstrap self-heals a missing/partial install instead
+    -- of dying at require. required=false: fetched only when a file is
+    -- missing/empty; deliberately NOT in update.json `files` (186 sampapi
+    -- files would bloat every atomic update — they rarely change).
+    -- GENERATED: regenerate if the vendored trees change.
+    {required = false, name = "raklua_compat",
+        localFiles = {
+            "RakLua.lua",
+            "RakLuaDll.dll",
+        }
+    },
+    {required = false, name = "sflua_compat",
+        localFiles = {
+            "SFlua/basic.lua",
+            "SFlua/cdef/bitstream.lua",
+            "SFlua/cdef/dxut.lua",
+            "SFlua/cdef/stringcompressor.lua",
+            "SFlua/chat.lua",
+            "SFlua/color.lua",
+            "SFlua/deathwindow.lua",
+            "SFlua/dialog.lua",
+            "SFlua/game.lua",
+            "SFlua/gangzone.lua",
+            "SFlua/init.lua",
+            "SFlua/input.lua",
+            "SFlua/label.lua",
+            "SFlua/netgame.lua",
+            "SFlua/object.lua",
+            "SFlua/pickup.lua",
+            "SFlua/player.lua",
+            "SFlua/raknet.lua",
+            "SFlua/scoreboard.lua",
+            "SFlua/textdraw.lua",
+            "SFlua/vehicle.lua",
+        }
+    },
+    {required = false, name = "sampapi_compat",
+        localFiles = {
+            "sampapi/CMatrix.lua",
+            "sampapi/CPoint.lua",
+            "sampapi/CRect.lua",
+            "sampapi/CVector.lua",
+            "sampapi/init.lua",
+            "sampapi/metatype.lua",
+            "sampapi/shared.lua",
+            "sampapi/v037r1/AimStuff.lua",
+            "sampapi/v037r1/Animation.lua",
+            "sampapi/v037r1/CActor.lua",
+            "sampapi/v037r1/CActorPool.lua",
+            "sampapi/v037r1/CAudio.lua",
+            "sampapi/v037r1/CAudioStream.lua",
+            "sampapi/v037r1/CCamera.lua",
+            "sampapi/v037r1/CChat.lua",
+            "sampapi/v037r1/CChatBubble.lua",
+            "sampapi/v037r1/CConfig.lua",
+            "sampapi/v037r1/CDeathWindow.lua",
+            "sampapi/v037r1/CDialog.lua",
+            "sampapi/v037r1/CEntity.lua",
+            "sampapi/v037r1/CFonts.lua",
+            "sampapi/v037r1/CGame.lua",
+            "sampapi/v037r1/CGangZonePool.lua",
+            "sampapi/v037r1/CHelpDialog.lua",
+            "sampapi/v037r1/CHttpClient.lua",
+            "sampapi/v037r1/CInput.lua",
+            "sampapi/v037r1/CLabel.lua",
+            "sampapi/v037r1/CLabelPool.lua",
+            "sampapi/v037r1/CLicensePlate.lua",
+            "sampapi/v037r1/CLocalPlayer.lua",
+            "sampapi/v037r1/CMenu.lua",
+            "sampapi/v037r1/CMenuPool.lua",
+            "sampapi/v037r1/CNetGame.lua",
+            "sampapi/v037r1/CNetStats.lua",
+            "sampapi/v037r1/CObject.lua",
+            "sampapi/v037r1/CObjectEdit.lua",
+            "sampapi/v037r1/CObjectMaterialText.lua",
+            "sampapi/v037r1/CObjectPool.lua",
+            "sampapi/v037r1/CObjectSelection.lua",
+            "sampapi/v037r1/CPed.lua",
+            "sampapi/v037r1/CPickupPool.lua",
+            "sampapi/v037r1/CPlayerInfo.lua",
+            "sampapi/v037r1/CPlayerPool.lua",
+            "sampapi/v037r1/CPlayerTags.lua",
+            "sampapi/v037r1/CRemotePlayer.lua",
+            "sampapi/v037r1/CScoreboard.lua",
+            "sampapi/v037r1/CSpawnScreen.lua",
+            "sampapi/v037r1/CSrvNetStats.lua",
+            "sampapi/v037r1/CTextDraw.lua",
+            "sampapi/v037r1/CTextDrawPool.lua",
+            "sampapi/v037r1/CTextDrawSelection.lua",
+            "sampapi/v037r1/CVehicle.lua",
+            "sampapi/v037r1/CVehiclePool.lua",
+            "sampapi/v037r1/Commands.lua",
+            "sampapi/v037r1/ControllerState.lua",
+            "sampapi/v037r1/Debug.lua",
+            "sampapi/v037r1/DebugScript.lua",
+            "sampapi/v037r1/Exception.lua",
+            "sampapi/v037r1/GUI.lua",
+            "sampapi/v037r1/InputHandler.lua",
+            "sampapi/v037r1/KeyStuff.lua",
+            "sampapi/v037r1/RPC.lua",
+            "sampapi/v037r1/Scripting.lua",
+            "sampapi/v037r1/Settings.lua",
+            "sampapi/v037r1/SpecialAction.lua",
+            "sampapi/v037r1/Synchronization.lua",
+            "sampapi/v037r1/VehicleSelection.lua",
+            "sampapi/v037r1/v037r1.zip",
+            "sampapi/v037r3/AimStuff.lua",
+            "sampapi/v037r3/Animation.lua",
+            "sampapi/v037r3/CActor.lua",
+            "sampapi/v037r3/CActorPool.lua",
+            "sampapi/v037r3/CAudio.lua",
+            "sampapi/v037r3/CAudioStream.lua",
+            "sampapi/v037r3/CCamera.lua",
+            "sampapi/v037r3/CChat.lua",
+            "sampapi/v037r3/CChatBubble.lua",
+            "sampapi/v037r3/CConfig.lua",
+            "sampapi/v037r3/CDeathWindow.lua",
+            "sampapi/v037r3/CDialog.lua",
+            "sampapi/v037r3/CEntity.lua",
+            "sampapi/v037r3/CFont.lua",
+            "sampapi/v037r3/CFonts.lua",
+            "sampapi/v037r3/CGame.lua",
+            "sampapi/v037r3/CGangZonePool.lua",
+            "sampapi/v037r3/CHelpDialog.lua",
+            "sampapi/v037r3/CHttpClient.lua",
+            "sampapi/v037r3/CInput.lua",
+            "sampapi/v037r3/CLabel.lua",
+            "sampapi/v037r3/CLabelPool.lua",
+            "sampapi/v037r3/CLicensePlate.lua",
+            "sampapi/v037r3/CLocalPlayer.lua",
+            "sampapi/v037r3/CMenu.lua",
+            "sampapi/v037r3/CMenuPool.lua",
+            "sampapi/v037r3/CNetGame.lua",
+            "sampapi/v037r3/CNetStats.lua",
+            "sampapi/v037r3/CObject.lua",
+            "sampapi/v037r3/CObjectEdit.lua",
+            "sampapi/v037r3/CObjectMaterialText.lua",
+            "sampapi/v037r3/CObjectPool.lua",
+            "sampapi/v037r3/CObjectSelection.lua",
+            "sampapi/v037r3/CPed.lua",
+            "sampapi/v037r3/CPickupPool.lua",
+            "sampapi/v037r3/CPlayerInfo.lua",
+            "sampapi/v037r3/CPlayerPool.lua",
+            "sampapi/v037r3/CPlayerTags.lua",
+            "sampapi/v037r3/CRemotePlayer.lua",
+            "sampapi/v037r3/CScoreboard.lua",
+            "sampapi/v037r3/CSpawnScreen.lua",
+            "sampapi/v037r3/CSrvNetStats.lua",
+            "sampapi/v037r3/CTextDraw.lua",
+            "sampapi/v037r3/CTextDrawPool.lua",
+            "sampapi/v037r3/CTextDrawSelection.lua",
+            "sampapi/v037r3/CVehicle.lua",
+            "sampapi/v037r3/CVehiclePool.lua",
+            "sampapi/v037r3/Commands.lua",
+            "sampapi/v037r3/ControllerState.lua",
+            "sampapi/v037r3/DebugScript.lua",
+            "sampapi/v037r3/Exception.lua",
+            "sampapi/v037r3/GUI.lua",
+            "sampapi/v037r3/InputHandler.lua",
+            "sampapi/v037r3/KeyStuff.lua",
+            "sampapi/v037r3/RPCHandlers.lua",
+            "sampapi/v037r3/Scripting.lua",
+            "sampapi/v037r3/Settings.lua",
+            "sampapi/v037r3/SpecialAction.lua",
+            "sampapi/v037r3/Synchronization.lua",
+            "sampapi/v037r5/AimStuff.lua",
+            "sampapi/v037r5/Animation.lua",
+            "sampapi/v037r5/CActor.lua",
+            "sampapi/v037r5/CActorPool.lua",
+            "sampapi/v037r5/CAudio.lua",
+            "sampapi/v037r5/CAudioStream.lua",
+            "sampapi/v037r5/CCamera.lua",
+            "sampapi/v037r5/CChat.lua",
+            "sampapi/v037r5/CChatBubble.lua",
+            "sampapi/v037r5/CConfig.lua",
+            "sampapi/v037r5/CDeathWindow.lua",
+            "sampapi/v037r5/CDialog.lua",
+            "sampapi/v037r5/CEntity.lua",
+            "sampapi/v037r5/CFont.lua",
+            "sampapi/v037r5/CFonts.lua",
+            "sampapi/v037r5/CGame.lua",
+            "sampapi/v037r5/CGangZonePool.lua",
+            "sampapi/v037r5/CHelpDialog.lua",
+            "sampapi/v037r5/CHttpClient.lua",
+            "sampapi/v037r5/CInput.lua",
+            "sampapi/v037r5/CLabel.lua",
+            "sampapi/v037r5/CLabelPool.lua",
+            "sampapi/v037r5/CLicensePlate.lua",
+            "sampapi/v037r5/CLocalPlayer.lua",
+            "sampapi/v037r5/CMenu.lua",
+            "sampapi/v037r5/CMenuPool.lua",
+            "sampapi/v037r5/CNetGame.lua",
+            "sampapi/v037r5/CNetStats.lua",
+            "sampapi/v037r5/CObject.lua",
+            "sampapi/v037r5/CObjectEdit.lua",
+            "sampapi/v037r5/CObjectMaterialText.lua",
+            "sampapi/v037r5/CObjectPool.lua",
+            "sampapi/v037r5/CObjectSelection.lua",
+            "sampapi/v037r5/CPed.lua",
+            "sampapi/v037r5/CPickupPool.lua",
+            "sampapi/v037r5/CPlayerInfo.lua",
+            "sampapi/v037r5/CPlayerPool.lua",
+            "sampapi/v037r5/CPlayerTags.lua",
+            "sampapi/v037r5/CRemotePlayer.lua",
+            "sampapi/v037r5/CScoreboard.lua",
+            "sampapi/v037r5/CSpawnScreen.lua",
+            "sampapi/v037r5/CSrvNetStats.lua",
+            "sampapi/v037r5/CTextDraw.lua",
+            "sampapi/v037r5/CTextDrawPool.lua",
+            "sampapi/v037r5/CTextDrawSelection.lua",
+            "sampapi/v037r5/CVehicle.lua",
+            "sampapi/v037r5/CVehiclePool.lua",
+            "sampapi/v037r5/Commands.lua",
+            "sampapi/v037r5/ControllerState.lua",
+            "sampapi/v037r5/DebugScript.lua",
+            "sampapi/v037r5/Exception.lua",
+            "sampapi/v037r5/GUI.lua",
+            "sampapi/v037r5/InputHandler.lua",
+            "sampapi/v037r5/KeyStuff.lua",
+            "sampapi/v037r5/RPCHandlers.lua",
+            "sampapi/v037r5/Scripting.lua",
+            "sampapi/v037r5/Settings.lua",
+            "sampapi/v037r5/SpecialAction.lua",
+            "sampapi/v037r5/Synchronization.lua",
+        }
+    },
 }
 
 if getMoonloaderVersion() >= 27 then
@@ -341,9 +566,37 @@ end
 -- carries a fatal bootstrap error; `downloadResult` hands the async
 -- download outcome to the main coroutine; `initCallback` is the deferred
 -- init when dependencies had to be downloaded first.
-local startup = { ready = false, failed = nil, runMain = nil, downloadResult = nil, initCallback = nil, t0 = os.clock() }
+local startup = {
+    ready = false, failed = nil, runMain = nil, downloadResult = nil,
+    initCallback = nil, t0 = os.clock(),
+    -- drives the native progress window (see the bootstrap onD3DPresent):
+    -- status one of checking/downloading/initializing/failed; current = file
+    -- being fetched; done/total = counters; message = failure detail
+    progress = { status = "checking", current = "", done = 0, total = 0, message = nil },
+}
 local function startupStage(msg)
     print(("[startup] %.2fs %s"):format(os.clock() - startup.t0, msg))
+end
+
+-- SAMP-API compatibility layer, loaded AFTER the dependency phase so the
+-- download bootstrap needs neither SAMP nor these libs. Default: RakLua +
+-- SF.lua (works WITHOUT SAMPFUNCS.asi / CLEO.asi). To use SAMPFUNCS + CLEO
+-- instead (they provide the SAMP API themselves), comment out the RakLua +
+-- sflua lines below. pcall-guarded: a missing/broken compat lib surfaces in
+-- the native window instead of a hard crash.
+local function loadSampCompat()
+    local ok, err = pcall(function()
+        local RakLua = require('RakLua')
+        RakLua.defineSampLuaCompatibility()
+        pcall(require, 'sflua')
+    end)
+    if not ok then
+        startup.failed = "SAMP compatibility libraries failed to load: " .. tostring(err)
+        startupStage(startup.failed)
+        return false
+    end
+    startupStage("SAMP compat (RakLua/SF.lua) loaded")
+    return true
 end
 
 -- A path existing is not enough: a zero-byte or unreadable file (crashed
@@ -369,6 +622,10 @@ local function downloadFiles(fileTable, onCompleteCallback)
     local total = #fileTable
     local completed = 0
     local finished = false
+
+    startup.progress.status = "downloading"
+    startup.progress.total = total
+    startup.progress.done = 0
 
     local function onAllDownloadsDone()
         -- Validate OUTSIDE the download callbacks: MoonLoader fires status
@@ -417,12 +674,16 @@ local function downloadFiles(fileTable, onCompleteCallback)
             createDirectory(folderPath)
         end
 
+        startup.progress.current = file.url:match("([^/]+)$") or file.url
         startupStage("downloading " .. file.url)
         downloadUrlToFile(file.url, file.path, function(id, status, p1, p2)
             if status == 6 and not finished then
                 completed = completed + 1
+                startup.progress.done = completed
+                startup.progress.current = file.url:match("([^/]+)$") or file.url
                 if completed >= total then
                     finished = true
+                    startup.progress.status = "validating"
                     onAllDownloadsDone()
                 end
             end
@@ -476,22 +737,19 @@ local function checkAndDownloadDependencies(callback)
     end)
 end
 
--- Bootstrap main: waits on the startup barrier, then runs the real main
--- loop the init callback assigned. When dependencies had to be downloaded,
--- init runs HERE (main coroutine) once they validate — the script no
--- longer reloads itself to finish initialization; reload is only the
--- fallback if that in-place init fails.
+-- Bootstrap main: SAMP-FREE. Runs at game load and drives only the
+-- dependency phase — scan, download (native progress window, no chat),
+-- validate, then in-place init once ready. NO SAMP calls here: SAMPFUNCS/
+-- CLEO and the SAMP API need not exist yet; the SAMP gate lives in
+-- startup.runMain (the real init). Reload stays only as the fallback if
+-- in-place init fails.
 function main()
-    if not isSampLoaded() or not isSampfuncsLoaded() then return end
-
-    while not isSampAvailable() do wait(100) end
-
     local defaultFont = Files.trebucbd
     assert(doesFileExist(defaultFont), string.format('[%s] Font "%s" doesn\'t exist!', shortName:upper(), defaultFont))
 
     if #missingFiles > 0 then
-        local missingFileText = #missingFiles == 1 and "file" or "files"
-        sampAddChatMessage(("[%s] {FFFFFF}Some dependencies are missing, downloading now... (Missing: %d %s)"):format(shortName:upper(), #missingFiles, missingFileText), 0xBA4747) -- #BA4747
+        startup.progress.status = "downloading"
+        startupStage(("%d dependency file(s) missing — downloading"):format(#missingFiles))
     end
 
     local lastHeartbeat = os.clock()
@@ -499,7 +757,9 @@ function main()
         if startup.ready and startup.runMain then break end
 
         if startup.failed then
-            sampAddChatMessage(("[%s] {FFFFFF}Startup failed: %s. Fix the issue and reload the script."):format(shortName:upper(), startup.failed), 0xBA4747)
+            startup.progress.status = "failed"
+            startup.progress.message = startup.failed
+            startupStage("startup failed: " .. tostring(startup.failed))
             wait(-1)
         end
 
@@ -514,6 +774,7 @@ function main()
             local result = startup.downloadResult
             startup.downloadResult = nil
             if result.ok and startup.initCallback then
+                startup.progress.status = "initializing"
                 startupStage("downloads validated — initializing in place (no reload)")
                 local okInit, initErr = pcall(startup.initCallback)
                 if not okInit or not startup.ready then
@@ -539,9 +800,75 @@ function main()
     startup.runMain()
 end
 
+-- Native progress window for the dependency phase — MoonLoader core render
+-- API only (no SAMP, no downloaded lib like mimgui, which may itself be
+-- downloading). Draws a small centred panel while there is work to show;
+-- the real onD3DPresent (defined in the init callback) overwrites this
+-- global once init completes, so the window vanishes on its own. Every draw
+-- is pcall-guarded — a render hiccup must never break the bootstrap.
+local bootstrapFont = nil
+local function drawBootstrapWindow()
+    local p = startup.progress
+    -- nothing to show: no downloads in flight and not in a failed state
+    if startup.ready then return end
+    if p.status ~= "downloading" and p.status ~= "validating"
+       and p.status ~= "initializing" and p.status ~= "failed" then
+        return
+    end
+
+    if not bootstrapFont then
+        bootstrapFont = renderCreateFont("Trebuchet MS", 9, 0x1 + 0x4) -- bold + antialias
+    end
+
+    local sw, sh = getScreenResolution()
+    local w, h = 360, 74
+    local x, y = (sw - w) / 2, sh * 0.80
+    local bg     = 0xE6000000
+    local border = 0xFF2D7D46
+    local white  = 0xFFFFFFFF
+    local grey   = 0xFFB0B0B0
+    local red    = 0xFFBA4747
+
+    renderDrawBoxWithBorder(x, y, w, h, bg, 1.0, border)
+
+    renderFontDrawText(bootstrapFont, "autobind {A0A0A0}- preparing", x + 12, y + 8, white)
+
+    local line, colr
+    if p.status == "failed" then
+        line = "Failed: " .. tostring(p.message or "see log")
+        colr = red
+    elseif p.status == "downloading" then
+        line = ("Downloading dependencies  %d / %d"):format(p.done, math.max(p.total, 1))
+        colr = white
+    elseif p.status == "validating" then
+        line = "Validating downloads..."
+        colr = white
+    else
+        line = "Initializing..."
+        colr = white
+    end
+    renderFontDrawText(bootstrapFont, line, x + 12, y + 30, colr)
+
+    if p.current and #p.current > 0 and p.status == "downloading" then
+        local name = #p.current > 46 and (p.current:sub(1, 43) .. "...") or p.current
+        renderFontDrawText(bootstrapFont, "{909090}" .. name, x + 12, y + 50, grey)
+    end
+end
+
+function onD3DPresent()
+    -- bootstrap-only handler; replaced by the real one after init
+    pcall(drawBootstrapWindow)
+end
+
 local okScript, resultScript = pcall(checkAndDownloadDependencies, function()
 statusMessages = {success = {}, failed = {}}
 startupStage("dependencies present — initializing")
+
+-- Load the SAMP-API compat layer NOW (past the download gate): every
+-- dependency, RakLua/SF.lua/sampapi included, is present and validated at
+-- this point. A failure here sets startup.failed and aborts init (surfaced
+-- by the native window); runMain's SAMP gate handles "SAMP not up yet".
+if not loadSampCompat() then return end
 
 -- Modules split out of this file live in lib/autobind/ and load into this
 -- same Lua state (most functions stay global transitionally; fastmap is

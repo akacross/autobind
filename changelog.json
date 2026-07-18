@@ -1,6 +1,14 @@
 {
     "entries": [
         {
+            "version": "1.8.32b32",
+            "date": "07/18/26",
+            "changes": [
+                "Dependency downloads and upgrades now run at game load with a small on-screen progress window, instead of waiting for you to connect - no more chat spam during setup",
+                "The SAMP compatibility libraries (RakLua/SF.lua/sampapi) now self-repair if a file goes missing, instead of failing to load"
+            ]
+        },
+        {
             "version": "1.8.32b31",
             "date": "07/18/26",
             "changes": [
