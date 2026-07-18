@@ -1,9 +1,9 @@
 {
-    "version": "1.8.32b26",
+    "version": "1.8.32b28",
     "lastversion": "1.8.32b23",
     "updatedBy": "akacross",
-    "date": "07/16/26",
-    "time": "16:01",
+    "date": "07/18/26",
+    "time": "11:02",
     "commitURL": "https://gitlab.com/akacross/autobind/-/commits/beta/",
     "files": [
         "autobind/capture.lua",
@@ -25,6 +25,7 @@
         "akacross/colors.lua",
         "akacross/downloads.lua",
         "akacross/functions.lua",
-        "akacross/imgui_funcs.lua"
+        "akacross/imgui_funcs.lua",
+        "notifications.lua"
     ]
 }

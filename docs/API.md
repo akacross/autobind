@@ -9,7 +9,7 @@ wired).
 
 | Function | Description |
 |---|---|
-| `M.setup(ctx)` | Injects entry context: `Paths`, `Files`, `Urls`, `scriptPath/Name/Version/Url`, `shortName`, `workingDir`, `getBranchFile`, `setBranch`. Exposes them as `M.*` fields for other modules. |
+| `M.setup(ctx)` | Injects entry context: `Paths`, `Files`, `Urls`, `scriptPath/Name/Version/Url`, `shortName`, `workingDir`, `getBranchFile`, `setBranch`, `getBranchUrl`, plus (b25/b26) `updateFiles` (fallback file set for atomic updates), `validateFile` (download validator), `installFile` (staged installer with copy fallback). Exposes them as `M.*` fields for other modules. |
 | `clearConfigs()` | Empties list-type config sections (skins, names, locker kits, wanted/charges lists, keybind keys) before a load. |
 | `loadAllConfigs()` | `cjc.load`s all 14 config files into their tables (also installs the `__call` save metatable). |
 | `saveAllConfigs()` | Saves every config table (`Settings()`, `Family()`, ...). |
@@ -162,7 +162,13 @@ Owns global `dialogIds` and three sampev handlers.
 | `renderMap(name)` | Full map window body (`"FastMap"` or `"MiniMap"`). |
 | `fastmapIconSizesUpdate(mapName)` | Recomputes icon sizes for zoom/scale. |
 | `get3dMarker(i)` / `getCheckpoint(i)` | Native pool accessors (0–31). |
-| plus internal passes: `fastmapRenderMap/Gangzones/Icons/Checkpoints/Vehicles/Players/Compass/MainPlayer`, coordinate converters, zoom/drag, waypoint placement. |
+| `ICONS_ATLAS` | Atlas geometry for the map-icons texture. |
+
+De-globalized since b24: the functions above are the ONLY public surface —
+everything else (render passes, coordinate converters, zoom/drag, waypoint
+placement, MiniMap rotation state) is module-local. Access via `fastmap.*`,
+never as globals. Both map tile paths draw through the window drawlist
+(`AddImage`/`AddImageQuad`), not `imgui.Image` widgets.
 
 ## hud (`require('autobind.hud')`)
 

@@ -11,7 +11,7 @@
 
 local ffi = require('ffi')
 
-local M = { _VERSION = '0.2.1' }
+local M = { _VERSION = '0.2.3' }
 
 -- MiniMap rotate-with-camera state, set per frame by renderMap and read by
 -- the coordinate/render helpers below. Module-owned; not visible outside.
@@ -517,6 +517,15 @@ local function fastmapRenderMap(drawList, scrollX, scrollY, windowPos, name)
         end
     end
     do
+        -- Draw tiles through the DRAWLIST, not imgui.Image widgets: this is
+        -- the non-rotated path (FastMap + FixedNorth MiniMap), and it used
+        -- to submit up to 144 full widgets per frame. ImGui 1.92 made
+        -- per-item overhead much higher and its item layout snaps tile
+        -- positions per frame (the "map jitter" after the 1.72→1.92 mimgui
+        -- upgrade). AddImage draws at exact float screen coords — same math
+        -- the rotated AddImageQuad branch above already uses — so it's both
+        -- cheaper and stable. Scroll extent still comes from the Dummy in
+        -- renderMap, so dropping the widgets doesn't shrink the region.
         local winSize = imgui.GetWindowSize()
         local rx_min = math.max(0, math.floor((scrollX - cp0.x) / tSize))
         local ry_min = math.max(0, math.floor((scrollY - cp0.y) / tSize))
@@ -524,7 +533,10 @@ local function fastmapRenderMap(drawList, scrollX, scrollY, windowPos, name)
         local ry_max = math.min(totalTiles - 1, math.floor((scrollY + winSize.y - cp0.y) / tSize))
         for ry = ry_min, ry_max do
             for rx = rx_min, rx_max do
-                imgui.SetCursorPos(imgui.ImVec2(cp0.x + rx * tSize, cp0.y + ry * tSize))
+                local sx0 = (cp0.x + rx * tSize) - scrollX + windowPos.x
+                local sy0 = (cp0.y + ry * tSize) - scrollY + windowPos.y
+                local pmin = imgui.ImVec2(sx0, sy0)
+                local pmax = imgui.ImVec2(sx0 + tSize, sy0 + tSize)
                 if rx >= M and rx < M + 12 and ry >= M and ry < M + 12 then
                     local c = rx - M
                     local r = ry - M
@@ -532,16 +544,16 @@ local function fastmapRenderMap(drawList, scrollX, scrollY, windowPos, name)
                     local v0 = (r * baseSize[0]) / atlas_h
                     local u1 = ((c + 1) * baseSize[0]) / atlas_w
                     local v1 = ((r + 1) * baseSize[0]) / atlas_h
-                    imgui.Image(
+                    drawList:AddImage(
                         texture,
-                        imgui.ImVec2(tSize, tSize),
+                        pmin, pmax,
                         imgui.ImVec2(u0, v0),
                         imgui.ImVec2(u1, v1)
                     )
                 else
-                    imgui.Image(
+                    drawList:AddImage(
                         texture,
-                        imgui.ImVec2(tSize, tSize),
+                        pmin, pmax,
                         imgui.ImVec2(fastmapOceanOffsets.x, fastmapOceanOffsets.y),
                         imgui.ImVec2(fastmapOceanOffsets.z, fastmapOceanOffsets.w)
                     )
@@ -551,25 +563,28 @@ local function fastmapRenderMap(drawList, scrollX, scrollY, windowPos, name)
     end
 end
 
+-- scratch color reused across every zone every frame (was a fresh table
+-- per zone per frame — with a full pool that's up to 1024 allocations)
+local gzScratchColor = {r = 0, g = 0, b = 0, a = 0.6}
+
 local function fastmapGangzones(drawList, scrollX, scrollY, windowPos, name)
     local mapData = customMapData[name]
     refreshGangZonePool()
     if gangZoneData then
         local currentTime = os.clock()
         local flashFactor = (math.sin(currentTime * math.pi * 2) + 1) / 2
-      
+
         for i = 0, 1023 do
             if gangZoneData.iIsListed[i] ~= 0 and gangZoneData.pGangzone[i] ~= nil then
                 local pos = gangZoneData.pGangzone[i].fPosition
                 local mainColor = colors.convertColor(gangZoneData.pGangzone[i].dwColor, true, true)
                 local altColor = colors.convertColor(gangZoneData.pGangzone[i].dwAltColor or gangZoneData.pGangzone[i].dwColor, true, true)
-            
-                local currentColor = {
-                    r = mainColor.r + (altColor.r - mainColor.r) * flashFactor,
-                    g = mainColor.g + (altColor.g - mainColor.g) * flashFactor,
-                    b = mainColor.b + (altColor.b - mainColor.b) * flashFactor,
-                    a = mainColor.a or 0.6
-                }
+
+                local currentColor = gzScratchColor
+                currentColor.r = mainColor.r + (altColor.r - mainColor.r) * flashFactor
+                currentColor.g = mainColor.g + (altColor.g - mainColor.g) * flashFactor
+                currentColor.b = mainColor.b + (altColor.b - mainColor.b) * flashFactor
+                currentColor.a = mainColor.a or 0.6
             
                 local minX, maxX = math.min(pos[0], pos[2]), math.max(pos[0], pos[2])
                 local minY, maxY = math.min(pos[1], pos[3]), math.max(pos[1], pos[3])
@@ -886,17 +901,21 @@ local function fastmapPlayers(drawList, scrollX, scrollY, windowPos, name)
     end
 end
 
+-- static compass anchor points: hoisted out of fastmapCompass, which used
+-- to rebuild this table (and 4 sub-tables) every frame per map window
+local compassPoints = {
+    {x = 0.0, y = 999999.0, label = 'N'},
+    {x = 999999.0, y = 0.0, label = 'E'},
+    {x = -999999.0, y = 0.0, label = 'W'},
+    {x = 0.0, y = -999999.0, label = 'S'}
+}
+
 local function fastmapCompass(drawList, scrollX, scrollY, windowPos, name)
     local mapData = customMapData[name]
     local size = mapData.sizes.Compass[0]
     local borderSize = mapData.borderSizes.Compass[0]
     local half = size * 0.8
-    local compass = {
-        {x = 0.0, y = 999999.0, label = 'N'},
-        {x = 999999.0, y = 0.0, label = 'E'},
-        {x = -999999.0, y = 0.0, label = 'W'},
-        {x = 0.0, y = -999999.0, label = 'S'}
-    }
+    local compass = compassPoints
     for i = 1, #compass do
         local c = compass[i]
         local mapX, mapY = convertGameCoordsToImGuiMapCoords(c.x, c.y, nil, nil, mapData.zoom[0])

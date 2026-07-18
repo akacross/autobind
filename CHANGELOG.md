@@ -4,6 +4,105 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b28] — 2026-07-16 — deterministic startup: barrier, validated bootstrap, no reload — local, not deployed
+
+Startup reliability overhaul (approved plan, phases 0–3). Root cause of
+the "deleted mimgui → first file reported empty → manual reload fixes it"
+bug: MoonLoader fires download status 6 before the file is flushed; the
+bootstrap validated (and tried to delete) the file inside that callback —
+reading 0 bytes while the delete silently failed on the open handle, so
+the file was actually fine on disk after the flush, which is why a manual
+reload "fixed" it.
+
+### Added
+- **Initialization barrier**: the real main loop is now `startup.runMain`,
+  gated on `startup.ready` (set at the end of the dependency callback).
+  The bootstrap `main()` polls the barrier instead of parking in
+  `wait(-1)`. When dependencies had to be downloaded, initialization runs
+  IN PLACE from the main coroutine once they validate — **no script
+  reload**; `thisScript():reload()` survives only as the fallback if
+  in-place init fails. A 30 s heartbeat logs if downloads never finish.
+- **`[startup]` phase logging** with elapsed times: dependency scan →
+  per-file downloading/validated/retried/failed → modules required →
+  dependency loop done → version pins checked → initialization complete.
+
+### Fixed
+- **Bootstrap download validation race** (the mimgui bug): validation now
+  runs OUTSIDE the download callbacks — after the whole batch completes,
+  a settle delay plus up to 8 retry re-reads (250 ms apart) distinguish
+  a still-flushing file from a genuinely empty one; definitive failures
+  (error pages, parse errors) don't retry. Deletion results are checked:
+  an undeletable invalid file is logged as possibly mid-write, not
+  silently ignored. Batch completion counts the full file set up front so
+  a synchronously-completing download can't truncate the batch.
+
+### Changed
+- Dependency scan treats **zero-byte or unreadable files as missing**
+  (io.open + seek size check) — they re-enter the validated download path
+  instead of poisoning a later `require()`.
+- When a dependency `require` fails, the dep loop now logs a post-mortem
+  per file: missing vs empty vs Lua-parse failure (`validateDownloadedFile`
+  diagnosis), instead of only the require error string.
+
+### Verified
+- New bootstrap smoke (13 checks): flush race recovers via retries, 404
+  pages fail fast and are deleted, persistently-empty files exhaust
+  retries, mixed batches validate, zero-byte detection.
+- Entry parse, no new globals leaked, full-chain module smoke passes.
+
+### Docs (plan phase 4)
+- New **docs/STARTUP.md**: startup flow diagram, dependency graph,
+  barrier semantics, download-validation rules (the flush-race rule:
+  never act on a file inside a download callback), `[startup]` log
+  reference, failure modes & recovery, version-pin contract.
+- ARCHITECTURE.md: startup pointer + barrier/pin conventions, module
+  line counts refreshed. CONFIG.md: `depsync.json` documented, DDS
+  texture set corrected. API.md: core.setup ctx fields (updateFiles/
+  validateFile/installFile), fastmap's de-globalized surface. FEATURES.md:
+  error tracking, `/ab perf`, channel-aware updates, self-healing
+  bootstrap sections added. COMMANDS.md verified in sync (19/19 `/ab`
+  subcommands).
+
+### Performance (plan phase 5, fastmap `_VERSION` → 0.2.3)
+- `fastmapCompass`: the 4-point compass table is file-scope now (was
+  rebuilt with 4 sub-tables every frame per map window).
+- `fastmapGangzones`: zone flash color computed into a reused scratch
+  table (was a fresh table per zone per frame — up to 1024/frame with a
+  full pool).
+
+## [1.8.32b27] — 2026-07-16 — ImGui 1.92 experiment concluded; back on 1.72 — local, not deployed
+
+The working copy briefly ran mimgui/ImGui 1.92.8. The experiment surfaced
+real issues (per-window stack-scope complaints, higher per-widget cost,
+map jitter, carbCrosshair incompatibility) and the author rolled
+`lib/mimgui/` back to stock 1.72. `lib/notifications.lua`'s 1.92-specific
+font fix was reverted with it (1.72's `PushFont` takes one argument).
+
+### Kept (correct on 1.72 as well)
+- `customTitleBar` (style.lua): title font pushed BEFORE the title-bar
+  `BeginChild` instead of inside it — required ordering on 1.92, harmless
+  and cleaner on 1.72.
+- **Map drawlist tiles** (fastmap.lua, `_VERSION` 0.2.2): the non-rotated
+  map path (FastMap window, MiniMap with Fixed North) previously drew up
+  to 144 per-tile `imgui.Image` widgets per frame; tiles now draw via
+  `drawList:AddImage` at exact float screen coordinates (the approach the
+  rotated MiniMap path already used). Fewer allocations and no per-item
+  layout cost on any ImGui version; scroll extent unchanged (comes from
+  the region's `Dummy`, not the tiles).
+- `lib/notifications.lua`: the modal notification called `imgui.End()`
+  only when `Begin()` returned true — `End()` must always be called
+  (re-applied after the rollback; version-independent).
+
+### Audit results retained for the future
+- Window-scoped stack audit of the entire UI surface: `customTitleBar`
+  was the only push-inside/pop-outside violation; everything else is
+  balanced per window scope. All 94 imgui functions + 42 enum member
+  names used by autobind exist in mimgui 1.92.8, EXCEPT the arity change
+  in `PushFont` (via compat wrapper) and `SetWindowFontScale` (shimmed,
+  deliberately leaky). If the 1.92 upgrade is revisited: fix
+  notifications' font scaling and carbCrosshair (`GlyphExtraSpacing`
+  removed) first, and ship mimgui + notifications together.
+
 ## [1.8.32b26] — 2026-07-16 — hotfix: lib install failed inside the download callback (Wine rename race)
 
 First real-world run of the b25 pin sync (author's rig, b23→b25 upgrade)

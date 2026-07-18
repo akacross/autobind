@@ -319,9 +319,10 @@ local function RenderModalNotifications()
                 
                 imgui.PopStyleVar()
                 imgui.PopStyleColor(4)
-                imgui.End()
             end
-            
+            -- End() must ALWAYS be called, even when Begin() returns false
+            imgui.End()
+
             imgui.PopStyleColor(2)
             
             if not modal.visible[0] then

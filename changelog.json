@@ -1,6 +1,17 @@
 {
     "entries": [
         {
+            "version": "1.8.32b28",
+            "date": "07/16/26",
+            "changes": [
+                "Startup is now fully deterministic: missing dependencies are downloaded, verified and initialized in one launch - no more manual script reloads to finish installing",
+                "Fixed a race where a freshly downloaded file could be misread as empty during install",
+                "Corrupted or zero-byte dependency files are now detected and re-downloaded automatically",
+                "The whole startup process is logged step by step for easier troubleshooting",
+                "Map rendering optimization: map tiles now draw through the low-level draw list, and the compass and gangzone rendering no longer allocate every frame"
+            ]
+        },
+        {
             "version": "1.8.32b26",
             "date": "07/16/26",
             "changes": [

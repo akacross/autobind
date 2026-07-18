@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b26")
+script_version("1.8.32b28")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -335,17 +335,80 @@ local function installStagedFile(staging, target)
     return true
 end
 
-local function downloadFiles(fileTable, onCompleteCallback)
-    local downloadsInProgress = 0
-    local downloadsStarted = false
-    local callbackCalled = false
-    local invalidFiles = {}
+-- Startup barrier: the bootstrap main() below waits on this instead of
+-- reloading the script. `ready` flips at the very end of the dependency
+-- callback; `runMain` is the real main loop the callback assigns; `failed`
+-- carries a fatal bootstrap error; `downloadResult` hands the async
+-- download outcome to the main coroutine; `initCallback` is the deferred
+-- init when dependencies had to be downloaded first.
+local startup = { ready = false, failed = nil, runMain = nil, downloadResult = nil, initCallback = nil, t0 = os.clock() }
+local function startupStage(msg)
+    print(("[startup] %.2fs %s"):format(os.clock() - startup.t0, msg))
+end
 
-    local function finishIfDone()
-        if downloadsInProgress == 0 and onCompleteCallback and not callbackCalled then
-            callbackCalled = true
-            onCompleteCallback(downloadsStarted and #invalidFiles == 0, invalidFiles)
-        end
+-- A path existing is not enough: a zero-byte or unreadable file (crashed
+-- download, disk hiccup) must count as MISSING so it goes back through the
+-- validated download path instead of poisoning a require() later.
+local function fileMissingOrEmpty(path)
+    if not doesFileExist(path) then
+        return true
+    end
+    local file = io.open(path, "rb")
+    if not file then
+        return true
+    end
+    local size = file:seek("end")
+    file:close()
+    return not size or size == 0
+end
+
+local function downloadFiles(fileTable, onCompleteCallback)
+    -- count the whole batch BEFORE starting any download: a callback that
+    -- fires synchronously (tiny/cached file) must not zero the counter
+    -- while later files are still unqueued
+    local total = #fileTable
+    local completed = 0
+    local finished = false
+
+    local function onAllDownloadsDone()
+        -- Validate OUTSIDE the download callbacks: MoonLoader fires status
+        -- 6 before the downloader flushes/closes the file, so reading it
+        -- in-callback can see 0 bytes (the "first file is empty" bug —
+        -- and the earlier os.remove on that open handle failed silently,
+        -- which is why a manual reload used to "fix" it: the bytes had
+        -- flushed by then). errors.lua is NOT loaded on this pre-module
+        -- path — raw lua_thread.create must stay.
+        lua_thread.create(function()
+            wait(250) -- settle: let the downloader flush and close handles
+            local invalidFiles = {}
+            for _, file in ipairs(fileTable) do
+                local okFile, why
+                for attempt = 1, 8 do
+                    okFile, why = validateDownloadedFile(file.path)
+                    if okFile or (why ~= "empty file" and why ~= "unreadable") then
+                        break -- valid, or definitively bad (error page / parse failure)
+                    end
+                    startupStage(("still waiting on %s (attempt %d: %s)"):format(file.path, attempt, why))
+                    wait(250)
+                end
+                if okFile then
+                    startupStage("validated " .. file.path)
+                else
+                    if os.remove(file.path) then
+                        startupStage(("discarded invalid download %s (%s)"):format(file.path, tostring(why)))
+                    else
+                        startupStage(("invalid download %s (%s) could not be deleted — possibly still mid-write; it will be re-checked next launch"):format(file.path, tostring(why)))
+                    end
+                    table.insert(invalidFiles, {url = file.url, path = file.path, reason = why})
+                end
+            end
+            onCompleteCallback(#invalidFiles == 0, invalidFiles)
+        end)
+    end
+
+    if total == 0 then
+        onCompleteCallback(false, {})
+        return
     end
 
     for _, file in ipairs(fileTable) do
@@ -354,25 +417,16 @@ local function downloadFiles(fileTable, onCompleteCallback)
             createDirectory(folderPath)
         end
 
-        downloadsInProgress = downloadsInProgress + 1
-        downloadsStarted = true
+        startupStage("downloading " .. file.url)
         downloadUrlToFile(file.url, file.path, function(id, status, p1, p2)
-            if status == 6 then
-                -- delete a poisoned download so it can't be require()d later;
-                -- the file stays missing and the next launch retries it
-                local okFile, why = validateDownloadedFile(file.path)
-                if not okFile then
-                    os.remove(file.path)
-                    table.insert(invalidFiles, {url = file.url, path = file.path, reason = why})
+            if status == 6 and not finished then
+                completed = completed + 1
+                if completed >= total then
+                    finished = true
+                    onAllDownloadsDone()
                 end
-                downloadsInProgress = downloadsInProgress - 1
-                finishIfDone()
             end
         end)
-    end
-
-    if not downloadsStarted then
-        finishIfDone()
     end
 end
 
@@ -385,7 +439,7 @@ local function checkAndDownloadDependencies(callback)
         if libFiles then
             for _, file in ipairs(libFiles) do
                 local fullPath = Paths.libraries .. file:gsub("/", "\\")
-                if not doesFileExist(fullPath) then
+                if fileMissingOrEmpty(fullPath) then
                     filesMissing = true
                     table.insert(missingFiles, {
                         url = Urls.libraries .. file,
@@ -397,7 +451,7 @@ local function checkAndDownloadDependencies(callback)
 
         if dep.resourceFile then
             local fullPath = Paths.resource .. dep.resourceFile:gsub("/", "\\")
-            if not doesFileExist(fullPath) then
+            if fileMissingOrEmpty(fullPath) then
                 filesMissing = true
                 table.insert(missingFiles, {
                     url = Urls.resource .. dep.resourceFile,
@@ -407,34 +461,26 @@ local function checkAndDownloadDependencies(callback)
         end
     end
 
-    print("Missing dependencies: " .. #missingFiles)
-    if #missingFiles > 0 then
-        downloadFiles(missingFiles, function(downloadResult, invalidFiles)
-            if downloadResult then
-                -- pre-module path: errors.lua (safeThread) is NOT loaded when
-                -- dependencies are missing — must stay lua_thread.create here
-                lua_thread.create(function()
-                    wait(1000)
-                    thisScript():reload()
-                end)
-            elseif invalidFiles and #invalidFiles > 0 then
-                -- validation failures: the bad files were deleted (still
-                -- missing). Deliberately NOT reloading — that would loop
-                -- against a repo that keeps serving 404s.
-                print("Some downloads failed validation and were discarded:")
-                for _, file in ipairs(invalidFiles) do
-                    print(("  %s -> %s"):format(file.url, file.reason))
-                end
-                print("The server may be missing these files. Please try again later or report this.")
-            else
-                print("Download failed. Please check your internet connection and try again.")
-            end
-        end)
-    elseif #missingFiles == 0 then
+    startupStage(("dependency scan: %d file(s) missing or empty"):format(#missingFiles))
+    if #missingFiles == 0 then
         callback()
+        return
     end
+
+    -- Deferred init: downloads run async and validate in a background
+    -- thread; the bootstrap main() coroutine picks up the result via the
+    -- startup barrier and runs the init callback itself — no reload.
+    startup.initCallback = callback
+    downloadFiles(missingFiles, function(downloadResult, invalidFiles)
+        startup.downloadResult = { ok = downloadResult, invalid = invalidFiles or {} }
+    end)
 end
 
+-- Bootstrap main: waits on the startup barrier, then runs the real main
+-- loop the init callback assigned. When dependencies had to be downloaded,
+-- init runs HERE (main coroutine) once they validate — the script no
+-- longer reloads itself to finish initialization; reload is only the
+-- fallback if that in-place init fails.
 function main()
     if not isSampLoaded() or not isSampfuncsLoaded() then return end
 
@@ -443,17 +489,56 @@ function main()
     if #missingFiles > 0 then
         local missingFileText = #missingFiles == 1 and "file" or "files"
         sampAddChatMessage(("[%s] {FFFFFF}Some dependencies are missing, downloading now... (Missing: %d %s)"):format(shortName:upper(), #missingFiles, missingFileText), 0xBA4747) -- #BA4747
-        for _, file in ipairs(missingFiles) do
-            print(file.url)
-            print(file.path)
-        end
     end
 
-    wait(-1)
+    local lastHeartbeat = os.clock()
+    while true do
+        if startup.ready and startup.runMain then break end
+
+        if startup.failed then
+            sampAddChatMessage(("[%s] {FFFFFF}Startup failed: %s. Fix the issue and reload the script."):format(shortName:upper(), startup.failed), 0xBA4747)
+            wait(-1)
+        end
+
+        -- downloads that never complete (dead network) would otherwise be
+        -- silent forever; keep a low-frequency heartbeat in the log
+        if os.clock() - lastHeartbeat > 30 then
+            lastHeartbeat = os.clock()
+            startupStage("still waiting on dependency downloads...")
+        end
+
+        if startup.downloadResult then
+            local result = startup.downloadResult
+            startup.downloadResult = nil
+            if result.ok and startup.initCallback then
+                startupStage("downloads validated — initializing in place (no reload)")
+                local okInit, initErr = pcall(startup.initCallback)
+                if not okInit or not startup.ready then
+                    -- fallback: the old full-reload path, kept as safety net
+                    startupStage("in-place init failed" .. (initErr and (": " .. tostring(initErr)) or "") .. " — reloading script as fallback")
+                    wait(500)
+                    thisScript():reload()
+                    wait(-1)
+                end
+            else
+                for _, file in ipairs(result.invalid) do
+                    print(("[startup] failed: %s -> %s"):format(file.url, tostring(file.reason)))
+                end
+                startup.failed = #result.invalid > 0
+                    and "dependency downloads failed validation (see log)"
+                    or "dependency downloads failed (connection?)"
+            end
+        end
+
+        wait(50)
+    end
+
+    startup.runMain()
 end
 
 local okScript, resultScript = pcall(checkAndDownloadDependencies, function()
 statusMessages = {success = {}, failed = {}}
+startupStage("dependencies present — initializing")
 
 -- Modules split out of this file live in lib/autobind/ and load into this
 -- same Lua state (most functions stay global transitionally; fastmap is
@@ -502,6 +587,7 @@ require('autobind.ui.style')
 require('autobind.ui.menus').init(core)
 require('autobind.features')          -- owns dialogIds + sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText
 require('autobind.chat').init(core)   -- owns clrRGBA + sampev.onServerMessage (single slots; do not redefine here)
+startupStage("autobind modules required")
 
 local staleLibs, satisfiedLibs = {}, {}
 for _, dep in ipairs(dependencies) do
@@ -531,6 +617,19 @@ for _, dep in ipairs(dependencies) do
             end
         else
             table.insert(statusMessages.failed, ("%s (%s)"):format(depName, removeScriptPath(mod)))
+            -- post-mortem: log WHY the require failed (missing vs empty vs
+            -- corrupt/parse) instead of leaving just the require error
+            for _, depFile in ipairs(dep.localFiles or (dep.localFile and {dep.localFile}) or {}) do
+                local depPath = Paths.libraries .. depFile:gsub("/", "\\")
+                if depFile:lower():find("%.lua$") then
+                    local okFile, why = validateDownloadedFile(depPath)
+                    if not okFile then
+                        startupStage(("dependency %s: %s failed validation: %s"):format(depName, depFile, tostring(why)))
+                    end
+                elseif fileMissingOrEmpty(depPath) then
+                    startupStage(("dependency %s: %s is missing or empty"):format(depName, depFile))
+                end
+            end
         end
     end
 end
@@ -539,6 +638,7 @@ print("Loaded modules: " .. table.concat(statusMessages.success, ", "))
 if #statusMessages.failed > 0 then
     print("Failed to load modules: " .. table.concat(statusMessages.failed, ", "))
 end
+startupStage("dependency loop done")
 
 -- Module pins: autobind's own modules are versioned as a set by the script
 -- version, but a pre-b25 updateScript (single-file) leaves them stale when
@@ -550,7 +650,7 @@ for _, pin in ipairs({
     -- 0.2.1 pins deliberately step past the 0.2.0 depsync markers left by
     -- the b25 in-callback-rename bug, so affected installs retry
     {name = "core",    mod = core,    file = "autobind/core.lua",    required = "0.2.1"},
-    {name = "fastmap", mod = fastmap, file = "autobind/fastmap.lua", required = "0.2.1"},
+    {name = "fastmap", mod = fastmap, file = "autobind/fastmap.lua", required = "0.2.3"},
 }) do
     local installedVersion = (pin.mod and pin.mod._VERSION) or "0.0.0"
     if compareVersions(installedVersion, pin.required) == -1 then
@@ -659,6 +759,8 @@ do
         end
     end
 end
+
+startupStage("version pins checked")
 
 script_dependencies(table.unpack(statusMessages.success))
 
@@ -1777,7 +1879,10 @@ function setCharSpeed(ped, speed)
     setCharVelocity(ped, vx, vy, vz)
 end
 
-function main()
+-- The real main loop. Assigned to the startup barrier instead of defining
+-- global main(): the bootstrap main() is already running when deferred
+-- (post-download) init happens, so it dispatches here once ready.
+startup.runMain = function()
     checkImageFiles()
 
     if not isSampLoaded() or not isSampfuncsLoaded() then return end
@@ -1802,7 +1907,7 @@ function main()
     end
     
     registerAutobindCommands()
-    disableF1KeyAndDialog()
+    --disableF1KeyAndDialog()
     setupRadio()
 
     safeThread("thread:entry:3", function()
@@ -2583,13 +2688,12 @@ imgui.OnInitialize(function()
     imgui.GetIO().IniFilename = nil
 
     local defaultFont = Files.trebucbd
-    assert(doesFileExist(defaultFont), string.format('[%s] Font "%s" doesn\'t exist!', shortName:upper(), defaultFont))
-
     if doesFileExist(Files.samsungSans) then
         debugMessage("Font Samsung Sans found, using it as default font.", true, true)
         defaultFont = Files.samsungSans
     else
         debugMessage("Font Samsung Sans not found, using default font.", true, true)
+        assert(doesFileExist(defaultFont), string.format('[%s] Font "%s" doesn\'t exist!', shortName:upper(), defaultFont))
     end
 
     for _, font in pairs(fontData) do
@@ -3339,6 +3443,9 @@ end).HideCursor = true
 -- Every sampev handler (entry + modules) is now assigned; wrap them all so
 -- a handler error is captured/reported instead of killing the script.
 errors.wrapSampEvents()
+
+startupStage("initialization complete — ready")
+startup.ready = true
 
 end) -- End of checkAndDownloadDependencies
 

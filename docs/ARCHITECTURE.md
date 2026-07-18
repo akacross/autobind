@@ -1,8 +1,12 @@
 # Architecture
 
 The script was refactored (2026-07) from a single 11,072-line file into an
-entry script plus 16 modules under `lib/autobind/`. The entry is now ~2,880
+entry script plus 16 modules under `lib/autobind/`. The entry is now ~3,460
 lines. This document records the design so future changes keep it working.
+
+**Startup, dependency validation, and the initialization barrier have
+their own document: [STARTUP.md](STARTUP.md)** — read it before touching
+the bootstrap, the `dependencies` table, downloads, or version pins.
 
 ## The one fact everything relies on
 
@@ -15,22 +19,22 @@ auto-loads `.lua` files sitting directly in `moonloader/`.
 
 | Module | Lines¹ | Owns |
 |---|---|---|
-| `core.lua` | ~320 | shared context (`M.setup`), config load/save/reset, updater + download helpers |
+| `core.lua` | ~456 | shared context (`M.setup`), config load/save/reset, updater + download helpers |
 | `utils.lua` | ~400 | pure helpers: version compare/parse, `_str`, chat/log/debug, radio/time/weather names, timers, `toggleBind`, player queries |
-| `errors.lua` | ~430 | `safeCall`/`captureError` globals, `errors-*.log` crash logs, sampev handler wrapping, optional Sentry-compatible remote reporting (lanes POST worker, pending-queue persistence, moonloader.log crash scan) |
-| `chat.lua` | ~1,840 | `clrRGBA`, the HRP/LRP handler tables, `setMessageHandlers`, **sampev.onServerMessage** |
-| `commands.lua` | ~1,010 | `clientCommands` (global), `/ab` subcommands, both registrars |
-| `keybinds.lua` | ~465 | `keyFunctions` dispatch, `createKeybinds`, key helpers, keybind editor UI |
-| `vest.lua` | ~165 | vest send/accept core, `setDonorGuardTime` |
-| `wanted.lua` | ~480 | wanted-list state/format/refresh + its two render functions |
-| `lockers.lua` | ~455 | locker kits, dialogs, locker menus, `createCheckbox`/`createMenu` |
-| `capture.lua` | ~165 | auto-capture, gang zone bounds, `handleCapture`, `updateFaction` |
-| `features.lua` | ~665 | `dialogIds`, autofind/sprunk/AFK/dialog loops, `functionsToRun` + `listenToFunctions`, vehicle-storage dialog, **sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText** |
-| `fastmap.lua` | ~1,010 | map cdefs + marker/checkpoint accessors, all map math and render passes |
-| `hud.lua` | ~210 | screen-text elements, fonts, draw/drag |
-| `ui/style.lua` | ~245 | `imguiRGBA`, `pivotTypes`, theme (`apply_custom_style`), window chrome |
-| `ui/widgets.lua` | ~140 | `fa` icons, `getImGuiFontIcon`, font-menu widget |
-| `ui/menus.lua` | ~1,215 | every settings tab / menu renderer, `SKINS_ATLAS` |
+| `errors.lua` | ~566 | `safeCall`/`captureError` globals, `errors-*.log` crash logs, sampev handler wrapping, optional Sentry-compatible remote reporting (lanes POST worker, pending-queue persistence, moonloader.log crash scan) |
+| `chat.lua` | ~1,799 | `clrRGBA`, the HRP/LRP handler tables, `setMessageHandlers`, **sampev.onServerMessage** |
+| `commands.lua` | ~1,093 | `clientCommands` (global), `/ab` subcommands, both registrars |
+| `keybinds.lua` | ~476 | `keyFunctions` dispatch, `createKeybinds`, key helpers, keybind editor UI |
+| `vest.lua` | ~169 | vest send/accept core, `setDonorGuardTime` |
+| `wanted.lua` | ~484 | wanted-list state/format/refresh + its two render functions |
+| `lockers.lua` | ~475 | locker kits, dialogs, locker menus, `createCheckbox`/`createMenu` |
+| `capture.lua` | ~184 | auto-capture, gang zone bounds, `handleCapture`, `updateFaction` |
+| `features.lua` | ~718 | `dialogIds`, autofind/sprunk/AFK/dialog loops, `functionsToRun` + `listenToFunctions`, vehicle-storage dialog, **sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText** |
+| `fastmap.lua` | ~1,043 | map cdefs + marker/checkpoint accessors, all map math and render passes |
+| `hud.lua` | ~254 | screen-text elements, fonts, draw/drag |
+| `ui/style.lua` | ~263 | `imguiRGBA`, `pivotTypes`, theme (`apply_custom_style`), window chrome |
+| `ui/widgets.lua` | ~200 | `fa` icons, `getImGuiFontIcon`, font-menu widget |
+| `ui/menus.lua` | ~1,268 | every settings tab / menu renderer, `SKINS_ATLAS` |
 
 ¹ approximate, including headers/mirrors.
 
@@ -97,13 +101,18 @@ construction (`factionData` reads `Faction.activeFactions`) or using
   `validateDownloadedFile` (non-empty, not an HTML/404 error page, `.lua`
   must parse) before it is trusted; invalid downloads are deleted, never
   installed. The bootstrap will not reload-loop against a broken repo.
-- **Version pins (b25)**: the `version` fields on akacross libs in
-  `dependencies` are enforced at load — a stale lib is redownloaded
-  (staged + validated) and the script reloads once.
+- **Version pins (b25/b26)**: the `version` fields on akacross libs in
+  `dependencies` — and the module pins on core.lua/fastmap.lua — are
+  enforced at load: a stale file is redownloaded (staged + validated +
+  installed with a rename→copy fallback) and the script reloads once.
   `config/autobind/depsync.json` records the last attempted pin per file
   to prevent loops when the repo is behind. **When you change an akacross
-  lib, bump its `_VERSION` AND the pin in `dependencies` — that pair is
-  the depends contract that pushes the fix to existing installs.**
+  lib or a pinned module, bump its `_VERSION` AND the pin in the entry —
+  that pair is the depends contract that pushes the fix to existing
+  installs.**
+- **Startup barrier (b28)**: the real main loop is `startup.runMain`,
+  gated on `startup.ready`; missing dependencies download + validate and
+  initialization continues in place — no reload. Details: STARTUP.md.
 - **Atomic updates (b25)**: `core.updateScript` upgrades the release as one
   set — new entry + the release manifest's `files` list (update.json,
   lib-relative paths; falls back to the entry's own module+akacross set).

@@ -221,10 +221,14 @@ function customTitleBar(label, title)
 
     imgui.SetCursorPos(titleMainPos)
     imgui.PushStyleColor(imgui.Col.ChildBg, Windows.colors.titleBar)
+    -- font must be pushed BEFORE BeginChild: ImGui 1.92 snapshots stack
+    -- sizes at Begin* and complains at End* if they changed within the
+    -- scope (push-inside/pop-outside ran fine on 1.72, warns every frame
+    -- now). The font stays active through the close button below.
+    imgui.PushFont(fontData.medium.ptr)
     titleChildSize.x = Menu.size.x - titleCloseBtnSize.x
     imgui.BeginChild(childId, titleChildSize, false)
 
-    imgui.PushFont(fontData.medium.ptr)
     imgui.SetCursorPos(titleTextPos)
     imgui_funcs.TextColoredRGB(title)
 
