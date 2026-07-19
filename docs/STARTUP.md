@@ -7,13 +7,19 @@ and how it heals a broken install along the way. State as of 1.8.32b28.
 
 - **Deterministic**: every stage waits on explicit readiness, not timing.
 - **SAMP-free dependency phase (b32)**: the whole scan/download/validate
-  phase runs at game load with **zero SAMP dependency** — no SAMPFUNCS/CLEO
-  required, no chat. The SAMP-API compat libs (RakLua/SF.lua) load *after*
-  downloads (`loadSampCompat`, past the download gate); the SAMP gate lives
-  only in `runMain`. Progress shows in a native-rendered window, not chat.
-- **Self-healing without reloads**: missing/corrupt dependencies — now
-  including the RakLua/SF.lua/sampapi compat libs — are downloaded,
-  validated, and initialization continues in the same launch.
+  phase runs at game load with **zero SAMP dependency** — no chat, no
+  waiting on SAMP. The SAMP gate lives only in `runMain`. Progress shows in
+  a native-rendered window, not chat.
+- **SAMP-API layer (b33)**: RakLua + SF.lua load at the **top of the
+  script**, but only when `SAMPFUNCS.asi` is NOT loaded — if SAMPFUNCS
+  (+ CLEO) is present it provides the SAMP API and the trio is skipped.
+  These libs (RakLua/SF.lua/sampapi) are an **end-user base-install
+  prerequisite**, NOT downloaded by autobind; a missing one prints a clear
+  message and stops. Loading them at the top only *defines* the SAMP API —
+  it makes no SAMP call — so the download phase stays SAMP-free.
+- **Self-healing without reloads**: missing/corrupt *downloadable*
+  dependencies (mimgui, samp.events, akacross libs, autobind modules) are
+  downloaded, validated, and initialization continues in the same launch.
   `thisScript():reload()` exists only as a last-resort fallback.
 - **Validate before trust**: no downloaded file is used until it is
   non-empty, not an HTML error page, and (for `.lua`) actually parses.
@@ -25,19 +31,21 @@ and how it heals a broken install along the way. State as of 1.8.32b28.
 ```
 MoonLoader loads autobind.lua (top level runs)
 │
-├─ paths/files/urls built, branch file read   (NO SAMP-API require here)
-├─ dependency manifest (`dependencies` table) declared — now includes the
-│  RakLua/SF.lua/sampapi compat libs (required=false, self-heal)
+├─ SAMP-API layer (b33): if NOT isSampfuncsLoaded() → require RakLua +
+│  SF.lua (end-user base install; only DEFINES samp*, makes no SAMP call);
+│  else skip (SAMPFUNCS/CLEO provide it)
+├─ paths/files/urls built, branch file read
+├─ dependency manifest (`dependencies` table) declared (moonloader.lua +
+│  sampfuncs.lua always kept; RakLua/SF.lua/sampapi are NOT here)
 ├─ validators defined: validateDownloadedFile, installStagedFile,
 │  fileMissingOrEmpty; `startup` barrier + `startup.progress` created;
-│  loadSampCompat() defined; bootstrap onD3DPresent (native window) defined
+│  bootstrap onD3DPresent (native window) defined
 │
 ├─ checkAndDownloadDependencies(initCallback)          [top level, pcall]
 │   ├─ scan every dependency file: MISSING = absent OR zero-byte OR unreadable
 │   │
 │   ├─ nothing missing ──────────► initCallback() runs SYNCHRONOUSLY:
 │   │                              ┌────────────────────────────────────┐
-│   │                              │ loadSampCompat() (RakLua/SF.lua)   │
 │   │                              │ require all autobind modules       │
 │   │                              │ core.setup(ctx); module .init(core)│
 │   │                              │ dependency require loop (+ logs)   │
@@ -156,19 +164,23 @@ Every line: `[startup] <seconds since load> <message>`.
 
 ## Vendored / SAMP-API libs
 
-Three tiers of lib management:
+Tiers of lib management:
 - **Managed** (versioned + pinned + in the update `files` manifest):
   autobind modules, the akacross libs. Change → bump version → reaches
   everyone via updateScript.
 - **Download-if-missing** (in `dependencies`, no version): third-party
-  vendored libs (mimgui, samp.events, lanes, …) **and now RakLua/SF.lua/
-  sampapi** (b32). Auto-downloaded when missing/zero-byte; not re-fetched
-  on update. A patched vendored file only reaches existing installs if it
-  is *also* added to the update `files` manifest — **rule: any vendored lib
-  autobind patches gets a manifest entry** (done for notifications.lua and
-  the two patched SF.lua files).
-- sampapi's 186 files are download-if-missing but intentionally kept OUT of
-  the update manifest (they'd bloat every atomic update; they rarely change).
+  vendored libs (mimgui, samp.events, lanes, moonloader.lua, sampfuncs.lua,
+  …). Auto-downloaded when missing/zero-byte; not re-fetched on update. A
+  patched vendored file only reaches existing installs if it is *also*
+  added to the update `files` manifest — **rule: any vendored lib autobind
+  patches gets a manifest entry** (done for notifications.lua and the two
+  patched SF.lua files).
+- **Base-install prerequisite** (NOT in `dependencies`, not downloaded):
+  the SAMP-API compat trio **RakLua / SF.lua / sampapi** (b33). The end
+  user installs these; autobind requires them at the top of the script only
+  when SAMPFUNCS isn't loaded, and a missing one stops the script with a
+  clear message. (b32 briefly made them download-if-missing — reverted:
+  fewer libs to pull, and 186 sampapi files aren't autobind's to manage.)
 
 ## Failure modes & recovery
 

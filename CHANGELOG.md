@@ -4,6 +4,88 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b35] — 2026-07-18 — de-globalization 3 & 4: chat + hud
+
+Slices 3 and 4 of the de-globalization pass (fastmap=b24, lockers=b29).
+
+### Changed
+- `lib/autobind/chat.lua` (`_VERSION` 0.2.0) defines no globals: `clrRGBA`
+  (nothing external read it), the faction APB reporter state
+  (`factionChargeReporter`/`factionArrestReporter`), and `setMessageHandlers`
+  are module-local. The entry binds `chatM` and calls
+  `chatM.setMessageHandlers()`; its two reporter nil-inits are removed
+  (chat owns that state now).
+- `lib/autobind/hud.lua` (`_VERSION` 0.2.0) defines no globals: fonts/draw/
+  drag functions and `myFonts`/`dragState`/`flagValues` are module-local.
+  The entry uses `hudM.createFonts`/`hudM.drawElements`/`hudM.dragElements`
+  and `ui/widgets.lua` uses `hudM.createFont`.
+
+### Verified
+- GSET audit on both = zero globals; codebase-wide bytecode scan = zero
+  bare references to the converted names; forward audits clean; full-chain
+  smoke extended with chat + hud surface and no-leak assertions.
+
+## [1.8.32b34] — 2026-07-18 — dispatch crash: guard the name-resolution loop (leading theory)
+
+A client on **b31** (which already has every b30/b31 guard) still hit the
+HQ-dispatch client crash — which means the b30 `sampGetPlayerColor(-1)`
+theory was NOT the reported crash (b31's autobind-side guards already cover
+that path without a native call). The leading remaining candidate is the
+one native chain b31 didn't guard: `sampGetPlayerIdByNickname` scans the
+**whole player pool** calling `sampGetPlayerNickname(i)` — which runs
+unguarded `__thiscall`s (`RefNetGame():UpdatePlayers`, `pool:GetName`) and a
+raw `ffi.string` on the returned pointer. Autobind runs this for every
+faction/HQ dispatch line, and on an unstreamed name the loop runs to
+completion. See docs/CRASH_ANALYSIS.md.
+
+### Added (defensive — SF.lua, 5th autobind patch)
+- `sampGetPlayerNickname` null-guards each `__thiscall` receiver
+  (`RefNetGame`, player pool) and the `GetName` pointer before `ffi.string`,
+  returning `''` instead of dereferencing null.
+- `sampIsPlayerConnected` (called for every id in that same scan) null-guards
+  the `RefNetGame`/pool receivers in addition to the b30 id-bounds check.
+- `SFlua/player.lua` is in the update `files` manifest (since b32), so these
+  reach existing installs — not just fresh ones.
+
+**NOT confirmed as the fix.** Per the b30 mis-attribution lesson, the
+definitive step is the isolation test (disable autobind's
+`onServerMessage`; if HQ lines still crash, it's another plugin — note the
+`SCM Op: 0x685` CLEO context in the dumps). These guards are cheap
+belt-and-suspenders that can't hurt and might close it.
+
+## [1.8.32b33] — 2026-07-18 — SAMP-API layer: end-user installed + auto-skip under SAMPFUNCS
+
+Refines b32. The SAMP-API compat trio (RakLua / SF.lua / sampapi) is a
+base-install prerequisite the end user provides — not something autobind
+should download. b32 had added all 209 of those files to the dependency
+table; that's removed. Fewer libs to pull, less to keep in sync.
+
+### Changed
+- **RakLua / SF.lua / sampapi removed from the `dependencies` table** (the
+  209-entry block from b32). They are no longer downloaded or self-healed;
+  a missing one is a clear prerequisite error at load, not a silent fetch.
+- **SAMP-API requires moved back to the top of the script** (out of the
+  post-download `loadSampCompat`, which is deleted), now behind an
+  automatic check: **if `SAMPFUNCS.asi` is loaded (`isSampfuncsLoaded()`),
+  the RakLua/SF.lua trio is skipped entirely** — SAMPFUNCS (+ CLEO) already
+  provide the SAMP API. Otherwise RakLua + SF.lua load (the no-SAMPFUNCS
+  path). A missing/broken trio prints a clear "install these or run with
+  SAMPFUNCS + CLEO" message and stops, instead of a cryptic require error.
+- `moonloader.lua` and `sampfuncs.lua` remain in the dependency table
+  (always needed).
+
+### Unchanged from b32 (kept)
+- The dependency/download phase is still SAMP-call-free (the top requires
+  only *define* the SAMP API; nothing calls it during download), and the
+  native `render*` progress window still shows while the remaining
+  downloadable deps (mimgui, samp.events, akacross libs, autobind modules)
+  are fetched. The SAMP gate stays in `runMain`.
+
+### Verified
+- Parse + full-chain + bootstrap + window-gating smokes. Static: no
+  `loadSampCompat`, no `*_compat` dependency entries; `moonloader.lua` +
+  `sampfuncs.lua` still present; bootstrap `main()` still has no `samp*`.
+
 ## [1.8.32b32] — 2026-07-18 — SAMP-free bootstrap + native progress window + SAMP-lib self-heal
 
 The dependency/download phase now runs at game load with **zero SAMP

@@ -3,9 +3,15 @@
 Analysis of three SA-MP 0.3.7 client crash reports (`crash.txt`, `crash 2.txt`,
 `crash 3.txt`, from `/mnt/data/Downloads/`). All three are **the same crash**.
 
-## RESOLVED (1.8.32b30) — it WAS autobind
+## b30 hardening — a real latent bug, but attribution now IN DOUBT
 
-**Confirmed root cause:** autobind's `chat.lua` fed an **invalid player id
+> **UPDATE (b31 client still crashed — see the "Post-fix report" section):** the
+> `-1 → sampGetPlayerColor` bug described here was real and worth fixing, but a
+> client on b31 (which carries these guards) still hit the identical crash, so
+> this was **probably not the crash that was actually reported**. Treat the
+> section below as "a latent bug b30 fixed," not "the resolved root cause."
+
+**The latent bug b30 fixed:** autobind's `chat.lua` fed an **invalid player id
 (`-1`)** into `sampGetPlayerColor`. `sampGetPlayerIdByNickname`
 (lib/akacross/functions.lua:212) returns `-1` when the named player isn't
 streamed — and faction/HQ dispatch lines name exactly those players. `-1` is
@@ -24,6 +30,72 @@ and autologin-terminate crashes). Regular chat names the streamed *speaker*
 nickname→id→native chain; `chat.lua`/`wanted.lua` normalize `-1`→nil and
 guard the pool natives; SF.lua `sampIsPlayerConnected` bounds-checks the id at
 the source. See the b30 CHANGELOG entry.
+
+## Post-fix report — `crash 5.txt` (stale client, not a regression)
+
+A 4th dump (`crash 5.txt`) arrived **after** the fix and is the **identical
+crash**: exception `0x71C4C713` (same `...C713` = lua51.dll `0x4C713`, shifted
+`+0x7A0000` from report 1 with every sibling stack address shifting by the same
+delta), `EAX/ECX/ESI` all zero (null `this`), blue `0x2641FE00` at `+010C`, and
+the trigger string:
+
+> "HQ: Suspect: {D8D8D8}Nik Kinseb{2641FE} - Crime: {D8D8D8}Attempted Murder [H…"
+
+**The producing client was on b31** (confirmed by the author — b31 was the
+build handed to that user). b31 already carries every b30/b31 guard, so the
+earlier "stale pre-b30 client" reading is **WRONG**, and — more importantly —
+so is b30's root-cause attribution. See below.
+
+**Why the b30 color-path theory does NOT explain this crash:** the b31
+autobind-side guards already neutralise the `sampGetPlayerColor` path *without
+needing the SF.lua patch*:
+
+1. `chat.lua` — the `^HQ:%s*Suspect:` handler resolves the suspect via
+   `resolvePlayerId`, which returns **nil** (never `-1`) for a not-found name.
+2. `wanted.lua` — `safeGetPlayerColor(entry.id)` / `isValidPlayerId(entry.id)`
+   short-circuit on `nil` *before* any native (`nil` fails the
+   `type(id)=='number'` test — `sampIsPlayerConnected` is never reached).
+
+So if the reported crash were the id→`sampGetPlayerColor` path, **a b31 client
+could not hit it.** It did. Therefore b30 fixed a real latent bug (a bad `-1`
+into the pool) but that was **most likely never the crash actually reported**.
+
+**Leading refined theory — the name-resolution loop (unguarded in b31):** every
+crashing category (backup + HQ-Suspect) calls `resolvePlayerId(name)` →
+`sampGetPlayerIdByNickname` (`akacross/functions.lua:212`), which loops the
+**whole player pool** calling `sampGetPlayerNickname(i)` for each connected id.
+`sampGetPlayerNickname` (`SFlua/player.lua`) runs
+`netgame.RefNetGame():UpdatePlayers()` and `ffi.string(playerpool():GetName(i))`
+— a chain of `__thiscall`s plus a raw `ffi.string` on a returned pointer, with
+**no null guard**. A dispatch name is usually not matched, so the loop runs to
+**completion** (max exposure); a normal chat speaker is found early (min
+exposure). That fits "only dispatch/HQ lines, deterministic" and the null-`this`
+(`ECX=0`) `__thiscall` signature better than the color path did. This is a
+*theory*, not a confirmed cause.
+
+## ISOLATION TEST DONE (2026-07-18) — CONFIRMED autobind's HRP message table
+
+The author ran the definitive test: **commented out the HRP `onServerMessage`
+handler table in `chat.lua`**, gave that build to the crashing user, and they
+played for an extended session **with no crash**. So the crash is in autobind's
+HRP chat-message handling — not another plugin, not the SF.lua layer in the
+abstract, but the code that runs when those handlers process a server line.
+
+**What this confirms and what it doesn't:**
+- Confirmed: the fault is reached *through* an HRP handler's work. The handlers
+  overwhelmingly funnel into `resolvePlayerId` → `sampGetPlayerIdByNickname`'s
+  full-pool scan (the native chain b34 guards) and, before b30, the
+  `sampGetPlayerColor` path (already guarded). b34's null-guards on
+  `sampGetPlayerNickname`/`sampIsPlayerConnected` are therefore a **targeted**
+  fix, not a guess.
+- NOT yet confirmed: that b34/b35 (guards ON, handlers RE-ENABLED) stops it for
+  that user. The isolation test ran with the handlers OFF entirely.
+
+**Validation still owed:** give that user a **b34+ build with the handlers
+enabled** and confirm no crash. If it still crashes with the guards on, narrow
+within the table — bisect the handler group (backup vs APB vs radio), then stop
+calling the full-pool `resolvePlayerId` on unstreamed dispatch names at all
+(the handlers only need the id for display; they can show the name without it).
 
 ## Original verdict (superseded — kept for the diagnostic trail)
 

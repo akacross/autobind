@@ -1,12 +1,28 @@
 script_name("autobind")
-script_version("1.8.32b32")
+script_version("1.8.32b35")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
--- SAMP-API compat layer (RakLua + SF.lua) is loaded LATER — see
--- loadSampCompat() past the dependency download below. The whole
--- dependency/download phase runs with zero SAMP dependency (at game load,
--- no SAMPFUNCS/CLEO needed), so the compat libs must not be required here.
+-- SAMP-API layer. Two ways to get it, checked in order:
+--   1. SAMPFUNCS.asi (+ CLEO.asi) already provide the SAMP Lua API — if
+--      SAMPFUNCS is loaded, use it and skip the RakLua/SF.lua trio entirely
+--      (fewer libs, less to keep in sync).
+--   2. Otherwise load RakLua + SF.lua, which provide the same API WITHOUT
+--      SAMPFUNCS/CLEO. These (RakLua/SF.lua/sampapi) are NOT downloaded by
+--      autobind — the end user installs them as part of the base bundle;
+--      a missing one is a hard prerequisite error, surfaced clearly here.
+if not isSampfuncsLoaded() then
+    local ok, err = pcall(function()
+        local RakLua = require('RakLua')
+        RakLua.defineSampLuaCompatibility()
+        pcall(require, 'sflua')
+    end)
+    if not ok then
+        print(("[autobind] SAMP compatibility libraries (RakLua/SF.lua/sampapi) are missing or broken: %s"):format(tostring(err)))
+        print("[autobind] Install them, or run with SAMPFUNCS.asi + CLEO.asi. Script cannot continue.")
+        return
+    end
+end
 
 local scriptPath = thisScript().path
 local scriptName = thisScript().name
@@ -271,234 +287,7 @@ local dependencies = {
             "autobind/ui/widgets.lua", 
             "autobind/ui/menus.lua"
         }
-    },
-    -- SAMP-API compatibility libs (RakLua + SF.lua + sampapi). Listed so
-    -- the download bootstrap self-heals a missing/partial install instead
-    -- of dying at require. required=false: fetched only when a file is
-    -- missing/empty; deliberately NOT in update.json `files` (186 sampapi
-    -- files would bloat every atomic update — they rarely change).
-    -- GENERATED: regenerate if the vendored trees change.
-    {required = false, name = "raklua_compat",
-        localFiles = {
-            "RakLua.lua",
-            "RakLuaDll.dll",
-        }
-    },
-    {required = false, name = "sflua_compat",
-        localFiles = {
-            "SFlua/basic.lua",
-            "SFlua/cdef/bitstream.lua",
-            "SFlua/cdef/dxut.lua",
-            "SFlua/cdef/stringcompressor.lua",
-            "SFlua/chat.lua",
-            "SFlua/color.lua",
-            "SFlua/deathwindow.lua",
-            "SFlua/dialog.lua",
-            "SFlua/game.lua",
-            "SFlua/gangzone.lua",
-            "SFlua/init.lua",
-            "SFlua/input.lua",
-            "SFlua/label.lua",
-            "SFlua/netgame.lua",
-            "SFlua/object.lua",
-            "SFlua/pickup.lua",
-            "SFlua/player.lua",
-            "SFlua/raknet.lua",
-            "SFlua/scoreboard.lua",
-            "SFlua/textdraw.lua",
-            "SFlua/vehicle.lua",
-        }
-    },
-    {required = false, name = "sampapi_compat",
-        localFiles = {
-            "sampapi/CMatrix.lua",
-            "sampapi/CPoint.lua",
-            "sampapi/CRect.lua",
-            "sampapi/CVector.lua",
-            "sampapi/init.lua",
-            "sampapi/metatype.lua",
-            "sampapi/shared.lua",
-            "sampapi/v037r1/AimStuff.lua",
-            "sampapi/v037r1/Animation.lua",
-            "sampapi/v037r1/CActor.lua",
-            "sampapi/v037r1/CActorPool.lua",
-            "sampapi/v037r1/CAudio.lua",
-            "sampapi/v037r1/CAudioStream.lua",
-            "sampapi/v037r1/CCamera.lua",
-            "sampapi/v037r1/CChat.lua",
-            "sampapi/v037r1/CChatBubble.lua",
-            "sampapi/v037r1/CConfig.lua",
-            "sampapi/v037r1/CDeathWindow.lua",
-            "sampapi/v037r1/CDialog.lua",
-            "sampapi/v037r1/CEntity.lua",
-            "sampapi/v037r1/CFonts.lua",
-            "sampapi/v037r1/CGame.lua",
-            "sampapi/v037r1/CGangZonePool.lua",
-            "sampapi/v037r1/CHelpDialog.lua",
-            "sampapi/v037r1/CHttpClient.lua",
-            "sampapi/v037r1/CInput.lua",
-            "sampapi/v037r1/CLabel.lua",
-            "sampapi/v037r1/CLabelPool.lua",
-            "sampapi/v037r1/CLicensePlate.lua",
-            "sampapi/v037r1/CLocalPlayer.lua",
-            "sampapi/v037r1/CMenu.lua",
-            "sampapi/v037r1/CMenuPool.lua",
-            "sampapi/v037r1/CNetGame.lua",
-            "sampapi/v037r1/CNetStats.lua",
-            "sampapi/v037r1/CObject.lua",
-            "sampapi/v037r1/CObjectEdit.lua",
-            "sampapi/v037r1/CObjectMaterialText.lua",
-            "sampapi/v037r1/CObjectPool.lua",
-            "sampapi/v037r1/CObjectSelection.lua",
-            "sampapi/v037r1/CPed.lua",
-            "sampapi/v037r1/CPickupPool.lua",
-            "sampapi/v037r1/CPlayerInfo.lua",
-            "sampapi/v037r1/CPlayerPool.lua",
-            "sampapi/v037r1/CPlayerTags.lua",
-            "sampapi/v037r1/CRemotePlayer.lua",
-            "sampapi/v037r1/CScoreboard.lua",
-            "sampapi/v037r1/CSpawnScreen.lua",
-            "sampapi/v037r1/CSrvNetStats.lua",
-            "sampapi/v037r1/CTextDraw.lua",
-            "sampapi/v037r1/CTextDrawPool.lua",
-            "sampapi/v037r1/CTextDrawSelection.lua",
-            "sampapi/v037r1/CVehicle.lua",
-            "sampapi/v037r1/CVehiclePool.lua",
-            "sampapi/v037r1/Commands.lua",
-            "sampapi/v037r1/ControllerState.lua",
-            "sampapi/v037r1/Debug.lua",
-            "sampapi/v037r1/DebugScript.lua",
-            "sampapi/v037r1/Exception.lua",
-            "sampapi/v037r1/GUI.lua",
-            "sampapi/v037r1/InputHandler.lua",
-            "sampapi/v037r1/KeyStuff.lua",
-            "sampapi/v037r1/RPC.lua",
-            "sampapi/v037r1/Scripting.lua",
-            "sampapi/v037r1/Settings.lua",
-            "sampapi/v037r1/SpecialAction.lua",
-            "sampapi/v037r1/Synchronization.lua",
-            "sampapi/v037r1/VehicleSelection.lua",
-            "sampapi/v037r1/v037r1.zip",
-            "sampapi/v037r3/AimStuff.lua",
-            "sampapi/v037r3/Animation.lua",
-            "sampapi/v037r3/CActor.lua",
-            "sampapi/v037r3/CActorPool.lua",
-            "sampapi/v037r3/CAudio.lua",
-            "sampapi/v037r3/CAudioStream.lua",
-            "sampapi/v037r3/CCamera.lua",
-            "sampapi/v037r3/CChat.lua",
-            "sampapi/v037r3/CChatBubble.lua",
-            "sampapi/v037r3/CConfig.lua",
-            "sampapi/v037r3/CDeathWindow.lua",
-            "sampapi/v037r3/CDialog.lua",
-            "sampapi/v037r3/CEntity.lua",
-            "sampapi/v037r3/CFont.lua",
-            "sampapi/v037r3/CFonts.lua",
-            "sampapi/v037r3/CGame.lua",
-            "sampapi/v037r3/CGangZonePool.lua",
-            "sampapi/v037r3/CHelpDialog.lua",
-            "sampapi/v037r3/CHttpClient.lua",
-            "sampapi/v037r3/CInput.lua",
-            "sampapi/v037r3/CLabel.lua",
-            "sampapi/v037r3/CLabelPool.lua",
-            "sampapi/v037r3/CLicensePlate.lua",
-            "sampapi/v037r3/CLocalPlayer.lua",
-            "sampapi/v037r3/CMenu.lua",
-            "sampapi/v037r3/CMenuPool.lua",
-            "sampapi/v037r3/CNetGame.lua",
-            "sampapi/v037r3/CNetStats.lua",
-            "sampapi/v037r3/CObject.lua",
-            "sampapi/v037r3/CObjectEdit.lua",
-            "sampapi/v037r3/CObjectMaterialText.lua",
-            "sampapi/v037r3/CObjectPool.lua",
-            "sampapi/v037r3/CObjectSelection.lua",
-            "sampapi/v037r3/CPed.lua",
-            "sampapi/v037r3/CPickupPool.lua",
-            "sampapi/v037r3/CPlayerInfo.lua",
-            "sampapi/v037r3/CPlayerPool.lua",
-            "sampapi/v037r3/CPlayerTags.lua",
-            "sampapi/v037r3/CRemotePlayer.lua",
-            "sampapi/v037r3/CScoreboard.lua",
-            "sampapi/v037r3/CSpawnScreen.lua",
-            "sampapi/v037r3/CSrvNetStats.lua",
-            "sampapi/v037r3/CTextDraw.lua",
-            "sampapi/v037r3/CTextDrawPool.lua",
-            "sampapi/v037r3/CTextDrawSelection.lua",
-            "sampapi/v037r3/CVehicle.lua",
-            "sampapi/v037r3/CVehiclePool.lua",
-            "sampapi/v037r3/Commands.lua",
-            "sampapi/v037r3/ControllerState.lua",
-            "sampapi/v037r3/DebugScript.lua",
-            "sampapi/v037r3/Exception.lua",
-            "sampapi/v037r3/GUI.lua",
-            "sampapi/v037r3/InputHandler.lua",
-            "sampapi/v037r3/KeyStuff.lua",
-            "sampapi/v037r3/RPCHandlers.lua",
-            "sampapi/v037r3/Scripting.lua",
-            "sampapi/v037r3/Settings.lua",
-            "sampapi/v037r3/SpecialAction.lua",
-            "sampapi/v037r3/Synchronization.lua",
-            "sampapi/v037r5/AimStuff.lua",
-            "sampapi/v037r5/Animation.lua",
-            "sampapi/v037r5/CActor.lua",
-            "sampapi/v037r5/CActorPool.lua",
-            "sampapi/v037r5/CAudio.lua",
-            "sampapi/v037r5/CAudioStream.lua",
-            "sampapi/v037r5/CCamera.lua",
-            "sampapi/v037r5/CChat.lua",
-            "sampapi/v037r5/CChatBubble.lua",
-            "sampapi/v037r5/CConfig.lua",
-            "sampapi/v037r5/CDeathWindow.lua",
-            "sampapi/v037r5/CDialog.lua",
-            "sampapi/v037r5/CEntity.lua",
-            "sampapi/v037r5/CFont.lua",
-            "sampapi/v037r5/CFonts.lua",
-            "sampapi/v037r5/CGame.lua",
-            "sampapi/v037r5/CGangZonePool.lua",
-            "sampapi/v037r5/CHelpDialog.lua",
-            "sampapi/v037r5/CHttpClient.lua",
-            "sampapi/v037r5/CInput.lua",
-            "sampapi/v037r5/CLabel.lua",
-            "sampapi/v037r5/CLabelPool.lua",
-            "sampapi/v037r5/CLicensePlate.lua",
-            "sampapi/v037r5/CLocalPlayer.lua",
-            "sampapi/v037r5/CMenu.lua",
-            "sampapi/v037r5/CMenuPool.lua",
-            "sampapi/v037r5/CNetGame.lua",
-            "sampapi/v037r5/CNetStats.lua",
-            "sampapi/v037r5/CObject.lua",
-            "sampapi/v037r5/CObjectEdit.lua",
-            "sampapi/v037r5/CObjectMaterialText.lua",
-            "sampapi/v037r5/CObjectPool.lua",
-            "sampapi/v037r5/CObjectSelection.lua",
-            "sampapi/v037r5/CPed.lua",
-            "sampapi/v037r5/CPickupPool.lua",
-            "sampapi/v037r5/CPlayerInfo.lua",
-            "sampapi/v037r5/CPlayerPool.lua",
-            "sampapi/v037r5/CPlayerTags.lua",
-            "sampapi/v037r5/CRemotePlayer.lua",
-            "sampapi/v037r5/CScoreboard.lua",
-            "sampapi/v037r5/CSpawnScreen.lua",
-            "sampapi/v037r5/CSrvNetStats.lua",
-            "sampapi/v037r5/CTextDraw.lua",
-            "sampapi/v037r5/CTextDrawPool.lua",
-            "sampapi/v037r5/CTextDrawSelection.lua",
-            "sampapi/v037r5/CVehicle.lua",
-            "sampapi/v037r5/CVehiclePool.lua",
-            "sampapi/v037r5/Commands.lua",
-            "sampapi/v037r5/ControllerState.lua",
-            "sampapi/v037r5/DebugScript.lua",
-            "sampapi/v037r5/Exception.lua",
-            "sampapi/v037r5/GUI.lua",
-            "sampapi/v037r5/InputHandler.lua",
-            "sampapi/v037r5/KeyStuff.lua",
-            "sampapi/v037r5/RPCHandlers.lua",
-            "sampapi/v037r5/Scripting.lua",
-            "sampapi/v037r5/Settings.lua",
-            "sampapi/v037r5/SpecialAction.lua",
-            "sampapi/v037r5/Synchronization.lua",
-        }
-    },
+    }
 }
 
 if getMoonloaderVersion() >= 27 then
@@ -576,27 +365,6 @@ local startup = {
 }
 local function startupStage(msg)
     print(("[startup] %.2fs %s"):format(os.clock() - startup.t0, msg))
-end
-
--- SAMP-API compatibility layer, loaded AFTER the dependency phase so the
--- download bootstrap needs neither SAMP nor these libs. Default: RakLua +
--- SF.lua (works WITHOUT SAMPFUNCS.asi / CLEO.asi). To use SAMPFUNCS + CLEO
--- instead (they provide the SAMP API themselves), comment out the RakLua +
--- sflua lines below. pcall-guarded: a missing/broken compat lib surfaces in
--- the native window instead of a hard crash.
-local function loadSampCompat()
-    local ok, err = pcall(function()
-        local RakLua = require('RakLua')
-        RakLua.defineSampLuaCompatibility()
-        pcall(require, 'sflua')
-    end)
-    if not ok then
-        startup.failed = "SAMP compatibility libraries failed to load: " .. tostring(err)
-        startupStage(startup.failed)
-        return false
-    end
-    startupStage("SAMP compat (RakLua/SF.lua) loaded")
-    return true
 end
 
 -- A path existing is not enough: a zero-byte or unreadable file (crashed
@@ -864,11 +632,8 @@ local okScript, resultScript = pcall(checkAndDownloadDependencies, function()
 statusMessages = {success = {}, failed = {}}
 startupStage("dependencies present — initializing")
 
--- Load the SAMP-API compat layer NOW (past the download gate): every
--- dependency, RakLua/SF.lua/sampapi included, is present and validated at
--- this point. A failure here sets startup.failed and aborts init (surfaced
--- by the native window); runMain's SAMP gate handles "SAMP not up yet".
-if not loadSampCompat() then return end
+-- (SAMP-API compat — RakLua/SF.lua, or SAMPFUNCS — was loaded at the very
+-- top of the script; the download phase stays SAMP-call-free regardless.)
 
 -- Modules split out of this file live in lib/autobind/ and load into this
 -- same Lua state (most functions stay global transitionally; fastmap is
@@ -912,12 +677,13 @@ require('autobind.capture')
 require('autobind.vest')
 local lockersM = require('autobind.lockers') -- NOT `lockers`: that's the entry's runtime state table (shadowing hazard)
 lockersM.init(core)
-require('autobind.hud')
+local hudM = require('autobind.hud') -- de-globalized: use hudM.* (createFonts/createFont/drawElements/dragElements)
 require('autobind.ui.widgets') -- before ui.style: pivotTypes there uses getImGuiFontIcon at load
 require('autobind.ui.style')
 require('autobind.ui.menus').init(core)
 require('autobind.features')          -- owns dialogIds + sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText
-require('autobind.chat').init(core)   -- owns clrRGBA + sampev.onServerMessage (single slots; do not redefine here)
+local chatM = require('autobind.chat') -- owns sampev.onServerMessage (single slot; do not redefine here); de-globalized, use chatM.*
+chatM.init(core)
 startupStage("autobind modules required")
 
 local staleLibs, satisfiedLibs = {}, {}
@@ -1672,8 +1438,7 @@ turfAltColor = ffi.new("uint32_t[1]", 0xAA3333AA)
 autoCapture = new.bool(false)
 usingSprunk = new.bool(false)
 currentRadio = new.int(0)
-factionChargeReporter = nil
-factionArrestReporter = nil
+-- factionChargeReporter/factionArrestReporter are now module-local in chat.lua
 
 timers = {
 	Vest = {timer = setDonorGuardTime(false), last = 0, sentTime = 0, timeOut = 5.0},
@@ -2099,7 +1864,7 @@ initFunctions = {
         debugMessage("registerClientCommands initialized", true, true)
     end,
     function()
-        createFonts()
+        hudM.createFonts()
         debugMessage("Fonts initialized", true, true)
     end,
     function()
@@ -2291,8 +2056,8 @@ startup.runMain = function()
         copy(CurrentPlayerInfo.currentServerIP, ip, sizeof(CurrentPlayerInfo.currentServerIP))
         CurrentPlayerInfo.currentServerPort[0] = port
 
-        setMessageHandlers()
-        
+        chatM.setMessageHandlers()
+
         return
     end)
 
@@ -2716,14 +2481,14 @@ local function d3dPresentTick()
         goto skipOnD3DPresent
     end
 
-    local ok, result = safeCall("d3d:drawElements", drawElements)
+    local ok, result = safeCall("d3d:drawElements", hudM.drawElements)
     if not ok then
         debugMessage(string.format("onD3DPresent drawElements error: %s", removeScriptPath(result)), true, true)
         goto skipOnD3DPresent
     end
 
     if menu.Settings.window[0] then
-        local ok, result = safeCall("d3d:dragElements", dragElements)
+        local ok, result = safeCall("d3d:dragElements", hudM.dragElements)
         if not ok then
             debugMessage(string.format("onD3DPresent dragElements error: %s", removeScriptPath(result)), true, true)
             goto skipOnD3DPresent
@@ -3389,7 +3154,7 @@ sideMenuButtons = {
         action = function()
             resetAllConfigs()
 
-            createFonts()
+            hudM.createFonts()
 
             resetLockerKeyFunctions()
             setupLockerKeyFunctions()

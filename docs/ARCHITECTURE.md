@@ -75,10 +75,10 @@ construction (`factionData` reads `Faction.activeFactions`) or using
 - **Transitional globals**: moved functions are still defined as globals so
   historical call sites keep working; each module mirrors its public surface
   onto the returned `M` table. These are being de-globalized module by
-  module. Done so far: **fastmap** (b24) and **lockers** (b29) — all
-  module-local, consumers use `fastmap.*` / `lockersM.*` (the lockers
-  binding is `lockersM` everywhere because `lockers` is the entry's
-  runtime state table — shadowing hazard).
+  module. Done so far: **fastmap** (b24), **lockers** (b29), **chat** &
+  **hud** (b35) — all module-local; consumers use `fastmap.*` / `lockersM.*`
+  / `chatM.*` / `hudM.*` (the lockers binding is `lockersM` because
+  `lockers` is the entry's runtime state table — shadowing hazard).
 - **Injection**: entry-file locals a module needs (`Paths`, `Files`, `Urls`,
   script identity, `getBranchFile`, `setBranch`) flow through
   `core.setup(ctx)` once, then `module.init(core)`.
@@ -114,13 +114,17 @@ construction (`factionData` reads `Faction.activeFactions`) or using
 - **Startup barrier (b28)**: the real main loop is `startup.runMain`,
   gated on `startup.ready`; missing dependencies download + validate and
   initialization continues in place — no reload. Details: STARTUP.md.
-- **SAMP-free bootstrap (b32)**: the dependency phase runs at game load
-  with no SAMP dependency. `RakLua`/`SF.lua` load in `loadSampCompat` AFTER
-  the download gate (not at the top of the file); the SAMP gate is only in
-  `runMain`; download progress shows in a native `render*` window, not
-  chat. RakLua/SF.lua/sampapi are in the `dependencies` table (self-heal).
-  **Do not add a `samp*`/`isSamp*` call above the init callback** — it
-  would re-couple the download phase to SAMP.
+- **SAMP-free bootstrap (b32/b33)**: the dependency phase runs at game load
+  with no SAMP *call*; the SAMP gate is only in `runMain`; download progress
+  shows in a native `render*` window, not chat. **Do not add a
+  `samp*`/`isSamp*`-that-connects call in the download phase** — it would
+  re-couple downloading to SAMP.
+- **SAMP-API layer (b33)**: `RakLua`/`SF.lua` load at the top of the script,
+  skipped when `isSampfuncsLoaded()` (SAMPFUNCS/CLEO provide the API). They
+  and `sampapi` are an **end-user base-install prerequisite** — NOT in the
+  `dependencies` table, not downloaded. Loading them only *defines* the SAMP
+  API (no call), so the download phase stays SAMP-free. `moonloader.lua` and
+  `sampfuncs.lua` stay in `dependencies` (always needed).
 - **Atomic updates (b25)**: `core.updateScript` upgrades the release as one
   set — new entry + the release manifest's `files` list (update.json,
   lib-relative paths; falls back to the entry's own module+akacross set).

@@ -18,18 +18,23 @@ local sampev = require('samp.events')
 local colors = require('akacross.colors')
 local lockersM = require('autobind.lockers') -- cached (entry loads it earlier); NOT `lockers` — that's the entry's state table
 
-local M = { _VERSION = '0.1.1' }
+local M = { _VERSION = '0.2.0' }
 
 -- injected from autobind.lua via M.init (values come from core.setup)
 local shortName
+
+-- Faction APB dispatch state: the "reporter" of a charge/arrest, set by one
+-- HQ handler and consumed by the next. Module-owned (the entry used to
+-- declare these as globals purely to init them nil — no longer needed).
+local factionChargeReporter, factionArrestReporter
 
 function M.init(core)
     shortName = core.shortName
 end
 
--- Chat-message color table. Owned here (the handler tables below read it at
--- construction); the rest of the script reads the global at runtime.
-clrRGBA = {} -- onServerMessage color table
+-- Chat-message color table. Module-local: only the handler tables below
+-- (constructed at load) read it; nothing outside chat.lua uses it.
+local clrRGBA = {} -- onServerMessage color table
 for name, color in pairs(colors.list()) do
     local clrs = colors.convertColor(color, false, true, false)
 
@@ -1768,7 +1773,7 @@ local function indexMessageHandlers()
     end
 end
 
-function setMessageHandlers()
+local function setMessageHandlers()
     local servers = {
         {name = "Horizon Roleplay", handlers = messageHandlersHRP},
         {name = "Lawless Roleplay", handlers = messageHandlersLRP}

@@ -12,6 +12,7 @@ local M = { _VERSION = '0.1.0' }
 -- are wasted work (same cached instances the dep loop injects into _G)
 local imgui = require('mimgui')
 local imgui_funcs = require('akacross.imgui_funcs')
+local hudM = require('autobind.hud') -- cached (entry loads hud first); createFont for HUD-element font rebuilds
 
 -- fAwesome5 icon table: same cached instance the dependency loop later
 -- injects as the global `fa`; set here so load-time icon lookups resolve.
@@ -124,7 +125,7 @@ function createFontMenuElement(name, title, element, disableColor)
         for i = 1, #FONT_FLAG_NAMES do
             imgui.PushStyleVarVec2(imgui.StyleVar.ItemSpacing, fontMenuItemSpacing)
             if imgui.Checkbox(FONT_FLAG_NAMES[i], element.flags[FONT_FLAG_KEYS[i]]) then
-                createFont(name, element)
+                hudM.createFont(name, element)
             end
             imgui.PopStyleVar()
         end
@@ -135,7 +136,7 @@ function createFontMenuElement(name, title, element, disableColor)
 
     imgui.PushItemWidth(80)
     if imgui.InputText(ids.font, element.font, sizeof(element.font), imgui.InputTextFlags.EnterReturnsTrue) then
-        createFont(name, element)
+        hudM.createFont(name, element)
     end
     imgui.PopItemWidth()
     imgui.NextColumn()
@@ -145,7 +146,7 @@ function createFontMenuElement(name, title, element, disableColor)
         imgui.PushItemWidth(imgui.GetWindowWidth() * 0.65)
         if imgui.InputInt(ids.sizeCustom, element.size, 1) then
             if element.size[0] >= 4 and element.size[0] <= 72 then
-                createFont(name, element)
+                hudM.createFont(name, element)
             end
         end
         imgui.PopItemWidth()
@@ -156,7 +157,7 @@ function createFontMenuElement(name, title, element, disableColor)
         for _, size in ipairs(commonSizes) do
             if imgui.Selectable(intLabel(size), element.size[0] == size) then
                 element.size[0] = size
-                createFont(name, element)
+                hudM.createFont(name, element)
             end
         end
 

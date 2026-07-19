@@ -1,6 +1,28 @@
 {
     "entries": [
         {
+            "version": "1.8.32b35",
+            "date": "07/18/26",
+            "changes": [
+                "Internal cleanup (3 and 4 of a series): the chat and HUD modules no longer share their functions through the global namespace - no visible changes, hardens against conflicts with other scripts"
+            ]
+        },
+        {
+            "version": "1.8.32b34",
+            "date": "07/18/26",
+            "changes": [
+                "Added more safety guards around looking up players by name (the path used for faction/HQ dispatch messages) to further harden against a client crash"
+            ]
+        },
+        {
+            "version": "1.8.32b33",
+            "date": "07/18/26",
+            "changes": [
+                "The SAMP compatibility libraries (RakLua/SF.lua) are now loaded only when needed - if you run SAMPFUNCS + CLEO, autobind uses those and skips them automatically",
+                "These libraries are treated as part of your base install rather than something autobind downloads"
+            ]
+        },
+        {
             "version": "1.8.32b32",
             "date": "07/18/26",
             "changes": [

@@ -33,16 +33,35 @@ function sampIsPlayerConnected(id)
     if type(id) ~= 'number' or id < 0 or id >= ffi.C.MAX_PLAYERS then
         return false
     end
-    return playerpool():IsConnected(id)
+    -- also null-guard the __thiscall receivers (RefNetGame / pool): this is
+    -- called for every id in the full-pool scan of sampGetPlayerIdByNickname
+    local ng = netgame.RefNetGame()
+    if ng == nil then return false end
+    local pool = ng:GetPlayerPool()
+    if pool == nil then return false end
+    return pool:IsConnected(id)
 end
 jit.off(sampIsPlayerConnected, true)
 
 function sampGetPlayerNickname(id)
+    -- [autobind patch] null-guard the whole __thiscall chain. This runs in a
+    -- loop over the ENTIRE player pool inside sampGetPlayerIdByNickname, and
+    -- autobind calls that for every faction/HQ dispatch line (on an
+    -- unstreamed name the loop runs to completion). An unguarded null
+    -- receiver (RefNetGame/pool) or a null GetName pointer through ffi.string
+    -- is an access violation = the leading candidate for the HQ-dispatch
+    -- client crash (see docs/CRASH_ANALYSIS.md). Reapply after an SF update.
     if not sampIsPlayerConnected(id) then
         return ''
     end
-    netgame.RefNetGame():UpdatePlayers()
-    return ffi.string(playerpool():GetName(id))
+    local ng = netgame.RefNetGame()
+    if ng == nil then return '' end
+    ng:UpdatePlayers()
+    local pool = playerpool()
+    if pool == nil then return '' end
+    local namePtr = pool:GetName(id)
+    if namePtr == nil then return '' end
+    return ffi.string(namePtr)
 end
 jit.off(sampGetPlayerNickname, true)
 
