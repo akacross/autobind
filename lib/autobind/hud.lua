@@ -10,7 +10,7 @@
     exist at module load time).
 ]]
 
-local M = { _VERSION = '0.2.0' }
+local M = { _VERSION = '0.2.1' }
 
 local myFonts = {}
 local dragState = {}
@@ -87,9 +87,14 @@ local elements = {
         textFunc = function()
             local okId, playerId = sampGetPlayerIdByCharHandle(ped)
             if not okId then return "" end
-            local playerColor = colors.changeAlpha(safeGetPlayerColor(playerId), 0)
+
+            -- We are getting the local peds color not another players color should be safe
+            local playerColor = colors.stripAlpha(sampGetPlayerColor(playerId))
             local badges = factions.badges[playerColor] or extraBadges[playerColor]
-            return badges and string.format("{%06x}%s", playerColor, badges) or ""
+
+            -- If there is no match just return "No Badge"
+            local displayBadges = badges and string.format("{%06x}%s", playerColor, badges) or "No Badge"
+            return displayBadges
         end,
         isVisible = function()
             return (_str(Settings.mode) == "Faction" and true or false) or menu.Settings.window[0]

@@ -12,7 +12,28 @@
     Note: updateLockersPrices currently has no callers (dead, preserved).
 ]]
 
-local M = { _VERSION = '0.2.0' }
+local M = { _VERSION = '0.3.0' }
+
+-- autobind.features loads after this module in the entry sequence, so it
+-- can't be top-required here; resolved on first use (a cache hit — every
+-- caller runs long after all modules are loaded)
+local featuresM
+local function features()
+    featuresM = featuresM or require('autobind.features')
+    return featuresM
+end
+
+-- ui/widgets + ui/style also load after this module; likewise keybinds
+-- top-requires THIS module (so we must not top-require it back — Lua 5.1
+-- has no require cycle detection). All bound on first render, a cache hit.
+local getImGuiFontIcon, imguiRGBA, keyEditor
+local function bindUiLibs()
+    if not getImGuiFontIcon then
+        getImGuiFontIcon = require('autobind.ui.widgets').getImGuiFontIcon
+        imguiRGBA = require('autobind.ui.style').imguiRGBA
+        keyEditor = require('autobind.keybinds').keyEditor
+    end
+end
 
 -- injected from autobind.lua via M.init (values come from core.setup)
 local shortName
@@ -50,8 +71,8 @@ end
 
 local function createFarmerDialog()
     local dialogText = "You have arrived at your designated farming spot.\nAuto-Typing /harvest to harvest some crops.\n\nWarning: Pressing disable will turn off auto farming."
-    sampShowDialog(dialogIds.farmer.id, ("{%06x}%s{%06x} - Auto Farming"):format(clr_GREY, shortName:upper(), clr_WHITE), dialogText, "Close", "Disable", 0)
-    markDialogForResponse()
+    sampShowDialog(features().dialogIds.farmer.id, ("{%06x}%s{%06x} - Auto Farming"):format(clr_GREY, shortName:upper(), clr_WHITE), dialogText, "Close", "Disable", 0)
+    features().markDialogForResponse()
 end
 
 local function isPlayerInLocation(locations)
@@ -343,6 +364,7 @@ end
 local createLockerMenu -- forward declaration: renderLockers calls it, defined below
 
 local function renderLockers()
+    bindUiLibs()
     local lockerTypes = {"BlackMarket", "FactionLocker"}
     if imgui_funcs.CustomButton("Black Market", currentLockerType[0] == 1 and imguiRGBA["ALTRED"] or imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], imgui.ImVec2(100, 0)) then
         currentLockerType[0] = 1
@@ -420,6 +442,7 @@ local function createMenu(title, items, tbl, exclusiveGroups, maxSelections, opt
 end
 
 function createLockerMenu(name) -- assigns the forward-declared local above
+    bindUiLibs()
     local pageId = lockers[name].currentKit or 1
     local totalPrice = calculateTotalKitPrice(Lockers[name]["Kit" .. pageId], lockers[name].Items) or 0
     local kits = {}

@@ -1,17 +1,20 @@
 --[[
     autobind.ui.style — imgui theme/window-chrome helpers split out of
     autobind.lua. Loaded with require() into the same Lua state.
-    Globals (transitional). Style-state globals (noBackground, window color
-    arrays, sideMenuButtons, pivotTypes) still live in autobind.lua.
+    De-globalized: imguiRGBA/pivotTypes and all helpers are module-local,
+    exported on M (both tables are populated in place and never reassigned,
+    so consumers may bind them by name). Style-state globals (noBackground,
+    window color arrays, sideMenuButtons) still live in autobind.lua.
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.2.0' }
 
 local imgui = require('mimgui')
 local imgui_funcs = require('akacross.imgui_funcs') -- render path: avoid per-call global lookups
 local colors = require('akacross.colors')
+local getImGuiFontIcon = require('autobind.ui.widgets').getImGuiFontIcon -- cached (entry loads widgets first); pivotTypes icons resolve at load
 
-imguiRGBA = {}
+local imguiRGBA = {}
 for name, color in pairs(colors.list()) do
     local clrs = colors.convertColor(color, true, true, false)
 
@@ -48,7 +51,7 @@ for name, color in pairs(colors.list()) do
     imguiRGBA[name] = imgui.ImVec4(clrs.r, clrs.g, clrs.b, clrs.a)
 end
 
-pivotTypes = {
+local pivotTypes = {
     {name = "Top-Left", value = imgui.ImVec2(0.0, 0.0), icon = getImGuiFontIcon("ARROW_LEFT")},
     {name = "Top-Center", value = imgui.ImVec2(0.5, 0.0), icon = getImGuiFontIcon("ARROW_UP")},
     {name = "Top-Right", value = imgui.ImVec2(1.0, 0.0), icon = getImGuiFontIcon("ARROW_RIGHT")},
@@ -60,7 +63,7 @@ pivotTypes = {
     {name = "Bottom-Right", value = imgui.ImVec2(1.0, 1.0), icon = getImGuiFontIcon("ARROW_RIGHT")}
 }
 
-function apply_custom_style(color)
+local function apply_custom_style(color)
     imgui.SwitchContext()
     local ImVec4 = imgui.ImVec4
     local ImVec2 = imgui.ImVec2
@@ -127,7 +130,7 @@ function apply_custom_style(color)
     colors[clr.PlotHistogramHovered]   = ImVec4(1.00, 0.60, 0.00, 1.00)
 end
 
- function editColor(label, color, colorVec, displayLabel, useAlpha)
+local function editColor(label, color, colorVec, displayLabel, useAlpha)
     local result = false
     color[0] = colorVec.x
     color[1] = colorVec.y
@@ -149,7 +152,7 @@ end
     return result
 end
 
-function undoColor(colorVec, defaultColorVec, label, useAlpha)
+local function undoColor(colorVec, defaultColorVec, label, useAlpha)
     if colorVec.x ~= defaultColorVec.x or 
         colorVec.y ~= defaultColorVec.y or 
         colorVec.z ~= defaultColorVec.z or 
@@ -166,7 +169,7 @@ function undoColor(colorVec, defaultColorVec, label, useAlpha)
     end
 end
 
-function needCursor()
+local function needCursor()
     local needCursor = false
     for key, state in pairs(menuData.states) do
         if state[0] and menu[key].allowCursor and menu[key].allowCursor[0] then
@@ -177,11 +180,11 @@ function needCursor()
     return needCursor
 end
 
-function comparePivots(pivot1, pivot2)
+local function comparePivots(pivot1, pivot2)
     return pivot1.x == pivot2.x and pivot1.y == pivot2.y
 end
 
-function findPivotIndex(pivot)
+local function findPivotIndex(pivot)
     for i, p in ipairs(pivotTypes) do
         if comparePivots(p.value, pivot) then
             return p.name .. " " .. p.icon
@@ -190,7 +193,7 @@ function findPivotIndex(pivot)
     return "Unknown"
 end
 
-function setupWindowDraggingAndSize(label)
+local function setupWindowDraggingAndSize(label)
     local Menu = menu[label]
     if not Menu then return end
     local result, posX, posY = imgui_funcs.handleWindowDragging(label, Menu.pos, Menu.size, Menu.pivot, Menu.borderSize[0], mousePos, screenRes, Menu.dragging[0], Menu.titlebarHeight[0])
@@ -209,7 +212,7 @@ local titleBarIds = {}
 local titleChildSize = imgui.ImVec2(0, 30)
 local TITLEBAR_CLOSE_ICON = getImGuiFontIcon("WINDOW_CLOSE")
 
-function customTitleBar(label, title)
+local function customTitleBar(label, title)
     local Menu = menu[label]
     if not Menu then return end
 
@@ -246,10 +249,12 @@ function customTitleBar(label, title)
     imgui.PopFont()
 end
 
-function updateButtonColor()
+local function updateButtonColor()
     return menu.Confirm.update[0] and Windows.colors.active or Windows.colors.mainAlt
 end
 
+M.imguiRGBA = imguiRGBA
+M.pivotTypes = pivotTypes
 M.apply_custom_style = apply_custom_style
 M.editColor = editColor
 M.undoColor = undoColor

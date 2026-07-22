@@ -2,18 +2,38 @@
     autobind.wanted — wanted-list subsystem split out of autobind.lua.
     Loaded with require() into the same Lua state as the main script.
 
-    Everything here is defined as a global (transitional) so existing call
-    sites keep working: the entry's message handlers call updateWantedList/
-    checkWantedList/clearWantedList, its functionsToRun table captures
-    createWantedCommand, its renderFunctions table captures renderWantedMenu,
-    and the master OnFrame calls formatWantedString. Shared state (the
-    lowercase `wanted` runtime table, the `Wanted` config, `timers`,
-    `lockers`, UI color arrays) still lives in autobind.lua as globals.
+    De-globalized: everything is module-local and the entry-facing surface
+    is exported on M — chat calls updateWantedList/checkWantedList/
+    clearWantedList, commands calls formatWantedString, features'
+    functionsToRun captures createWantedCommand (all via their own
+    wantedM/top-require bindings), and the entry uses wantedM.* for
+    renderWanted/renderWantedMenu/clearWantedList/formatWantedString.
+    Shared state (the lowercase `wanted` runtime table, the `Wanted`
+    config, `timers`, `lockers`, UI color arrays) still lives in
+    autobind.lua as globals.
 ]]
 
-local M = { _VERSION = '0.1.1' }
+local M = { _VERSION = '0.2.0' }
 
-function formatWantedString(entry, usePing, useStars)
+-- forward declarations: formatWantedString calls both, defined below
+local getEntryRemovalTitle, getEntryExpiryTime
+
+-- ui/widgets + ui/style load after this module in the entry sequence, so
+-- they can't be top-required here; bound on first use (a cache hit — the
+-- format/render paths only run long after all modules are loaded)
+local getImGuiFontIcon, pivotTypes, editColor, comparePivots, findPivotIndex
+local function bindUiLibs()
+    if not getImGuiFontIcon then
+        local widgetsM = require('autobind.ui.widgets')
+        local styleM = require('autobind.ui.style')
+        getImGuiFontIcon = widgetsM.getImGuiFontIcon
+        pivotTypes, editColor = styleM.pivotTypes, styleM.editColor
+        comparePivots, findPivotIndex = styleM.comparePivots, styleM.findPivotIndex
+    end
+end
+
+local function formatWantedString(entry, usePing, useStars)
+    bindUiLibs()
     if entry.charges > 0 then
         -- entry.id is nil for unstreamed/disconnected suspects (never -1
         -- now); isValidPlayerId gates the native so a bad id can't reach
@@ -40,7 +60,7 @@ function formatWantedString(entry, usePing, useStars)
     end
 end
 
-function getEntryRemovalTitle(entry)
+function getEntryRemovalTitle(entry) -- assigns the forward-declared local above
     for _, name in ipairs(wanted.wantedTypes) do
         if entry[name] then
             return name:upperFirst()
@@ -49,7 +69,7 @@ function getEntryRemovalTitle(entry)
     return "Unknown"
 end
 
-function getEntryExpiryTime(entry)
+function getEntryExpiryTime(entry) -- assigns the forward-declared local above
     for name, expiry in pairs(Wanted.Expiry) do
         if entry[name] then
             return expiry[0]
@@ -58,13 +78,13 @@ function getEntryExpiryTime(entry)
     return 10.0
 end
 
-function clearWantedList()
+local function clearWantedList()
     if Wanted.List and #Wanted.List > 0 then
         Wanted.List = {}
     end
 end
 
-function createWantedEntry(name, id, charges, currentTime)
+local function createWantedEntry(name, id, charges, currentTime)
     return {
         name = name,
         id = id,
@@ -81,14 +101,14 @@ function createWantedEntry(name, id, charges, currentTime)
     }
 end
 
-function updateEntry(entry, updates)
+local function updateEntry(entry, updates)
     for k, v in pairs(updates) do
         entry[k] = v
     end
     return entry
 end
 
-function resetEntry(entry, currentTime)
+local function resetEntry(entry, currentTime)
     return updateEntry(entry, {
         active = false,
         lawyerd = false,
@@ -103,7 +123,7 @@ function resetEntry(entry, currentTime)
     })
 end
 
-function updateWantedList(updateId, updateType, playerName, playerId, playerCharges)
+local function updateWantedList(updateId, updateType, playerName, playerId, playerCharges)
     local currentTime = os.clock()
     local found = false
     
@@ -144,7 +164,7 @@ function updateWantedList(updateId, updateType, playerName, playerId, playerChar
     end
 end
 
-function checkWantedList(updateType, playerName, playerId)
+local function checkWantedList(updateType, playerName, playerId)
     local currentTime = os.clock()
     
     for _, entry in ipairs(Wanted.List) do
@@ -184,7 +204,7 @@ function checkWantedList(updateType, playerName, playerId)
     end
 end
 
-function createWantedCommand()
+local function createWantedCommand()
     local currentTime = os.clock()
 
     for entryId = #Wanted.List, 1, -1 do
@@ -254,18 +274,19 @@ function createWantedCommand()
     ::skipWantedCommand::
 end
 
-function renderWanted()
+local function renderWanted()
+    bindUiLibs()
     imgui.Checkbox('Show Wanted List', Wanted.Enabled)
     imgui.SameLine()
     if imgui.Button("Reset Defaults") then
         Wanted("reset")
 
-        wantedRefreshClrs = colors.convertColor(DefaultWanted.RefreshColor, true, false)
+        local wantedRefreshClrs = colors.convertColor(DefaultWanted.RefreshColor, true, false)
         wantedRefreshClr[0] = wantedRefreshClrs.r
         wantedRefreshClr[1] = wantedRefreshClrs.g
         wantedRefreshClr[2] = wantedRefreshClrs.b
 
-        wantedAFKClrs = colors.convertColor(DefaultWanted.AFKTextColor, true, false)
+        local wantedAFKClrs = colors.convertColor(DefaultWanted.AFKTextColor, true, false)
         wantedAFKClr[0] = wantedAFKClrs.r
         wantedAFKClr[1] = wantedAFKClrs.g
         wantedAFKClr[2] = wantedAFKClrs.b
@@ -276,7 +297,7 @@ function renderWanted()
         wantedBgAlpha[0] = DefaultWanted.BackgroundColor.w * 100
         wantedBorderAlpha[0] = DefaultWanted.BorderColor.w * 100
 
-        mostWantedClrs = colors.convertColor(DefaultWanted.MostWantedColor, true, false)
+        local mostWantedClrs = colors.convertColor(DefaultWanted.MostWantedColor, true, false)
         mostWantedClr[0] = mostWantedClrs.r
         mostWantedClr[1] = mostWantedClrs.g
         mostWantedClr[2] = mostWantedClrs.b
@@ -440,7 +461,8 @@ function renderWanted()
     end
 end
 
-function renderWantedMenu(textLines)
+local function renderWantedMenu(textLines)
+    bindUiLibs()
     if (not isPlayerAFK[0] or not Wanted.ShowAFK[0]) or isPlayerSpectating[0] then
         local lineHeight = imgui.GetTextLineHeightWithSpacing()
         local totalTextHeight = #textLines * lineHeight

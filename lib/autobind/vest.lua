@@ -2,20 +2,23 @@
     autobind.vest — bodyguard/vest send-and-accept core split out of
     autobind.lua. Loaded with require() into the same Lua state.
 
-    Globals (transitional): the entry's vest/accepter loops call
-    checkAndSendVest/checkAndAcceptVest, and onScriptTerminate-adjacent
-    reset paths call resetAccepterAndBodyguard. Shared state (bodyguard,
-    accepter, AutoVest config, timers) still lives in autobind.lua.
+    De-globalized: all functions are module-local, the four entry-facing
+    ones exported on M (features' loops call checkAndSendVest/
+    checkAndAcceptVest, chat/menus/commands call setDonorGuardTime, the
+    entry calls resetAccepterAndBodyguard). Shared state (bodyguard,
+    accepter, AutoVest config, timers) still lives in autobind.lua —
+    resetAccepterAndBodyguard deliberately REASSIGNS those entry globals;
+    that is its job until the entry itself is ever converted.
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.2.0' }
 
-function resetAccepterAndBodyguard()
+local function resetAccepterAndBodyguard()
     accepter = deepCopyCdata(accepterDefaults)
     bodyguard = deepCopyCdata(bodyguardDefaults)
 end
 
-function checkAnimationCondition(playerId)
+local function checkAnimationCondition(playerId)
     local okId, myId = sampGetPlayerIdByCharHandle(ped)
     if not okId then
         return false
@@ -25,26 +28,26 @@ function checkAnimationCondition(playerId)
     return not (invalidAnimsSet[pAnimId] or pAnimId2 == 746 or isButtonPressed(h, gkeys.player.LOCKTARGET))
 end
 
-modeTypes = {
+local modeTypes = {
     Civilian = function(playerData)
         return AutoVest.skins[tostring(playerData.skinId)] ~= nil -- Family skins are used for civilian mode
     end,
     Faction = function(playerData)
-        return factions.colors[colors.changeAlpha(playerData.playerColor, 0)] and (not AutoVest.useSkins[0] or factions.skins[playerData.skinId]) ~= nil
+        return factions.colors[colors.stripAlpha(playerData.playerColor)] and (not AutoVest.useSkins[0] or factions.skins[playerData.skinId]) ~= nil
     end,
     Family = function(playerData)
         return AutoVest.skins[tostring(playerData.skinId)] ~= nil
     end
 }
 
-function vestModeConditions(playerData)
+local function vestModeConditions(playerData)
     if (AutoVest.everyone[0]) or (AutoVest.useNames[0] and AutoVest.names[playerData.playerName]) or (modeTypes[_str(Settings.mode)](playerData)) then
         return true
     end
     return false
 end
 
-function checkAndSendVest(skipArmorCheck)
+local function checkAndSendVest(skipArmorCheck)
     if not AutoVest.guardFeatures[0] then
         return false, "Guard features are disabled."
     end
@@ -97,7 +100,7 @@ function checkAndSendVest(skipArmorCheck)
     end
 end
 
-function checkAndAcceptVest(allowAutoAccept)
+local function checkAndAcceptVest(allowAutoAccept)
     if not AutoVest.acceptFeatures[0] then
         return false, "Accept features are disabled."
     end
@@ -154,14 +157,15 @@ function checkAndAcceptVest(allowAutoAccept)
 	end
 end
 
-function setDonorGuardTime(bool)
+local function setDonorGuardTime(bool)
     return bool and 6.0 or 12.0
 end
 
--- Entry-facing wiring points.
+-- Wiring points: entry (resetAccepterAndBodyguard), features
+-- (checkAndSendVest/checkAndAcceptVest), chat/menus/commands
+-- (setDonorGuardTime). checkAnimationCondition/vestModeConditions/
+-- modeTypes are internal-only.
 M.resetAccepterAndBodyguard = resetAccepterAndBodyguard
-M.checkAnimationCondition = checkAnimationCondition
-M.vestModeConditions = vestModeConditions
 M.checkAndSendVest = checkAndSendVest
 M.checkAndAcceptVest = checkAndAcceptVest
 M.setDonorGuardTime = setDonorGuardTime

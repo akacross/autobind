@@ -11,7 +11,16 @@
 
 local ffi = require('ffi')
 
-local M = { _VERSION = '0.2.3' }
+local M = { _VERSION = '0.2.5' }
+
+-- autobind.capture loads after this module in the entry sequence, so it
+-- can't be top-required here; resolved on first use (a cache hit — the
+-- gangzone overlay only draws long after all modules are loaded)
+local captureM
+local function capture()
+    captureM = captureM or require('autobind.capture')
+    return captureM
+end
 
 -- MiniMap rotate-with-camera state, set per frame by renderMap and read by
 -- the coordinate/render helpers below. Module-owned; not visible outside.
@@ -121,7 +130,13 @@ local function getCheckpoint(index)
 end
 
 local ICONS_ATLAS = {
-    atlas_sizes = { { 4094, 68 } },
+    -- 4096x128, not the original 4094x68: both dims must be power-of-two or
+    -- D3D9 decompresses+rescales the mipmapped texture at load (that rescale
+    -- cost 73ms create at 4096x68 vs ~4ms for the POT maps). sa_map_icons
+    -- .dds and its .png fallback are both padded to 4096x128 (icons stay at
+    -- top-left, x<=4091, y<=65). UVs are x/W, y/H, so these must equal the
+    -- loaded texture's dimensions for either file.
+    atlas_sizes = { { 4096, 128 } },
     cell_size = { 64, 64 },
     padding = 2,
     first_id = 2,
@@ -569,7 +584,7 @@ local gzScratchColor = {r = 0, g = 0, b = 0, a = 0.6}
 
 local function fastmapGangzones(drawList, scrollX, scrollY, windowPos, name)
     local mapData = customMapData[name]
-    refreshGangZonePool()
+    local gangZoneData = capture().refreshGangZonePool()
     if gangZoneData then
         local currentTime = os.clock()
         local flashFactor = (math.sin(currentTime * math.pi * 2) + 1) / 2
@@ -805,6 +820,8 @@ local renderVehicle = function(drawList, scrollX, scrollY, windowPos, name, vX, 
     end
 end
 
+local showAllPlayers = false
+
 local renderPlayer = function(drawList, scrollX, scrollY, windowPos, name, pX, pY, pZ, color)
     local mapData = customMapData[name]
     local size = mapData.sizes.Player[0]
@@ -816,7 +833,9 @@ local renderPlayer = function(drawList, scrollX, scrollY, windowPos, name, pX, p
     playerScreenX, playerScreenY = calculateEdgeOfScreen(windowPos, half, playerScreenX, playerScreenY)
     if playerScreenX == nil or playerScreenY == nil then return end
     local playerColor = colors.convertColor(color, true, true)
-    playerColor.a = 0.8
+    if showAllPlayers then -- only if its true
+        playerColor.a = 0.8
+    end
     if playerColor.a > 0 then
         local _, _, playerZ = getCharCoordinates(PLAYER_PED)
         local dz = pZ - playerZ

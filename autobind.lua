@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b35")
+script_version("1.8.32b44")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -67,11 +67,14 @@ local Files = {
     mapHD = Paths.assets .. 'sa_map_hd.png',
     skins = Paths.assets .. 'sa_skins.png',
     -- DXT-compressed variants: ~zero decode cost vs 1.5-1.8s per PNG; the
-    -- texture loader prefers <name>Dds when the file exists (mapIcons has
-    -- no DDS: its width isn't DXT block-aligned and it decodes in ~56ms)
+    -- texture loader prefers <name>Dds when the file exists. mapIcons is
+    -- DXT5+mips, atlas padded 4094x68 -> 4096x128 (power-of-two both dims,
+    -- else D3D9 rescales the mipmapped texture at load); ICONS_ATLAS.atlas
+    -- _sizes in fastmap matches the padded 4096x128.
     mapDds = Paths.assets .. 'sa_map.dds',
     mapHDDds = Paths.assets .. 'sa_map_hd.dds',
-    skinsDds = Paths.assets .. 'sa_skins.dds'
+    skinsDds = Paths.assets .. 'sa_skins.dds',
+    mapIconsDds = Paths.assets .. 'sa_map_icons.dds'
 }
 
 local configFilesNames = {
@@ -150,7 +153,8 @@ local Urls = {
     skinImage = assetsUrl .. "sa_skins.png",
     mapImageDds = assetsUrl .. "sa_map.dds",
     mapHDImageDds = assetsUrl .. "sa_map_hd.dds",
-    skinImageDds = assetsUrl .. "sa_skins.dds"
+    skinImageDds = assetsUrl .. "sa_skins.dds",
+    mapIconsDds = assetsUrl .. "sa_map_icons.dds"
 }
 
 function updateBranchUrls()
@@ -169,6 +173,7 @@ function updateBranchUrls()
     Urls.mapImageDds = assetsUrl .. "sa_map.dds"
     Urls.mapHDImageDds = assetsUrl .. "sa_map_hd.dds"
     Urls.skinImageDds = assetsUrl .. "sa_skins.dds"
+    Urls.mapIconsDds = assetsUrl .. "sa_map_icons.dds"
 end
 
 local function safeRequire(moduleName)
@@ -265,7 +270,7 @@ local dependencies = {
     },
     {required = true, name = 'carbJsonConfig', var = 'cjc', localFile = "carbJsonConfig.lua"},
     {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.1.1"},
-    {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.4"},
+    {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.5"},
     {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.2.0"},
     {required = true, name = "akacross.functions", var = "extra_funcs", localFile = "akacross/functions.lua", version = "0.0.2"}, -- was missing from this manifest: fresh installs had nothing to download it and died at require()
     {required = false, name = "autobind.modules", 
@@ -670,18 +675,27 @@ utils.init(core)
 local errors = require('autobind.errors') -- provides safeCall/captureError globals; logs to logs/autobind/errors-*.log and optionally reports to a Sentry-compatible API (config/autobind/errors.json)
 errors.init(core)
 local fastmap = require('autobind.fastmap') -- de-globalized: all access via fastmap.* (renderMap, fastmapIconSizesUpdate)
-require('autobind.wanted') -- not bound to a local: the entry has a global `wanted` state table it must not shadow
-require('autobind.keybinds')
-require('autobind.commands').init(core)
-require('autobind.capture')
-require('autobind.vest')
+local wantedM = require('autobind.wanted') -- de-globalized: use wantedM.*; NOT `wanted` — that's the entry's runtime state table (shadowing hazard)
+local keybindsM = require('autobind.keybinds') -- de-globalized: use keybindsM.* (locker-key setup/reset, decodeKeyLParam, renderKeybinds)
+local commandsM = require('autobind.commands') -- de-globalized: use commandsM.* (registrars, clientCommands table)
+commandsM.init(core)
+local captureM = require('autobind.capture') -- de-globalized: use captureM.* (capture loops, gangzone pool cache, updateFaction)
+local vestM = require('autobind.vest') -- de-globalized: use vestM.* (resetAccepterAndBodyguard + vest send/accept)
 local lockersM = require('autobind.lockers') -- NOT `lockers`: that's the entry's runtime state table (shadowing hazard)
 lockersM.init(core)
 local hudM = require('autobind.hud') -- de-globalized: use hudM.* (createFonts/createFont/drawElements/dragElements)
-require('autobind.ui.widgets') -- before ui.style: pivotTypes there uses getImGuiFontIcon at load
-require('autobind.ui.style')
-require('autobind.ui.menus').init(core)
-require('autobind.features')          -- owns dialogIds + sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText
+local widgetsM = require('autobind.ui.widgets') -- before ui.style: pivotTypes there uses getImGuiFontIcon at load
+local styleM = require('autobind.ui.style')
+-- de-globalized (widgets + style): the exports are bound by name here so
+-- the many call sites below read unchanged as entry locals
+local getImGuiFontIcon, createFontMenuElement = widgetsM.getImGuiFontIcon, widgetsM.createFontMenuElement
+local imguiRGBA, pivotTypes = styleM.imguiRGBA, styleM.pivotTypes
+local apply_custom_style, editColor, undoColor = styleM.apply_custom_style, styleM.editColor, styleM.undoColor
+local needCursor, setupWindowDraggingAndSize = styleM.needCursor, styleM.setupWindowDraggingAndSize
+local customTitleBar, updateButtonColor = styleM.customTitleBar, styleM.updateButtonColor
+local menusM = require('autobind.ui.menus') -- de-globalized: use menusM.* (settings-tab and top-menu renderers)
+menusM.init(core)
+local featuresM = require('autobind.features') -- de-globalized: use featuresM.*; owns sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText + the dialogIds registry
 local chatM = require('autobind.chat') -- owns sampev.onServerMessage (single slot; do not redefine here); de-globalized, use chatM.*
 chatM.init(core)
 startupStage("autobind modules required")
@@ -746,8 +760,8 @@ startupStage("dependency loop done")
 for _, pin in ipairs({
     -- 0.2.1 pins deliberately step past the 0.2.0 depsync markers left by
     -- the b25 in-callback-rename bug, so affected installs retry
-    {name = "core",    mod = core,    file = "autobind/core.lua",    required = "0.2.1"},
-    {name = "fastmap", mod = fastmap, file = "autobind/fastmap.lua", required = "0.2.3"},
+    {name = "core",    mod = core,    file = "autobind/core.lua",    required = "0.3.0"},
+    {name = "fastmap", mod = fastmap, file = "autobind/fastmap.lua", required = "0.2.5"},
     -- pinned for the b30 crash fix: guarantees the safe player-id helpers
     -- reach installs even if only the entry updated (see CRASH_ANALYSIS.md)
     {name = "utils",   mod = utils,   file = "autobind/utils.lua",   required = "0.2.0"},
@@ -903,7 +917,7 @@ chargeList = {Charges = {}}
 -- Config Tables
 Settings = {
     enableDebugMessages = new.bool(false),
-    checkForUpdatesAtStart = new.bool(false),
+    checkForUpdatesAtStart = new.bool(true),
     updateInProgress = new.bool(false),
     lastVersion = new.char[32](""),
     fetchBeta = new.bool(false),
@@ -1200,8 +1214,8 @@ DefaultFastMap = deepCopyCdata(FastMap)
 DefaultKeybinds = deepCopyCdata(Keybinds)
 
 -- Clear and Load Configs
-clearConfigs()
-loadAllConfigs()
+core.clearConfigs()
+core.loadAllConfigs()
 
 chatMessageTemp = function(message, color, prefixColor)
     if isSampAvailable() then
@@ -1424,12 +1438,9 @@ factions = {
 
 for name, faction in pairs(factionData) do
     if faction.enabled[0] then
-        updateFaction(name, false)
+        captureM.updateFaction(name, false)
     end
 end
-
-gangZoneData = nil
-gangZonePoolPtr = nil
 currentGangZone = new.int(-1)
 radarTrace = nil
 centerPlayerOnMap = new.bool(false)
@@ -1441,7 +1452,7 @@ currentRadio = new.int(0)
 -- factionChargeReporter/factionArrestReporter are now module-local in chat.lua
 
 timers = {
-	Vest = {timer = setDonorGuardTime(false), last = 0, sentTime = 0, timeOut = 5.0},
+	Vest = {timer = vestM.setDonorGuardTime(false), last = 0, sentTime = 0, timeOut = 5.0},
 	Accept = {timer = 0.5, last = 0},
 	Heal = {timer = 13.0, last = 0},
     Pot = {timer = 6.5, last = 0},
@@ -1611,15 +1622,8 @@ lockersDefaults = deepCopyCdata(lockers)
 
 elementDragged = new.bool(false)
 
-updateStatus = "up_to_date"
-currentContent = {
-    version = "N/A",
-    lastversion = "N/A",
-    updatedBy = "N/A",
-    date = string.format("%02d/%02d/%02d", os.date("%m"), os.date("%d"), os.date("%Y")),
-    time = string.format("%02d:%02d", os.date("%H"), os.date("%M")),
-    commitURL = "N/A"
-}
+-- update-check state (updateStatus/currentContent) is owned by core now;
+-- read it via core.getUpdateStatus()/core.getCurrentContent()
 
 updateStatusIcons = {
     up_to_date = function(showIcon) 
@@ -1679,7 +1683,7 @@ menu = {
         window = new.bool(false),
         conditions = menuDefaultConditions,
         pos = Windows.positions.Confirm,
-        size = imgui.ImVec2(282, 160),
+        size = imgui.ImVec2(282, 170),
         pivot = imgui.ImVec2(0.5, 0.5),
         update = new.bool(false),
         dragging = new.bool(true),
@@ -1860,7 +1864,7 @@ menu = {
 
 initFunctions = {
     function()
-        registerClientCommands()
+        commandsM.registerClientCommands()
         debugMessage("registerClientCommands initialized", true, true)
     end,
     function()
@@ -1868,7 +1872,7 @@ initFunctions = {
         debugMessage("Fonts initialized", true, true)
     end,
     function()
-        timers.Vest.timer = setDonorGuardTime(AutoVest.donor[0])
+        timers.Vest.timer = vestM.setDonorGuardTime(AutoVest.donor[0])
 
         local currentTime = os.clock()
         for name, timer in pairs(timers) do
@@ -1898,15 +1902,15 @@ initFunctions = {
         debugMessage("Weather/Time/Sun initialized", true, true)
     end,
     function()
-        setupLockerKeyFunctions()
+        keybindsM.setupLockerKeyFunctions()
         debugMessage("Locker Key Functions initialized", true, true)
     end,
     function()
-        checkAutoFetches()
+        core.checkAutoFetches()
         debugMessage("Auto Fetch finished", true, true)
     end,
     function()
-        downloadImageFiles()
+        core.downloadImageFiles()
         debugMessage("Checking Images finished", true, true)
     end,
     function()
@@ -1917,8 +1921,9 @@ initFunctions = {
         end
 
         if Settings.checkForUpdatesAtStart[0] then
-            updateCheck(function()
-                notification.Notification("Update", updateStatusIcons[updateStatus](false) or "Update", updateTypeStyles[updateStatus] or "error", 8.0)
+            core.updateCheck(function()
+                local status = core.getUpdateStatus()
+                notification.Notification("Update", updateStatusIcons[status](false) or "Update", updateTypeStyles[status] or "error", 8.0)
             end)
         end
         debugMessage("Update Checks Finished", true, true)
@@ -1982,7 +1987,7 @@ end
 -- global main(): the bootstrap main() is already running when deferred
 -- (post-download) init happens, so it dispatches here once ready.
 startup.runMain = function()
-    checkImageFiles()
+    core.checkImageFiles()
 
     if not isSampLoaded() or not isSampfuncsLoaded() then return end
 
@@ -2005,7 +2010,7 @@ startup.runMain = function()
         end
     end
     
-    registerAutobindCommands()
+    commandsM.registerAutobindCommands()
     --disableF1KeyAndDialog()
     setupRadio()
 
@@ -2029,12 +2034,8 @@ startup.runMain = function()
 
         debugMessage("Gamestate: " .. sampGetGamestate(), true, true)
 
-        gangZonePoolPtr = sampGetGangzonePoolPtr()
-        debugMessage(string.format("Gangzone Pool Pointer: 0x%X", gangZonePoolPtr), true, true)
-
-        if gangZonePoolPtr then
-            gangZoneData = ffi.cast('struct stGangzonePool*', gangZonePoolPtr)
-        end
+        local _, gzPoolPtr = captureM.refreshGangZonePool() -- primes capture's module-owned cache
+        debugMessage(string.format("Gangzone Pool Pointer: 0x%X", gzPoolPtr or 0), true, true)
 
         radarTrace = ffi.cast("struct tRadarTrace*", 0xBA86F0)
 
@@ -2064,7 +2065,7 @@ startup.runMain = function()
     local function mainTick()
         displayRadar(not FastMap.Enable[0])
 
-        local ok, result = safeCall("main:listenToFunctions", listenToFunctions)
+        local ok, result = safeCall("main:listenToFunctions", featuresM.listenToFunctions)
         if not ok then
             debugMessage("listenToFunctions error: " .. removeScriptPath(result), true, true)
         end
@@ -2101,7 +2102,7 @@ function onScriptTerminate(scr, quitGame)
         end)
 
         safeCall("terminate:commands", function()
-            for _, command in pairs(clientCommands) do
+            for _, command in pairs(commandsM.clientCommands) do
                 sampUnregisterChatCommand(command.cmd)
                 if command.alt then
                     for _, alt in ipairs(command.alt) do
@@ -2113,7 +2114,7 @@ function onScriptTerminate(scr, quitGame)
         end)
 
         safeCall("terminate:configs", function()
-            saveAllConfigs()
+            core.saveAllConfigs()
             print("Configs saved.")
         end)
 
@@ -2212,7 +2213,7 @@ function sampev.onShowDialog(id, style, title, button1, button2, text)
     end
 
     if title:find("Vehicle storage") and style == 2 then
-        local ok, newText = safeCall("dialog:VehicleStorage", DialogVehicleStorage, id, style, title, button1, button2, text)
+        local ok, newText = safeCall("dialog:VehicleStorage", featuresM.DialogVehicleStorage, id, style, title, button1, button2, text)
         if not ok then
             debugMessage(newText, false, true)
             goto skipDialog
@@ -2251,7 +2252,7 @@ function sampev.onShowDialog(id, style, title, button1, button2, text)
 end
 
 function sampev.onSendDialogResponse(dialogId, button, listboxId, input)
-    if handleLocalDialogResponse(dialogId, button, listboxId, input) then
+    if featuresM.handleLocalDialogResponse(dialogId, button, listboxId, input) then
         return false -- response to one of our shimmed local dialogs; keep it off the wire
     end
 
@@ -2292,9 +2293,9 @@ function sampev.onDisplayGameText(style, time, text)
 end
 
 function sampev.onSendClientJoin()
-    resetAccepterAndBodyguard()
+    vestM.resetAccepterAndBodyguard()
 
-    clearWantedList()
+    wantedM.clearWantedList()
 
     CurrentPlayerInfo.welcomeMessage[0] = false
     backup.enable[0] = false
@@ -2549,14 +2550,8 @@ local function windowMessageTick(msg, wparam, lparam)
         timers.Pause.last = os.clock()
     end
 
-    --[[if msg == wm.WM_KEYFIRST then
-        print(vk.id_to_name(wparam) or wparam)
-        local repeatCount, scanCode, extended, altDown, wasDown, released = decodeKeyLParam(lparam)
-        print(repeatCount, scanCode, extended, altDown, wasDown, released)
-    end]]
-
     if wparam == VK_ESCAPE and msg ~= wm.WM_CHAR then
-        local repeatCount, scanCode, extended, altDown, wasDown, released = decodeKeyLParam(lparam)
+        local repeatCount, scanCode, extended, altDown, wasDown, released = keybindsM.decodeKeyLParam(lparam)
         if scanCode == 1 then
             local anyMenuOpen = false
             for key, state in pairs(menuData.states) do
@@ -2873,7 +2868,6 @@ skinSelectedWidth = new.float(menu.Skins.size.x - 43)
 skinReturnIcon = getImGuiFontIcon("ARROW_LEFT")
 skinReturnButtonSize = imgui.ImVec2(20, 20)
 
-NewNames = {}
 NameBuffer = new.char[128]("Name")
 NameItemSpacing = imgui.ImVec2(4, 4)
 NameLinkIcon = getImGuiFontIcon("LINK")
@@ -3105,7 +3099,12 @@ sideMenuButtons = {
                 "Let's roll!",
                 "Time to chill!",
                 "Going green!",
-                "Light it up!"
+                "Light it up!",
+                "Going to the bakers!",
+                "Keep it lit!",
+                "Stay lifted!",
+                "Elevate your mind!",
+                "Inhale the good vibes!"
             })
             notification.Notification(scriptName:upperFirst(), randomMessage, "success", math.random(5, 10))
         end
@@ -3121,7 +3120,7 @@ sideMenuButtons = {
         textColor = Windows.colors.text,
         font = "medium",
         action = function()
-            saveAllConfigs()
+            core.saveAllConfigs()
             notification.Notification(scriptName:upperFirst(), "All configurations saved successfully!", "success", 8.0)
         end
     },
@@ -3136,8 +3135,8 @@ sideMenuButtons = {
         textColor = Windows.colors.text,
         font = "medium",
         action = function()
-            clearConfigs()
-            loadAllConfigs()
+            core.clearConfigs()
+            core.loadAllConfigs()
             notification.Notification(scriptName:upperFirst(), "All configurations reloaded successfully!", "success", 8.0)
         end
     },
@@ -3152,18 +3151,18 @@ sideMenuButtons = {
         textColor = Windows.colors.text,
         font = "medium",
         action = function()
-            resetAllConfigs()
+            core.resetAllConfigs()
 
             hudM.createFonts()
 
-            resetLockerKeyFunctions()
-            setupLockerKeyFunctions()
+            keybindsM.resetLockerKeyFunctions()
+            keybindsM.setupLockerKeyFunctions()
 
             vehicles.initialFetch[0] = false
             vehicles.populating[0] = true
             sampSendChat("/vst")
 
-            checkAutoFetches()
+            core.checkAutoFetches()
 
             notification.Notification(scriptName:upperFirst(), "All configurations reset successfully!", "success", 8.0)
         end
@@ -3171,7 +3170,7 @@ sideMenuButtons = {
     {
         name = "Update",
         id = 5,
-        icon = function() return updateStatusIcons[updateStatus](true) or "Update" end,
+        icon = function() return updateStatusIcons[core.getUpdateStatus()](true) or "Update" end,
         tooltip = 'Update Menu',
         color = updateButtonColor(),
         hoveredColor = Windows.colors.hovered,
@@ -3198,14 +3197,14 @@ topMenuButtons = {
         id = 1,
         icon = getImGuiFontIcon("COGS") .. " Autobind",
         tooltip = "Open Autobind",
-        render = function() renderAutoBind() end,
+        render = function() menusM.renderAutoBind() end,
         padding = topMenuButtonsPadding
     },
     {
         id = 2,
         icon = getImGuiFontIcon("SHIELD_ALT") .. " Bodyguard",
         tooltip = "Open Bodyguard",
-        render = function() renderGuard() end,
+        render = function() menusM.renderGuard() end,
         padding = topMenuButtonsPadding
     },
     {
@@ -3219,35 +3218,35 @@ topMenuButtons = {
         id = 4,
         icon = getImGuiFontIcon("KEYBOARD") .. " Keybinds",
         tooltip = "Open Keybinds",
-        render = function() renderKeybinds() end,
+        render = function() keybindsM.renderKeybinds() end,
         padding = topMenuButtonsPadding
     },
     {
         id = 5,
         icon = function(mode) return mode == "Faction" and getImGuiFontIcon("USER_SHIELD") .. " Factions" or getImGuiFontIcon("USER_COG") .. " Families" end,
         tooltip = function(mode) return "Open " .. (mode == "Faction" and "Factions" or "Families") end,
-        render = function(mode) renderGroups(mode) end,
+        render = function(mode) menusM.renderGroups(mode) end,
         padding = topMenuButtonsPadding
     },
     {
         id = 6,
         icon = getImGuiFontIcon("STAR") .. " Wanted",
         tooltip = "Open Wanted",
-        render = function() renderWanted() end,
+        render = function() wantedM.renderWanted() end,
         padding = topMenuButtonsPadding
     },
     {
         id = 7,
         icon = getImGuiFontIcon("CAR") .. " VStorage",
         tooltip = "Open Vehicle Storage",
-        render = function() renderVehicleStorage() end,
+        render = function() menusM.renderVehicleStorage() end,
         padding = topMenuButtonsPadding
     },
     {
         id = 8,
         icon = getImGuiFontIcon("MAP") .. " Fast Map",
         tooltip = "Open Fast Map",
-        render = function() renderFastMapSettings() end,
+        render = function() menusM.renderFastMapSettings() end,
         padding = topMenuButtonsPadding
     },
 }
@@ -3259,14 +3258,14 @@ chargeData = {
 }
 
 local renderFunctions = {
-    Settings = {renderMenu = renderMainSettings, parameters = {}},
-    Confirm = {renderMenu = renderConfirm, parameters = {}},
-    Charges = {renderMenu = renderChargeMenu, parameters = {}},
-    Names = {renderMenu = renderNames, parameters = {}},
-    Skins = {renderMenu = renderSkins, parameters = {}},
-    ATM = {renderMenu = renderATM, parameters = {}},
-    VehicleStorage = {renderMenu = renderVStorageMenu, parameters = {}},
-    Wanted = {renderMenu = renderWantedMenu, parameters = {}},
+    Settings = {renderMenu = menusM.renderMainSettings, parameters = {}},
+    Confirm = {renderMenu = menusM.renderConfirm, parameters = {}},
+    Charges = {renderMenu = menusM.renderChargeMenu, parameters = {}},
+    Names = {renderMenu = menusM.renderNames, parameters = {}},
+    Skins = {renderMenu = menusM.renderSkins, parameters = {}},
+    ATM = {renderMenu = menusM.renderATM, parameters = {}},
+    VehicleStorage = {renderMenu = menusM.renderVStorageMenu, parameters = {}},
+    Wanted = {renderMenu = wantedM.renderWantedMenu, parameters = {}},
     FastMap = {renderMenu = fastmap.renderMap, parameters = {"FastMap"}},
     MiniMap = {renderMenu = fastmap.renderMap, parameters = {"MiniMap"}}
 }
@@ -3380,7 +3379,7 @@ function(self)
 
                 if key == "FastMap" then
                     fastmap.fastmapIconSizesUpdate("FastMap")
-                    refreshGangZonePool()
+                    captureM.refreshGangZonePool()
                 end
             end
 
@@ -3478,7 +3477,7 @@ function(self)
                     local textLines = {}
                     if Wanted.List and #Wanted.List > 0 then
                         for i, entry in ipairs(Wanted.List) do
-                            table.insert(textLines, formatWantedString(entry, Wanted.Ping[0], Wanted.Stars[0]))
+                            table.insert(textLines, wantedM.formatWantedString(entry, Wanted.Ping[0], Wanted.Stars[0]))
                         end
                     else
                         textLines[1] = "No current wanted suspects."

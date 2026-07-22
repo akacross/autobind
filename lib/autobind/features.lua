@@ -6,18 +6,26 @@
     handlers (single slot each — this module owns them; do not redefine).
 
     Self-sufficient at load time: gkeys is required directly (same cached
-    instance the dependency loop later injects as _G.gkeys) and this module
-    owns the dialogIds registry (global — the entry's onShowDialog and the
-    chat module read it at runtime).
+    instance the dependency loop later injects as _G.gkeys).
+
+    De-globalized: everything is module-local; consumers go through the M
+    table. The entry binds `featuresM`; chat top-requires this module (it
+    loads later); commands/lockers load EARLIER in the entry sequence, so
+    they resolve it lazily on first use instead of top-requiring it.
+    dialogIds is exported as M.dialogIds for those consumers.
 ]]
 
 local sampev = require('samp.events')
 local gkeys = require('game.keys')
 local lockersM = require('autobind.lockers') -- cached (entry loads it earlier); NOT `lockers` — that's the entry's state table
+local captureM = require('autobind.capture') -- cached (entry loads it earlier); loop bodies for functionsToRun
+local wantedM = require('autobind.wanted') -- cached (entry loads it earlier); createWantedCommand loop body
+local vestM = require('autobind.vest') -- cached (entry loads it earlier); vest send/accept loop bodies
+local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); createKeybinds loop body
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.2.0' }
 
-dialogIds = {
+local dialogIds = {
     abCommand = {
         help = 22122,
         cmds = 22123,
@@ -39,7 +47,7 @@ dialogIds = {
     }
 }
 
-function createAutoFind()
+local function createAutoFind()
     if not Settings.autoFind[0] then
         goto skipAutoFind
     end
@@ -76,7 +84,7 @@ function createAutoFind()
     ::skipAutoFind::
 end
 
-function createSprunkSpam()
+local function createSprunkSpam()
     if not usingSprunk[0] then
         goto skipSprunkSpam
     end
@@ -143,7 +151,7 @@ local function setAFKInactive(time)
     timers.AFK.sentTime = time
 end
 
-function createAFKCheck()
+local function createAFKCheck()
     local currentTime = os.clock()
 
     if initialAFKStart then
@@ -277,13 +285,16 @@ local dialogConfigs = {
 -- the DialogResponse RPC on close; the entry's sampev.onSendDialogResponse
 -- passes it to handleLocalDialogResponse, which records it and returns true
 -- so the entry blocks the RPC (the server never showed these ids). The
--- sampHasDialogRespond shim below then feeds createDialogResponses
--- unchanged. Under real SAMPFUNCS none of this activates.
+-- hasDialogRespond shim below then feeds createDialogResponses unchanged.
+-- Under real SAMPFUNCS none of this activates and hasDialogRespond is the
+-- real API function (captured at load; nothing else read the old global
+-- shim, so it is module-local now).
 local dialogShimActive = (sampHasDialogRespond == nil)
+local hasDialogRespond = sampHasDialogRespond
 local markedDialogs = {}
 local pendingDialogResponses = {}
 
-function markDialogForResponse()
+local function markDialogForResponse()
     if dialogShimActive and sampSetDialogClientside then
         sampSetDialogClientside(false) -- serverside: client sends the response RPC on close
         local ok, id = pcall(sampGetCurrentDialogId)
@@ -291,7 +302,7 @@ function markDialogForResponse()
     end
 end
 
-function handleLocalDialogResponse(dialogId, button, listboxId, input)
+local function handleLocalDialogResponse(dialogId, button, listboxId, input)
     if not (dialogShimActive and markedDialogs[dialogId]) then return false end
     markedDialogs[dialogId] = nil
     pendingDialogResponses[dialogId] = { button = button, list = listboxId, input = input or "" }
@@ -299,7 +310,7 @@ function handleLocalDialogResponse(dialogId, button, listboxId, input)
 end
 
 if dialogShimActive then
-    function sampHasDialogRespond(id)
+    function hasDialogRespond(id) -- assigns the local declared above
         local response = pendingDialogResponses[id]
         if response then
             pendingDialogResponses[id] = nil
@@ -309,10 +320,10 @@ if dialogShimActive then
     end
 end
 
-function createDialogResponses()
-    if not sampHasDialogRespond then return end -- neither SAMPFUNCS nor the shim (shouldn't happen)
+local function createDialogResponses()
+    if not hasDialogRespond then return end -- neither SAMPFUNCS nor the shim (shouldn't happen)
     for _, config in ipairs(dialogConfigs) do
-        local result, button, list, _ = sampHasDialogRespond(config.id)
+        local result, button, list, _ = hasDialogRespond(config.id)
         if result then
             if button == 1 and config.onButton1 then
                 config.onButton1(list)
@@ -345,7 +356,7 @@ local functionsToRun = {
         id = 2,
         name = "AutoVest",
         func = function()
-            checkAndSendVest(false)
+            vestM.checkAndSendVest(false)
         end,
         interval = 250 / 1000,
         lastRun = 0,
@@ -357,7 +368,7 @@ local functionsToRun = {
         id = 3,
         name = "AutoAccept",
         func = function() 
-            local success, message = checkAndAcceptVest(accepter.enable[0])
+            local success, message = vestM.checkAndAcceptVest(accepter.enable[0])
             if success and message then
                 formattedAddChatMessage(message)
             end
@@ -371,7 +382,7 @@ local functionsToRun = {
     {
         id = 4,
         name = "Keybinds",
-        func = createKeybinds,
+        func = keybindsM.createKeybinds,
         interval = 0,
         lastRun = 0,
         enabled = true,
@@ -381,7 +392,7 @@ local functionsToRun = {
     {
         id = 5,
         name = "AutoCapture",
-        func = createAutoCapture,
+        func = captureM.createAutoCapture,
         interval = 200 / 1000,
         lastRun = 0,
         enabled = true,
@@ -391,7 +402,7 @@ local functionsToRun = {
     {
         id = 6,
         name = "GangZoneBounds",
-        func = createGangZoneBounds,
+        func = captureM.createGangZoneBounds,
         interval = 500 / 1000,
         lastRun = 0,
         enabled = true,
@@ -435,13 +446,17 @@ local functionsToRun = {
         interval = 500 / 1000,
         lastRun = 0,
         enabled = true,
-        serverOnly = true,
+        -- NOT serverOnly: our dialogs (weather/radio lists, farmer prompts)
+        -- can be shown while disconnected (gamestate ~= 3), and with serverOnly
+        -- the poller never consumed their responses there - every button
+        -- appeared dead. Polling sampHasDialogRespond offline is harmless.
+        serverOnly = false,
         didFirstRun = false
     },
     {
         id = 11,
         name = "WantedCommand",
-        func = createWantedCommand,
+        func = wantedM.createWantedCommand,
         interval = 500 / 1000,
         lastRun = 0,
         enabled = true,
@@ -518,7 +533,7 @@ for _, item in ipairs(functionsToRun) do
     item.label = "loop:" .. item.name -- precomputed: this loop runs every frame
 end
 
-function listenToFunctions()
+local function listenToFunctions()
     local currentTime = os.clock()
     local onServer = sampGetGamestate() == 3
     for _, item in ipairs(functionsToRun) do
@@ -642,7 +657,7 @@ function sampev.onCreate3DText(id, color, position, distance, testLOS, attachedP
     end
 end
 
-function DialogVehicleStorage(id, style, title, button1, button2, text)
+local function DialogVehicleStorage(id, style, title, button1, button2, text)
     if not vehicles.initialFetch[0] then
         local playerName, playerId = updateCurrentPlayer(false)
         if not playerName or not playerId then
@@ -707,12 +722,11 @@ function DialogVehicleStorage(id, style, title, button1, button2, text)
     return {id, style, title, button1, button2, newText}
 end
 
--- Entry-facing wiring points; functionsToRun/dialogConfigs/afkKeys stay
--- module-private.
-M.createAutoFind = createAutoFind
-M.createSprunkSpam = createSprunkSpam
-M.createAFKCheck = createAFKCheck
-M.createDialogResponses = createDialogResponses
+-- Wiring points for the entry (listenToFunctions, handleLocalDialogResponse,
+-- DialogVehicleStorage) and for commands/lockers/chat (dialogIds,
+-- markDialogForResponse). The create* loop bodies are functionsToRun-only
+-- and stay module-private, as do dialogConfigs/afkKeys.
+M.dialogIds = dialogIds
 M.markDialogForResponse = markDialogForResponse
 M.handleLocalDialogResponse = handleLocalDialogResponse
 M.listenToFunctions = listenToFunctions

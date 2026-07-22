@@ -1,6 +1,70 @@
 {
     "entries": [
         {
+            "version": "1.8.32b44",
+            "date": "07/22/26",
+            "changes": [
+                "Internal cleanup (13 and 14, final): the keybind and vest modules no longer share their functions through the global namespace - completing a series that hardens the whole script against conflicts with other scripts. No visible changes."
+            ]
+        },
+        {
+            "version": "1.8.32b43",
+            "date": "07/22/26",
+            "changes": [
+                "Internal cleanup (11 and 12 of a series): the UI widget and style modules no longer share their helpers through the global namespace - no visible changes, hardens against conflicts with other scripts"
+            ]
+        },
+        {
+            "version": "1.8.32b42",
+            "date": "07/22/26",
+            "changes": [
+                "Internal cleanup (10 of a series): the config/update core module no longer shares its functions or update-check state through the global namespace - no visible changes, hardens against conflicts with other scripts"
+            ]
+        },
+        {
+            "version": "1.8.32b41",
+            "date": "07/22/26",
+            "changes": [
+                "Internal cleanup (9 of a series): the wanted-list module no longer shares its functions through the global namespace - no visible changes, hardens against conflicts with other scripts"
+            ]
+        },
+        {
+            "version": "1.8.32b40",
+            "date": "07/22/26",
+            "changes": [
+                "Internal cleanup (8 of a series): the chat-commands module no longer shares its command table or registrars through the global namespace - no visible changes, hardens against conflicts with other scripts"
+            ]
+        },
+        {
+            "version": "1.8.32b39",
+            "date": "07/22/26",
+            "changes": [
+                "Internal cleanup (7 of a series): the turf/point capture module no longer shares its functions or gangzone-pool state through the global namespace - no visible changes, hardens against conflicts with other scripts"
+            ]
+        },
+        {
+            "version": "1.8.32b38",
+            "date": "07/22/26",
+            "changes": [
+                "Internal cleanup (6 of a series): the feature-loops module no longer shares its functions through the global namespace - no visible changes, hardens against conflicts with other scripts"
+            ]
+        },
+        {
+            "version": "1.8.32b37",
+            "date": "07/22/26",
+            "changes": [
+                "Internal cleanup (5 of a series): the settings-menu module no longer shares its functions through the global namespace - no visible changes, hardens against conflicts with other scripts"
+            ]
+        },
+        {
+            "version": "1.8.32b36",
+            "date": "07/21/26",
+            "changes": [
+                "The fast map now shows other players' dots (a player only appears when the server assigns them a radar blip)",
+                "Map icons load faster and no longer cause a brief hitch when the map textures first appear"
+            ]
+        },
+        {
             "version": "1.8.32b35",
             "date": "07/18/26",
             "changes": [

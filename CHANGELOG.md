@@ -4,6 +4,272 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b44] — 2026-07-22 — de-globalization 13 & 14: keybinds + vest (pass complete)
+
+Final slice of the de-globalization pass (fastmap=b24, lockers=b29,
+chat+hud=b35, menus=b37, features=b38, capture=b39, commands=b40,
+wanted=b41, core=b42, widgets+style=b43). Every autobind submodule now
+loads without writing transitional globals; only the entry script's own
+shared-state tables remain global (by design).
+
+### Changed
+- `vest.lua` (`_VERSION` 0.2.0): all functions module-local, 4 exported on
+  M (checkAnimationCondition/vestModeConditions/modeTypes internal-only).
+  `resetAccepterAndBodyguard` still REASSIGNS the entry's `accepter`/
+  `bodyguard` state tables — that is its job (the entry owns those); it is
+  a write to shared entry state, not a module global.
+- `keybinds.lua` (`_VERSION` 0.2.0): all functions module-local, 7 exported
+  (`setLockerKeyFunctions` forward-declared for setupLockerKeyFunctions;
+  it and showKeyTypeTooltip are internal-only). `changeKey`/`keyEditors`
+  are locals now.
+- Cross-module wiring honoring load order: **features** and **chat** load
+  after vest+keybinds and top-require them; **ui/menus** top-requires vest
+  for setDonorGuardTime. **commands** and keybinds' own Accept/Offer
+  keyFunctions load BEFORE vest, so they resolve it lazily via a `vest()`
+  helper; **lockers** binds keybinds' `keyEditor` in its existing lazy
+  `bindUiLibs()` (keybinds top-requires lockers, so lockers must not
+  require back — Lua 5.1 has no require-cycle detection). The entry binds
+  `vestM`/`keybindsM` for its 8 call sites.
+
+### Verified
+- GSET audit: keybinds zero; vest's two writes are the intentional
+  accepter/bodyguard reassigns. Codebase-wide bytecode scan = zero bare
+  references to any of the 18 converted names. All 8 touched files
+  compile. Plain-luajit smoke: both load with zero global leaks, full M
+  surfaces, internals absent, setDonorGuardTime logic intact, and the full
+  consumer chain (commands→vest, lockers↔keybinds lazy edges) loads clean.
+
+## [1.8.32b43] — 2026-07-22 — de-globalization 11 & 12: ui/widgets + ui/style
+
+Slices 11 and 12 of the de-globalization pass (fastmap=b24, lockers=b29,
+chat+hud=b35, menus=b37, features=b38, capture=b39, commands=b40,
+wanted=b41, core=b42). Widest fan-out so far: these exports are read by
+five modules plus the entry.
+
+### Changed
+- `ui/widgets.lua` (`_VERSION` 0.2.0): getImGuiFontIcon/
+  createFontMenuElement module-local + exported on M (with `M.fa`). The
+  `fa = fa or require(...)` global write is gone — widgets requires
+  fAwesome5 locally; the entry's font loader keeps reading the `_G.fa` its
+  own dependency loop injects.
+- `ui/style.lua` (`_VERSION` 0.2.0): imguiRGBA/pivotTypes and all 9
+  helpers module-local + exported on M; style top-requires widgets for its
+  load-time pivotTypes icons. Both tables are populated in place and never
+  reassigned, so consumers bind them by name.
+- Consumers: the **entry** and **ui/menus** bind the exports by name at
+  load (call sites unchanged); **wanted** and **lockers** (which load
+  BEFORE widgets/style) bind lazily via a `bindUiLibs()` upvalue fill at
+  the top of their render/format entry points; **keybinds** (`_VERSION`
+  0.1.2, unconverted otherwise) gets a module-local + first-render bind
+  for its one getImGuiFontIcon site.
+
+### Verified
+- GSET audit = zero globals written by widgets or style; codebase-wide
+  bytecode scan = zero bare references to any of the 13 converted names;
+  all 7 touched files compile. Plain-luajit smoke: both load with zero
+  global leaks, full M surfaces, imguiRGBA populated, all 9 pivotTypes
+  icons resolved at load through the module-local require chain.
+
+## [1.8.32b42] — 2026-07-22 — de-globalization 10: core
+
+Slice 10 of the de-globalization pass (fastmap=b24, lockers=b29,
+chat+hud=b35, menus=b37, features=b38, capture=b39, commands=b40,
+wanted=b41).
+
+### Changed
+- `lib/autobind/core.lua` (`_VERSION` 0.3.0; **entry pin bumped with it** —
+  core is a pinned module) defines no globals: all 11 config/update
+  functions are module-local, 10 exported on M (`downloadFilesFromURL` is
+  internal-only). The update-check state (`updateStatus`/`currentContent`,
+  with the entry's init defaults co-moved in) is module-owned and read via
+  `M.getUpdateStatus()`/`M.getCurrentContent()` — accessors, not bindings,
+  because core REASSIGNS both on every check.
+- **commands** and **ui/menus** keep the core table their existing
+  `M.init(core)` already receives (new `coreM` upvalue — no new requires);
+  menus' renderConfirm fetches the update state per frame through the
+  accessors. The entry uses its existing `core` binding for the 12
+  config/update call sites and drops its `updateStatus`/`currentContent`
+  init block.
+
+### Verified
+- GSET audit = zero globals written by core; codebase-wide bytecode scan =
+  zero bare references to any converted name including the update state;
+  GGET forward audit clean. Plain-luajit smoke: core loads with zero
+  global leaks, full M surface incl. accessors returning the co-moved
+  defaults, internal helper absent.
+
+## [1.8.32b41] — 2026-07-22 — de-globalization 9: wanted
+
+Slice 9 of the de-globalization pass (fastmap=b24, lockers=b29,
+chat+hud=b35, menus=b37, features=b38, capture=b39, commands=b40).
+
+### Changed
+- `lib/autobind/wanted.lua` (`_VERSION` 0.2.0) defines no globals: all 12
+  functions are module-local (`getEntryRemovalTitle`/`getEntryExpiryTime`
+  forward-declared — formatWantedString calls them before their
+  definitions), the 7 entry-facing ones exported on M. The three `*Clrs`
+  scratch writes in the reset path are plain locals now (each was
+  written-then-immediately-read; the identically named entry globals at
+  init are the entry's own and never cross files).
+- Consumers all load after wanted and top-require it: **chat** (9
+  wanted-list call sites), **commands** (formatWantedString), **features**
+  (createWantedCommand loop body). The entry binds `wantedM` — comment
+  preserved that the lowercase `wanted` runtime state table must not be
+  shadowed.
+
+### Verified
+- GSET audit = zero globals written by wanted; codebase-wide bytecode scan
+  = zero bare references to the converted names (the remaining `*Clrs`
+  hits are the entry's own init-scope pairs); GGET forward audit clean.
+  Plain-luajit smoke: zero global leaks, full M surface, internals absent,
+  forward-declared helpers live, and updateWantedList/clearWantedList
+  round-trip works against stubbed state.
+
+## [1.8.32b40] — 2026-07-22 — de-globalization 8: commands
+
+Slice 8 of the de-globalization pass (fastmap=b24, lockers=b29,
+chat+hud=b35, menus=b37, features=b38, capture=b39).
+
+### Changed
+- `lib/autobind/commands.lua` (`_VERSION` 0.3.0, bump shared with this
+  build's b38 wiring) defines no globals: `clientCommands` and both
+  registrars are module-local + exported on M (`autobindCommands` was
+  already module-private).
+- **ui/menus** binds `local clientCommands =
+  require('autobind.commands').clientCommands` once (commands loads
+  earlier in the entry sequence), so its 18 "/<cmd>" label sites read
+  unchanged. The entry uses `commandsM.*` for the registrars and the
+  onScriptTerminate unregister loop.
+
+### Verified
+- GSET audit = zero globals written by commands; codebase-wide bytecode
+  scan = zero bare references to the converted names; plain-luajit smoke:
+  commands loads with zero global leaks, full M surface, and the menus
+  binding shares the same clientCommands table object. (The `clr_*`
+  globals seen in chain smokes are the akacross.colors LIBRARY's
+  deliberate `_G` injection — its public API — not module leaks.)
+
+## [1.8.32b39] — 2026-07-22 — de-globalization 7: capture
+
+Slice 7 of the de-globalization pass (fastmap=b24, lockers=b29,
+chat+hud=b35, menus=b37, features=b38).
+
+### Changed
+- `lib/autobind/capture.lua` (`_VERSION` 0.2.0) defines no globals: all 5
+  functions are module-local + exported on M, and the gangzone pool cache
+  (`gangZoneData`/`gangZonePoolPtr`) is module-owned —
+  `refreshGangZonePool()` now returns `(gangZoneData, gangZonePoolPtr)` so
+  readers never touch raw state. The entry's duplicate pool-fetch block in
+  the startup thread and its two `gangZoneData`/`gangZonePoolPtr` nil-inits
+  are replaced by one `captureM.refreshGangZonePool()` prime.
+- Consumers: **features** top-requires capture for the
+  functionsToRun loop bodies (previously captured the globals by value at
+  load); **chat** top-requires it for `handleCapture` (both load later in
+  the entry sequence). **fastmap** (`_VERSION` 0.2.5) loads BEFORE capture,
+  so its gangzone overlay resolves it lazily on first use and reads the
+  pool from the refresh return value. fastmap's entry pin bumped to 0.2.5
+  in the same change (pinned-module rule).
+- The entry binds `captureM` (updateFaction, refreshGangZonePool sites).
+
+### Verified
+- GSET audit = zero globals written by capture; codebase-wide bytecode
+  scan = zero bare references to the converted names or the pool state;
+  GGET forward audit clean. Plain-luajit smoke: capture loads with zero
+  global leaks, full M surface; offline refreshGangZonePool returns nils.
+
+## [1.8.32b38] — 2026-07-22 — de-globalization 6: features
+
+Slice 6 of the de-globalization pass (fastmap=b24, lockers=b29,
+chat+hud=b35, menus=b37). First slice with cross-module consumers.
+
+### Changed
+- `lib/autobind/features.lua` (`_VERSION` 0.2.0) defines no globals: the 8
+  loop/dialog functions and `dialogIds` are module-local; `dialogIds` and
+  the four externally-called functions are exported on M (the create* loop
+  bodies are functionsToRun-only and stay private). The
+  `sampHasDialogRespond` SF.lua polyfill is module-local now too (captured
+  as `hasDialogRespond` at load; nothing else read the global shim).
+- Cross-module wiring for `dialogIds`/`markDialogForResponse`: **chat**
+  (`_VERSION` 0.4.0) top-requires features (it loads later in the entry
+  sequence — same pattern as features requiring lockers);
+  **commands** (`_VERSION` 0.3.0) and **lockers** (`_VERSION` 0.3.0) load
+  BEFORE features, so they resolve it lazily on first use via a
+  `features()` helper (a `package.loaded` cache hit — all call sites run
+  long after load). The entry binds `featuresM` for its three call sites
+  (listenToFunctions / DialogVehicleStorage / handleLocalDialogResponse).
+- chat/commands version bumps also cover the in-flight b36+ content changes
+  shipping with this build (PRP handlers, getallcolors).
+
+### Verified
+- GSET audit = zero globals written by features (the two remaining
+  `sampHasDialogRespond` GGETs are the intentional load-time API probe);
+  codebase-wide bytecode scan = zero bare references to the converted
+  names; GGET forward audit clean. Plain-luajit smoke: features loads with
+  zero global leaks, full M surface, internals absent; chat/commands/
+  lockers chain loads with the new wiring and features stays cached for
+  the lazy consumers.
+
+## [1.8.32b37] — 2026-07-22 — de-globalization 5: ui/menus
+
+Slice 5 of the de-globalization pass (fastmap=b24, lockers=b29,
+chat+hud=b35).
+
+### Changed
+- `lib/autobind/ui/menus.lua` (`_VERSION` 0.2.0) defines no globals: all
+  14 render*/isChargeConflicting functions are module-local
+  (`renderATMTargetInput` forward-declared for the renderATM call). The
+  entry binds `menusM` and wires `topMenuButtons`/`renderFunctions` to
+  `menusM.render*`. `isChargeConflicting` and `renderATMTargetInput` are
+  internal-only and no longer exported on M.
+- `NewNames` (renderNames' pending-rename set) co-moved from the entry into
+  menus as a module-local — renderNames was its only consumer.
+
+### Verified
+- GSET audit = zero globals written by menus; codebase-wide bytecode scan =
+  zero bare references to the converted names (entry hits are all
+  `menusM.*` table gets); GGET forward audit clean (only expected entry
+  globals + stdlib). Plain-luajit load smoke with mimgui/imgui_funcs stubs:
+  full M surface present, internal fns absent, zero global leaks.
+
+## [1.8.32b36] — 2026-07-21 — fast-map player dots + DDS map icons
+
+### Added
+- **Player dots on the fast map** (`fastmap.lua` `_VERSION` 0.2.4):
+  `fastmapPlayers` is re-enabled (it was commented out and left unversioned
+  at 0.2.3 in b35). A remote player's alpha is gated by a `showAllPlayers`
+  flag (default false), so other players only draw when the server actually
+  assigns them a radar-blip alpha.
+
+### Changed
+- **Map icons now ship as DDS** (`sa_map_icons.dds`, DXT5 + 13 mips),
+  completing the Phase-2 asset set alongside map/HD/skins. The loader
+  already prefers `<name>Dds`; wired `Files`/`Urls.mapIconsDds`, and
+  `core.lua` `imageSets` + download list (DDS-preferred, PNG fallback) to
+  match the other three.
+- The icon atlas is padded **4094×68 → 4096×128** (both power-of-two);
+  `ICONS_ATLAS.atlas_sizes` is `{4096,128}` to match. A mipmapped D3D9
+  texture whose dimensions aren't power-of-two is decompressed and rescaled
+  at load — that rescale is why an un-padded 4096×68 DDS measured a **73 ms
+  create** (vs ~4 ms for the POT 4096² maps). The `.png` fallback is padded
+  to 4096×128 too so its UV denominators (`x/W`, `y/H`) stay correct.
+- `fastmap.lua` pin bumped to 0.2.4 in the entry so existing installs
+  redownload the module — an old 4094×68 atlas paired with the new 4096×128
+  DDS would missample every icon.
+
+### Verified
+- `luajit -b` parses clean on autobind.lua, core.lua, fastmap.lua.
+- DDS validated by round-trip decode: 4096×128, both dims power-of-two,
+  DXT5, header structurally byte-identical to sa_skins.dds; mean RGB error
+  1.29/255 over opaque icon pixels; pad rows/cols fully transparent.
+- Create-time win (expect ~4 ms, like the maps) still needs the user's
+  next-session `[assets] mapIcons` timing to confirm — the 73 ms figure was
+  measured on the pre-POT 4096×68 build.
+
+### Distribution
+- `sa_map_icons.dds` and the re-padded `sa_map_icons.png` must be uploaded
+  to gitlab.com/akacross/assets (main), like the other DDS assets (that repo
+  is not reachable from the dev environment).
+
 ## [1.8.32b35] — 2026-07-18 — de-globalization 3 & 4: chat + hud
 
 Slices 3 and 4 of the de-globalization pass (fastmap=b24, lockers=b29).
