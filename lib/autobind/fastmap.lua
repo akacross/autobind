@@ -167,8 +167,10 @@ local scratch_src   = ffi.new("float[3]")
 
 local function getPointAtAndCamera(range)
     -- The CCamera routine (0x514970) reads live camera state and faults if
-    -- called before the player/world exists (connect or spawn screen).
-    if not doesCharExist(PLAYER_PED) then
+    -- called before the player/world exists (connect or spawn screen), or on
+    -- the moondev desktop runtime where calling game functions by address is
+    -- fatal (the address region is zero-filled).
+    if MOONDEV or not doesCharExist(PLAYER_PED) then
         return 0, 0, 0, 0, 0, 0
     end
     Find3rdPersonCamTargetVector(

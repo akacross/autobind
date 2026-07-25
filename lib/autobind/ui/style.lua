@@ -12,6 +12,7 @@ local M = { _VERSION = '0.2.0' }
 local imgui = require('mimgui')
 local imgui_funcs = require('akacross.imgui_funcs') -- render path: avoid per-call global lookups
 local colors = require('akacross.colors')
+local scaleM = require('autobind.ui.scale') -- resolution-aware UI scaling (leaf module; no cycle)
 local getImGuiFontIcon = require('autobind.ui.widgets').getImGuiFontIcon -- cached (entry loads widgets first); pivotTypes icons resolve at load
 
 local imguiRGBA = {}
@@ -68,24 +69,28 @@ local function apply_custom_style(color)
     local ImVec4 = imgui.ImVec4
     local ImVec2 = imgui.ImVec2
     local style = imgui.GetStyle()
+    -- Pixel metrics scale with resolution (scale.* == identity at 1080p);
+    -- alignment fractions (0.5), rounding of 0, Alpha and quality tolerances
+    -- are unitless and stay as-is. scale.v2 allocates, but this runs only at
+    -- init + on color change, never per frame.
 	style.WindowRounding = 0
-    style.WindowBorderSize = 1
-	style.WindowPadding = ImVec2(8, 8)
+    style.WindowBorderSize = scaleM.f(1)
+	style.WindowPadding = scaleM.v2(8, 8)
 	style.WindowTitleAlign = ImVec2(0.5, 0.5)
 	style.FrameRounding = 0
-	style.ItemSpacing = ImVec2(8, 4)
-	style.ScrollbarSize = 10
-	style.ScrollbarRounding = 3
-	style.GrabMinSize = 10
+	style.ItemSpacing = scaleM.v2(8, 4)
+	style.ScrollbarSize = scaleM.f(10)
+	style.ScrollbarRounding = scaleM.f(3)
+	style.GrabMinSize = scaleM.f(10)
 	style.GrabRounding = 0
 	style.Alpha = 1
-	style.FramePadding = ImVec2(4, 3)
-	style.ItemInnerSpacing = ImVec2(4, 4)
+	style.FramePadding = scaleM.v2(4, 3)
+	style.ItemInnerSpacing = scaleM.v2(4, 4)
 	style.TouchExtraPadding = ImVec2(0, 0)
-	style.IndentSpacing = 21
-	style.ColumnsMinSpacing = 6
+	style.IndentSpacing = scaleM.f(21)
+	style.ColumnsMinSpacing = scaleM.f(6)
 	style.ButtonTextAlign = ImVec2(0.5, 0.5)
-	style.DisplayWindowPadding = ImVec2(22, 22)
+	style.DisplayWindowPadding = scaleM.v2(22, 22)
 	style.DisplaySafeAreaPadding = ImVec2(0, 0)
 	style.AntiAliasedLines = true
 	style.CurveTessellationTol = 1.25
@@ -209,7 +214,7 @@ end
 -- a constant (widgets loads before this module, so the icon resolves at
 -- load), and the child size reuses one scratch vector (UI plan Phase D)
 local titleBarIds = {}
-local titleChildSize = imgui.ImVec2(0, 30)
+local titleChildSize = imgui.ImVec2(0, scaleM.i(30)) -- .y matches the scaled per-window titlebarHeight
 local TITLEBAR_CLOSE_ICON = getImGuiFontIcon("WINDOW_CLOSE")
 
 local function customTitleBar(label, title)
@@ -230,6 +235,7 @@ local function customTitleBar(label, title)
     -- now). The font stays active through the close button below.
     imgui.PushFont(fontData.medium.ptr)
     titleChildSize.x = Menu.size.x - titleCloseBtnSize.x
+    titleChildSize.y = Menu.titlebarHeight[0] -- tracks the scaled titlebar height (live on UI-scale change)
     imgui.BeginChild(childId, titleChildSize, false)
 
     imgui.SetCursorPos(titleTextPos)

@@ -972,10 +972,16 @@ local autobindCommands = {
         menu.Skins.window[0] = not menu.Skins.window[0]
     end,
     ["bms"] = function()
-
+        -- open the Settings window on the Lockers tab, Black Market sub-tab
+        menu.Settings.pageId = 3        -- topMenuButtons id 3 = Lockers
+        currentLockerType[0] = 1        -- lockerTabs order: 1 = Black Market
+        menu.Settings.window[0] = true
     end,
     ["locker"] = function()
-
+        -- open the Settings window on the Lockers tab, Faction Locker sub-tab
+        menu.Settings.pageId = 3        -- topMenuButtons id 3 = Lockers
+        currentLockerType[0] = 2        -- lockerTabs order: 2 = Faction Locker
+        menu.Settings.window[0] = true
     end,
     ["reload"] = function()
         formattedAddChatMessage("This script will be reloaded in 1 second, please wait.")

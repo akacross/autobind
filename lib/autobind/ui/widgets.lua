@@ -15,6 +15,7 @@ local M = { _VERSION = '0.2.0' }
 local imgui = require('mimgui')
 local imgui_funcs = require('akacross.imgui_funcs')
 local hudM = require('autobind.hud') -- cached (entry loads hud first); createFont for HUD-element font rebuilds
+local scaleM = require('autobind.ui.scale') -- Phase 2 inline sweep (scalar scaleM.f is non-allocating)
 
 -- fAwesome5 icon table: same cached instance the dependency loop later
 -- injects as the global `fa` (the entry's font loader reads that global;
@@ -105,11 +106,11 @@ local function createFontMenuElement(name, title, element, disableColor)
     imgui.SetColumnWidth(5, fontMenuColumnWidths.textColor[0])
     imgui.SetColumnWidth(6, fontMenuColumnWidths.valueColor[0])
 
-    imgui.SetCursorPosX(imgui.GetCursorPosX() - 8)
+    imgui.SetCursorPosX(imgui.GetCursorPosX() - scaleM.f(8))
     imgui.Checkbox(element.enable[0] and ids.toggleOn or ids.toggleOff, element.enable)
     imgui.NextColumn()
 
-    imgui.PushItemWidth(68)
+    imgui.PushItemWidth(scaleM.f(68))
     local align = _str(element.align)
     local currentAlignment = align == "left" and 1 or align == "center" and 2 or 3
     if imgui.BeginCombo(ids.align, FONT_ALIGNMENTS[currentAlignment]) then
@@ -123,7 +124,7 @@ local function createFontMenuElement(name, title, element, disableColor)
     imgui.PopItemWidth()
     imgui.NextColumn()
 
-    imgui.PushItemWidth(68)
+    imgui.PushItemWidth(scaleM.f(68))
     if imgui.BeginCombo(ids.flags, "Flags") then
         for i = 1, #FONT_FLAG_NAMES do
             imgui.PushStyleVarVec2(imgui.StyleVar.ItemSpacing, fontMenuItemSpacing)
@@ -137,14 +138,14 @@ local function createFontMenuElement(name, title, element, disableColor)
     imgui.PopItemWidth()
     imgui.NextColumn()
 
-    imgui.PushItemWidth(80)
+    imgui.PushItemWidth(scaleM.f(80))
     if imgui.InputText(ids.font, element.font, sizeof(element.font), imgui.InputTextFlags.EnterReturnsTrue) then
         hudM.createFont(name, element)
     end
     imgui.PopItemWidth()
     imgui.NextColumn()
 
-    imgui.PushItemWidth(40)
+    imgui.PushItemWidth(scaleM.f(40))
     if imgui.BeginCombo(ids.size, intLabel(element.size[0])) then
         imgui.PushItemWidth(imgui.GetWindowWidth() * 0.65)
         if imgui.InputInt(ids.sizeCustom, element.size, 1) then
@@ -154,9 +155,9 @@ local function createFontMenuElement(name, title, element, disableColor)
         end
         imgui.PopItemWidth()
 
-        imgui.SetCursorPosY(imgui.GetCursorPosY() + 2)
+        imgui.SetCursorPosY(imgui.GetCursorPosY() + scaleM.f(2))
         imgui.Separator()
-        imgui.SetCursorPosY(imgui.GetCursorPosY() + 5)
+        imgui.SetCursorPosY(imgui.GetCursorPosY() + scaleM.f(5))
         for _, size in ipairs(commonSizes) do
             if imgui.Selectable(intLabel(size), element.size[0] == size) then
                 element.size[0] = size
@@ -171,25 +172,25 @@ local function createFontMenuElement(name, title, element, disableColor)
 
     if not disableColor then
         imgui.BeginGroup()
-        imgui.PushItemWidth(95)
+        imgui.PushItemWidth(scaleM.f(95))
         local clrEdit1 = colorEditBuffer(ids.textColor, element.colors.text)
         if imgui.ColorEdit3(ids.textColor, clrEdit1, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel) then
             element.colors.text = colors.joinARGB(0, clrEdit1[0], clrEdit1[1], clrEdit1[2], true)
         end
         imgui.PopItemWidth()
-        imgui.SameLine(25)
+        imgui.SameLine(scaleM.f(25))
         imgui.Text("Text")
         imgui.EndGroup()
         imgui.NextColumn()
 
         imgui.BeginGroup()
-        imgui.PushItemWidth(95)
+        imgui.PushItemWidth(scaleM.f(95))
         local clrEdit2 = colorEditBuffer(ids.valueColor, element.colors.value)
         if imgui.ColorEdit3(ids.valueColor, clrEdit2, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel) then
             element.colors.value = colors.joinARGB(0, clrEdit2[0], clrEdit2[1], clrEdit2[2], true)
         end
         imgui.PopItemWidth()
-        imgui.SameLine(25)
+        imgui.SameLine(scaleM.f(25))
         imgui.Text("Value")
         imgui.EndGroup()
 

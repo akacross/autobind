@@ -15,6 +15,10 @@
 
 local M = { _VERSION = '0.2.0' }
 
+-- scale is a leaf module (only requires mimgui), so unlike ui/widgets+ui/style
+-- below it is safe to top-require here regardless of entry load order.
+local scaleM = require('autobind.ui.scale')
+
 -- forward declarations: formatWantedString calls both, defined below
 local getEntryRemovalTitle, getEntryExpiryTime
 
@@ -274,9 +278,17 @@ local function createWantedCommand()
     ::skipWantedCommand::
 end
 
+local ExpiryDesc = {
+    ["cleared"] = "Set the expiry time for cleared wanted entries.",
+    ["disconnected"] = "Set the expiry time for disconnected players.",
+    ["lawyerd"] = "Set the expiry time for lawyerd players.",
+    ["processed"] = "Set the expiry time for processed wanted entries."
+}
+
 local function renderWanted()
     bindUiLibs()
     imgui.Checkbox('Show Wanted List', Wanted.Enabled)
+    imgui_funcs.CustomTooltip("Enable wanted list and its on-screen window.")
     imgui.SameLine()
     if imgui.Button("Reset Defaults") then
         Wanted("reset")
@@ -302,60 +314,71 @@ local function renderWanted()
         mostWantedClr[1] = mostWantedClrs.g
         mostWantedClr[2] = mostWantedClrs.b
     end
+    imgui_funcs.CustomTooltip("Reset the window's appearance (colors, size, alignment) to defaults.")
 
     imgui.Text("Refresh Settings")
     imgui.Indent()
     imgui.Checkbox('Show Refresh', Wanted.ShowRefresh)
     imgui.SameLine()
+    imgui_funcs.CustomTooltip("Show the colored checkmark in the wanted list.")
     if imgui.ColorEdit3('##Refresh Color Wanted', wantedRefreshClr, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel) then
         Wanted.RefreshColor = colors.joinARGB(0, wantedRefreshClr[0], wantedRefreshClr[1], wantedRefreshClr[2], true)
     end
     imgui.SameLine()
     imgui.Text("Refresh Color")
+    imgui_funcs.CustomTooltip("Set the color of the checkmark in the wanted list.")
     imgui.SameLine()
-    imgui.PushItemWidth(25)
+    imgui.PushItemWidth(scaleM.f(25))
     imgui.DragFloat('Refresh Rate', Wanted.Timer, 1, 8, 15, "%.f")
+    imgui_funcs.CustomTooltip("Set how often the wanted command is sent.")
     imgui.PopItemWidth()
     imgui.Unindent()
 
+    imgui.BeginGroup()
     imgui.Text("Expiry Times")
-    imgui.SameLine(imgui.GetCursorPosX() + 55)
+    imgui.SameLine(imgui.GetCursorPosX() + 60)
     imgui.PushFont(fontData.small.ptr)
     imgui.Text("(seconds)")
+    imgui.EndGroup()
+    --imgui_funcs.CustomTooltip("Set the expiry times for each wanted level.")
     imgui.PopFont()
     imgui.Indent()
-    imgui.PushItemWidth(25)
+    imgui.PushItemWidth(scaleM.f(25))
     for name, expiry in pairs(Wanted.Expiry) do
         if DefaultWanted.Expiry[name] then
             imgui.DragFloat(name:upperFirst() .. "##" .. name, expiry, 1, 5, 60, "%.f")
             imgui.SameLine()
+            imgui_funcs.CustomTooltip(ExpiryDesc[name] or "Set the expiry time for " .. name .. " wanted entries.")
         end
     end
     imgui.PopItemWidth()
     imgui.NewLine()
     imgui.Unindent()
 
-    imgui.PushItemWidth(20)
+    imgui.PushItemWidth(scaleM.f(20))
     imgui.Text("Appearance")
     imgui.Indent()
     imgui.DragFloat('Border Size', Wanted.BorderSize, 1, 1, 5, "%.f")
+    imgui_funcs.CustomTooltip("Set the border window size of the wanted list.")
     imgui.PopItemWidth()
 
     imgui.SameLine()
-    imgui.PushItemWidth(20)
+    imgui.PushItemWidth(scaleM.f(20))
     imgui.DragFloat('Rounding', Wanted.Rounding, 1, 0, 10, "%.f")
+    imgui_funcs.CustomTooltip("Set the rounding of the wanted list window.")
     imgui.PopItemWidth()
 
     imgui.SameLine()
-    imgui.PushItemWidth(35)
+    imgui.PushItemWidth(scaleM.f(35))
     if imgui.DragFloat2('Padding', paddingWanted, 0.1, 1, 10, "%.1f") then
         Wanted.Padding.x = paddingWanted[0]
         Wanted.Padding.y = paddingWanted[1]
     end
+    imgui_funcs.CustomTooltip("Set the padding of the wanted list window.")
     imgui.PopItemWidth()
 
     imgui.SameLine()
-    imgui.PushItemWidth(125)
+    imgui.PushItemWidth(scaleM.f(125))
     if imgui.BeginCombo("Align", findPivotIndex(Wanted.Pivot)) then
         for i = 1, #pivotTypes do
             local pivot = pivotTypes[i]
@@ -366,21 +389,24 @@ local function renderWanted()
         end
         imgui.EndCombo()
     end
+    imgui_funcs.CustomTooltip("Set the alignment of the wanted list window.")
     imgui.PopItemWidth()
 
     imgui.Checkbox("Show Ping", Wanted.Ping)
+    imgui_funcs.CustomTooltip("Set to show the ping indicator in the wanted list.")
     imgui.SameLine()
     imgui.Checkbox("Show Stars", Wanted.Stars)
-
+    imgui_funcs.CustomTooltip("Set whether to show stars as wanted levels or plain text.")
     imgui.SameLine()
-    
     imgui.Checkbox('Show AFK', Wanted.ShowAFK)
+    imgui_funcs.CustomTooltip("Replaces the wanted level text with an AFK message.")
     imgui.SameLine()
     if imgui.ColorEdit3('##AFK Text Color Wanted', wantedAFKClr, imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel) then
         Wanted.AFKTextColor = colors.joinARGB(0, wantedAFKClr[0], wantedAFKClr[1], wantedAFKClr[2], true)
     end
     imgui.SameLine()
     imgui.Text("AFK Text Color")
+    imgui_funcs.CustomTooltip("Set the color of the AFK message in the wanted list.")
 
     imgui.Unindent()
 
@@ -389,30 +415,36 @@ local function renderWanted()
 
     -- Background
     imgui.Checkbox(string.format('%s##WantedBackground', Wanted.ShowBackground[0] and "On" or "Off"), Wanted.ShowBackground)
+    imgui_funcs.CustomTooltip("Show the background window of the wanted list.")
     imgui.SameLine()
     if editColor('##Wanted Background Color Editor', wantedBgClr, Wanted.BackgroundColor, "Background", true) then
         wantedBgAlpha[0] = wantedBgClr[3] * 100
     end
+    imgui_funcs.CustomTooltip("Set the background color of the wanted list.")
     imgui.SameLine()
-    imgui.PushItemWidth(70)
+    imgui.PushItemWidth(scaleM.f(70))
     if imgui.SliderFloat('##Background Alpha', wantedBgAlpha, 0, 100, "Alpha: %.0f%%") then
         wantedBgClr[3] = wantedBgAlpha[0] / 100
         Wanted.BackgroundColor.w = wantedBgClr[3]
     end
+    imgui_funcs.CustomTooltip("Set the background alpha of the wanted list.")
     imgui.PopItemWidth()
 
     -- Border
     imgui.Checkbox(string.format('%s##WantedBorder', Wanted.ShowBorder[0] and "On" or "Off"), Wanted.ShowBorder)
+    imgui_funcs.CustomTooltip("Show the border window of the wanted list.")
     imgui.SameLine()
     if editColor('##Wanted Border Color Editor', wantedBorderClr, Wanted.BorderColor, "Border", true) then
         wantedBorderAlpha[0] = wantedBorderClr[3] * 100
     end
+    imgui_funcs.CustomTooltip("Set the border color of the wanted list.")
     imgui.SameLine()
-    imgui.PushItemWidth(70)
+    imgui.PushItemWidth(scaleM.f(70))
     if imgui.SliderFloat('##Border Alpha', wantedBorderAlpha, 0, 100, "Alpha: %.0f%%") then
         wantedBorderClr[3] = wantedBorderAlpha[0] / 100
         Wanted.BorderColor.w = wantedBorderClr[3]
     end
+    imgui_funcs.CustomTooltip("Set the border alpha of the wanted list.")
     imgui.PopItemWidth()
 
     -- Most Wanted Color
@@ -421,12 +453,14 @@ local function renderWanted()
     end
     imgui.SameLine()
     imgui.Text("Most Wanted Color")
+    imgui_funcs.CustomTooltip("Set the color of the most wanted player in the wanted list.")
 
     imgui.Unindent()
 
-    imgui.SetCursorPosX(wantedPreviewPos.x + wantedPreviewPos.y - 40)
-    imgui.SetCursorPosY(wantedPreviewPos.y - 23)
+    imgui.SetCursorPosX(wantedPreviewPos.x + wantedPreviewPos.y - scaleM.f(40))
+    imgui.SetCursorPosY(wantedPreviewPos.y - scaleM.f(23))
     imgui.Checkbox(string.format('%s##WantedPreview', "Preview " .. (Wanted.ShowPreview[0] and "On" or "Off")), Wanted.ShowPreview)
+    imgui_funcs.CustomTooltip("Show a preview of the wanted list window.")
 
     if Wanted.ShowPreview[0] then
         imgui.SameLine()

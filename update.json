@@ -1,9 +1,9 @@
 {
-    "version": "1.8.32b44",
+    "version": "1.8.32b45",
     "lastversion": "1.8.32b23",
     "updatedBy": "akacross",
-    "date": "07/22/26",
-    "time": "17:28",
+    "date": "07/25/26",
+    "time": "00:16",
     "commitURL": "https://gitlab.com/akacross/autobind/-/commits/beta/",
     "files": [
         "autobind/capture.lua",
@@ -17,6 +17,7 @@
         "autobind/keybinds.lua",
         "autobind/lockers.lua",
         "autobind/ui/menus.lua",
+        "autobind/ui/scale.lua",
         "autobind/ui/style.lua",
         "autobind/ui/widgets.lua",
         "autobind/utils.lua",
@@ -26,8 +27,6 @@
         "akacross/downloads.lua",
         "akacross/functions.lua",
         "akacross/imgui_funcs.lua",
-        "notifications.lua",
-        "SFlua/player.lua",
-        "SFlua/raknet.lua"
+        "notifications.lua"
     ]
 }
