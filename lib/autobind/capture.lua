@@ -2,15 +2,18 @@
     autobind.capture — turf/point capture helpers split out of autobind.lua.
     Loaded with require() into the same Lua state as the main script.
 
-    Globals (transitional): the entry's functionsToRun captures
-    createAutoCapture/createGangZoneBounds by value at construction, and the
-    main loop calls handleCapture. Shared state (autoCapture, gangZoneData,
-    Faction/Family configs, timers) still lives in autobind.lua.
+    De-globalized: all functions are module-local and exported on M
+    (features' functionsToRun captures captureM.createAutoCapture/
+    createGangZoneBounds, chat calls captureM.handleCapture, the entry and
+    fastmap call captureM.refreshGangZonePool). This module owns the
+    gangzone pool cache; refreshGangZonePool returns it for the readers.
+    Shared config state (autoCapture, Faction/Family, timers) still lives
+    in autobind.lua.
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.2.0' }
 
-function createAutoCapture()
+local function createAutoCapture()
     if not autoCapture[0] or checkTimer(timers.Muted) then
         goto skipAutoCapture
     end
@@ -28,10 +31,14 @@ end
 -- pointer captured once dangles after a reconnect and reading it faults
 -- (crash on reconnect/quit). Re-fetch under a live gamestate check before
 -- every read; drop the cache whenever we are not fully connected.
-function refreshGangZonePool()
+-- Module-owned cache; returns (gangZoneData, gangZonePoolPtr) so readers
+-- (fastmap's overlay, the entry's startup log) never touch the raw state.
+local gangZonePoolPtr, gangZoneData
+
+local function refreshGangZonePool()
     if sampGetGamestate() ~= 3 then
         gangZonePoolPtr, gangZoneData = nil, nil
-        return
+        return nil, nil
     end
     local p = sampGetGangzonePoolPtr()
     if not p or p == 0 then
@@ -40,9 +47,10 @@ function refreshGangZonePool()
         gangZonePoolPtr = p
         gangZoneData = ffi.cast('struct stGangzonePool*', p)
     end
+    return gangZoneData, gangZonePoolPtr
 end
 
-function createGangZoneBounds()
+local function createGangZoneBounds()
     refreshGangZonePool()
 
     if _str(Settings.mode) == "Civilian" then
@@ -111,7 +119,7 @@ function createGangZoneBounds()
     ::skipGangZoneBounds::
 end
 
-function handleCapture(mode)
+local function handleCapture(mode)
     if mode ~= "Family" and mode ~= "Faction" then
         return
     end
@@ -152,7 +160,7 @@ function handleCapture(mode)
     end
 end
 
-function updateFaction(name, clear)
+local function updateFaction(name, clear)
     if not factionData[name] then 
         print("Faction " .. name .. " not found")
         return 
@@ -175,9 +183,12 @@ function updateFaction(name, clear)
     factions.badges[factionData[name].color] = clear and nil or name
 end
 
--- Entry-facing wiring points.
+-- Wiring points: features (createAutoCapture/createGangZoneBounds), chat
+-- (handleCapture), fastmap + entry (refreshGangZonePool), entry
+-- (updateFaction).
 M.createAutoCapture = createAutoCapture
 M.createGangZoneBounds = createGangZoneBounds
+M.refreshGangZonePool = refreshGangZonePool
 M.handleCapture = handleCapture
 M.updateFaction = updateFaction
 

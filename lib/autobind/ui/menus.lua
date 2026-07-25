@@ -2,15 +2,15 @@
     autobind.ui.menus — settings-window tab/menu renderers split out of
     autobind.lua. Loaded with require() into the same Lua state.
 
-    Globals (transitional): the entry's renderFunctions table and settings
-    tabs capture these render* functions by value after the requires run.
+    De-globalized: every renderer is module-local; the entry binds `menusM`
+    and wires renderFunctions / settings tabs to menusM.render*.
     Entry-script locals used by the Settings/Confirm tabs are injected via
     M.init(core); SKINS_ATLAS co-moved (only renderSkins/renderNames use it).
     UI-state globals (topMenuButtons, chargeData, minimapSize, ...) still
     live in autobind.lua.
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.2.0' }
 
 -- render-path locals: every renderer in this file runs per frame while its
 -- window is open; resolving imgui/imgui_funcs as globals on each of the
@@ -18,6 +18,17 @@ local M = { _VERSION = '0.1.0' }
 -- dependency loop later injects into _G)
 local imgui = require('mimgui')
 local imgui_funcs = require('akacross.imgui_funcs')
+-- cached (entry loads commands earlier); bound once so the many
+-- "/<cmd>" label sites read clientCommands.<name>.cmd unchanged
+local clientCommands = require('autobind.commands').clientCommands
+-- ui/widgets + ui/style (entry loads both earlier); bound by name so the
+-- render sites below read unchanged
+local widgetsM = require('autobind.ui.widgets')
+local styleM = require('autobind.ui.style')
+local getImGuiFontIcon, createFontMenuElement = widgetsM.getImGuiFontIcon, widgetsM.createFontMenuElement
+local imguiRGBA, pivotTypes = styleM.imguiRGBA, styleM.pivotTypes
+local editColor, comparePivots, findPivotIndex = styleM.editColor, styleM.comparePivots, styleM.findPivotIndex
+local setDonorGuardTime = require('autobind.vest').setDonorGuardTime -- cached (entry loads vest earlier)
 
 -- Short-TTL caches for per-frame data-model rebuilds (UI plan Phase C):
 -- these windows rebuilt + sorted their lists EVERY frame; 250 ms staleness
@@ -36,10 +47,12 @@ local function cachedList(key, ttl, build)
 end
 
 -- injected from autobind.lua via M.init (values come from core.setup)
+local coreM -- the core module table itself (update check/script, fetch helpers, update state)
 local scriptName, scriptVersion, scriptUrl, shortName, workingDir
 local Urls, setBranch, getBranchFile
 
 function M.init(core)
+    coreM = core
     scriptName = core.scriptName
     scriptVersion = core.scriptVersion
     scriptUrl = core.scriptUrl
@@ -50,13 +63,17 @@ function M.init(core)
     getBranchFile = core.getBranchFile
 end
 
+-- names added via the "Add Name" button but not yet renamed; co-moved from
+-- the entry (renderNames is the only consumer)
+local NewNames = {}
+
 local SKINS_ATLAS = {
     atlas_sizes = { { 4010, 3928 } },
     cell_size = { 165, 300 },
     padding = 2,
 }
 
-function renderAutoBind()
+local function renderAutoBind()
     imgui.PushFont(fontData.medium.ptr)
 
     imgui.Text(string.format('%s:', scriptName:upperFirst()))
@@ -95,7 +112,7 @@ function renderAutoBind()
     imgui.PopFont()
 end
 
-function renderGuard()
+local function renderGuard()
     local mode = _str(Settings.mode)
     if mode == "Family" or mode == "Civilian" then
         imgui.PushFont(fontData.medium.ptr)
@@ -243,7 +260,7 @@ function renderGuard()
     end
 end
 
-function renderGroups(mode)
+local function renderGroups(mode)
     if mode == "Faction" then
         imgui.Text("Settings:")
         imgui.Indent()
@@ -322,7 +339,7 @@ function renderGroups(mode)
     end
 end
 
-function renderVehicleStorage()
+local function renderVehicleStorage()
     imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, vehicleStorageWinPadding)
 
     if imgui.Checkbox('Show Vehicle Storage', VehicleStorage.enable) then
@@ -415,7 +432,7 @@ function renderVehicleStorage()
     imgui.PopStyleVar(1)
 end
 
-function renderFastMapSettings()
+local function renderFastMapSettings()
     imgui.Text("Fast Map")
     imgui.Indent()
     imgui.Checkbox(string.format('Enable %s##FastMap', FastMap.Enable[0] and "On" or "Off"), FastMap.Enable)
@@ -437,7 +454,7 @@ function renderFastMapSettings()
     imgui.Unindent()
 end
 
-function renderMainSettings()
+local function renderMainSettings()
     imgui.SetCursorPosY(30)
     imgui.PushFont(fontData.medium.ptr)
     if imgui.BeginChild("##SideButtons", child_size1, false) then
@@ -553,8 +570,12 @@ function renderMainSettings()
     imgui.EndChild()
 end
 
-function renderConfirm()
+local function renderConfirm()
     if menu.Confirm.update[0] then
+        -- fetched per frame: core REASSIGNS these on every update check, so
+        -- a load-time binding would go stale
+        local currentContent = coreM.getCurrentContent()
+        local updateStatus = coreM.getUpdateStatus()
         imgui.SetCursorPos(cursorMenuPos)
         if imgui.BeginChild("##confirm", confirmChildSize, false) then
             imgui.PushFont(fontData.medium.ptr)
@@ -605,7 +626,7 @@ function renderConfirm()
 
             local mainClr = (updateStatus == "new_version" or updateStatus == "beta_version" or updateStatus == "outdated") and imguiRGBA["GREEN"] or Windows.colors.mainAlt
             if imgui_funcs.CustomButton(getImGuiFontIcon("CHECK") .. '  Update', mainClr, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, confirmBtnSize) then
-                updateScript()
+                coreM.updateScript()
                 menu.Confirm.update[0] = false
                 menu.Confirm.window[0] = false
             end
@@ -653,7 +674,7 @@ function renderConfirm()
                 Settings.fetchBeta[0] = not Settings.fetchBeta[0]
                 -- updateCheck owns the main/beta channel choice: it switches
                 -- to beta only when beta is actually ahead of main
-                updateCheck()
+                coreM.updateCheck()
             end
             imgui_funcs.CustomTooltip("Pull beta versions when the beta branch is ahead of main.\nThe channel switches back to main automatically once main catches up.")
             imgui.PopFont()
@@ -668,7 +689,7 @@ function renderConfirm()
     end
 end
 
-function isChargeConflicting(currentCharge)
+local function isChargeConflicting(currentCharge)
     for _, otherCharge in ipairs(chargeList.Charges) do
         if otherCharge ~= currentCharge and otherCharge.active then
             for _, conflict in ipairs(otherCharge.stacks) do
@@ -686,7 +707,7 @@ function isChargeConflicting(currentCharge)
     return false
 end
 
-function renderChargeMenu()
+local function renderChargeMenu()
     imgui.PushFont(fontData.medium.ptr)
     imgui.SetCursorPosY(30)
     if imgui.BeginChild("charges", chargeChildSize, false) then
@@ -764,7 +785,7 @@ function renderChargeMenu()
     imgui.PopFont()
 end
 
-function renderSkins()
+local function renderSkins()
     waitAndLoadTexture("skins") -- on-demand: atlas loads on first open
     local mode = _str(Settings.mode)
     imgui.PushFont(fontData.medium.ptr)
@@ -784,7 +805,7 @@ function renderSkins()
             imgui.SameLine()
 
             if imgui.Button("Fetch") then
-                fetchJsonDataDirectlyFromURL(skinsUrl, function(data)
+                coreM.fetchJsonDataDirectlyFromURL(skinsUrl, function(data)
                     if type(data) ~= "table" then
                         formattedAddChatMessage("Failed to fetch skins, check the URL and your connection.")
                         return
@@ -952,7 +973,7 @@ function renderSkins()
     imgui.PopStyleVar()
 end
 
-function renderNames()
+local function renderNames()
     waitAndLoadTexture("skins") -- on-demand: shares the skins atlas
     imgui.PushFont(fontData.medium.ptr)
 
@@ -964,7 +985,7 @@ function renderNames()
     imgui.SameLine()
     imgui.PopItemWidth()
     if imgui.Button("Fetch") then
-        fetchJsonDataDirectlyFromURL(url, function(data)
+        coreM.fetchJsonDataDirectlyFromURL(url, function(data)
             if type(data) ~= "table" then
                 formattedAddChatMessage("Failed to fetch names, check the URL and your connection.")
                 return
@@ -1046,7 +1067,7 @@ function renderNames()
     imgui.PopFont()
 end
 
-function renderVStorageMenu()
+local function renderVStorageMenu()
     local playerName, playerId = updateCurrentPlayer(false)
     if not playerName or not playerId then
         formattedAddChatMessage("Current playing player not found!")
@@ -1119,19 +1140,13 @@ function renderVStorageMenu()
         end
     end
 
-    -- Отражаем скорость нашего персонажа в прогресс баре
-    local speed = math.floor(getCharSpeed(1))
-    imgui.ProgressBar(speed/15,imgui.ImVec2(100,24),'Speed: '..speed)
-
-    -- Отражаем полоску ХП нашего персонажа в прогресс баре
-    local myHP = getCharHealth(1)
-    imgui.ProgressBar(myHP/100,imgui.ImVec2(100,24),'HP: '..myHP)
-
     imgui.EndChild()
     imgui.PopFont()
 end
 
-function renderATM()
+local renderATMTargetInput -- forward declaration: renderATM calls it, defined below
+
+local function renderATM()
     imgui.PushFont(fontData.large.ptr)
     if imgui.BeginChild("##atm_content", imgui.ImVec2(menu.ATM.size.x, menu.ATM.size.y - 35), false) then
         imgui.SetCursorPos(imgui.ImVec2(0, 0))
@@ -1188,7 +1203,7 @@ function renderATM()
     end
 end
 
-function renderATMTargetInput()
+function renderATMTargetInput() -- assigns the forward-declared local above
     imgui.PushItemWidth(160)
     local input_str = str(menu.ATM.inputTarget)
     if input_str == "" then
@@ -1250,6 +1265,7 @@ function renderATMTargetInput()
 end
 
 -- Entry-facing wiring points (renderFunctions / settings tabs).
+-- isChargeConflicting/renderATMTargetInput are internal-only, not exported.
 M.renderAutoBind = renderAutoBind
 M.renderGuard = renderGuard
 M.renderGroups = renderGroups
@@ -1257,12 +1273,10 @@ M.renderVehicleStorage = renderVehicleStorage
 M.renderFastMapSettings = renderFastMapSettings
 M.renderMainSettings = renderMainSettings
 M.renderConfirm = renderConfirm
-M.isChargeConflicting = isChargeConflicting
 M.renderChargeMenu = renderChargeMenu
 M.renderSkins = renderSkins
 M.renderNames = renderNames
 M.renderVStorageMenu = renderVStorageMenu
 M.renderATM = renderATM
-M.renderATMTargetInput = renderATMTargetInput
 
 return M

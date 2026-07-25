@@ -2,15 +2,38 @@
     autobind.lockers — Black Market / Faction Locker subsystem split out of
     autobind.lua. Loaded with require() into the same Lua state.
 
-    Globals (transitional): the keybinds module's locker kit actions call
-    handleLocker, the entry's sampev.onShowDialog dispatches to
-    handleLockerDialog, and the settings tabs render via renderLockers.
-    Shared state (lockers, Lockers config, maxLockerKits, currentLockerType)
-    still lives in autobind.lua. Note: updateLockersPrices currently has no
-    callers anywhere (dead code preserved verbatim).
+    De-globalized: every function here is module-local; consumers reach the
+    public surface through the returned M table (entry: handleLockerDialog,
+    renderLockers; keybinds: handleLocker; features/chat:
+    createFarmerDialog, resetLockerProcessing). Shared state (`lockers`
+    runtime table, Lockers config, maxLockerKits, currentLockerType) still
+    lives in autobind.lua as globals and is read at call time — never bind
+    this module to a local named `lockers` (shadowing hazard).
+    Note: updateLockersPrices currently has no callers (dead, preserved).
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.3.0' }
+
+-- autobind.features loads after this module in the entry sequence, so it
+-- can't be top-required here; resolved on first use (a cache hit — every
+-- caller runs long after all modules are loaded)
+local featuresM
+local function features()
+    featuresM = featuresM or require('autobind.features')
+    return featuresM
+end
+
+-- ui/widgets + ui/style also load after this module; likewise keybinds
+-- top-requires THIS module (so we must not top-require it back — Lua 5.1
+-- has no require cycle detection). All bound on first render, a cache hit.
+local getImGuiFontIcon, imguiRGBA, keyEditor
+local function bindUiLibs()
+    if not getImGuiFontIcon then
+        getImGuiFontIcon = require('autobind.ui.widgets').getImGuiFontIcon
+        imguiRGBA = require('autobind.ui.style').imguiRGBA
+        keyEditor = require('autobind.keybinds').keyEditor
+    end
+end
 
 -- injected from autobind.lua via M.init (values come from core.setup)
 local shortName
@@ -19,7 +42,7 @@ function M.init(core)
     shortName = core.shortName
 end
 
-function calculateTotalKitPrice(kit, items)
+local function calculateTotalKitPrice(kit, items)
     local totalPrice = 0
     for _, index in ipairs(kit) do
         local item = items[index]
@@ -30,7 +53,7 @@ function calculateTotalKitPrice(kit, items)
     return totalPrice
 end
 
-function updateLockersPrices(reset)
+local function updateLockersPrices(reset)
     local aresPriceMapping = {
         ["SPAS-12"] = 3200,
         ["MP5"]    = 250,
@@ -46,13 +69,13 @@ function updateLockersPrices(reset)
     end
 end
 
-function createFarmerDialog()
+local function createFarmerDialog()
     local dialogText = "You have arrived at your designated farming spot.\nAuto-Typing /harvest to harvest some crops.\n\nWarning: Pressing disable will turn off auto farming."
-    sampShowDialog(dialogIds.farmer.id, ("{%06x}%s{%06x} - Auto Farming"):format(clr_GREY, shortName:upper(), clr_WHITE), dialogText, "Close", "Disable", 0)
-    markDialogForResponse()
+    sampShowDialog(features().dialogIds.farmer.id, ("{%06x}%s{%06x} - Auto Farming"):format(clr_GREY, shortName:upper(), clr_WHITE), dialogText, "Close", "Disable", 0)
+    features().markDialogForResponse()
 end
 
-function isPlayerInLocation(locations)
+local function isPlayerInLocation(locations)
     local zTopLimit = 0.7 
     local zBottomLimit = -0.7 
     local playerX, playerY, playerZ = getCharCoordinates(ped)
@@ -67,7 +90,7 @@ function isPlayerInLocation(locations)
     return false
 end
 
-function playerHasItem(item)
+local function playerHasItem(item)
     if item.weapon then
         return hasCharGotWeapon(ped, item.weapon)
     elseif item.label == 'Baton/Mace' then
@@ -84,7 +107,7 @@ function playerHasItem(item)
     return false
 end
 
-function canObtainItem(item, items)
+local function canObtainItem(item, items)
     if playerHasItem(item) then
         return false
     end
@@ -102,14 +125,14 @@ function canObtainItem(item, items)
     return true
 end
 
-function resetLocker(name)
+local function resetLocker(name)
     lockers[name].getItemFrom = 0
     lockers[name].gettingItem = false
     lockers[name].currentKey = nil
     lockers[name].obtainedItems = {}
 end
 
-function resetLockerProcessing(name, locations)
+local function resetLockerProcessing(name, locations)
     if lockers[name].isProcessing and not isPlayerInLocation(locations) then
         lockers[name].isProcessing = false
         lockers[name].isBindActive = false
@@ -122,7 +145,7 @@ function resetLockerProcessing(name, locations)
     end
 end
 
-function handleLocker(kitNumber, name, label)
+local function handleLocker(kitNumber, name, label)
     if not Lockers[name] then
         debugMessage("Invalid locker name.", true, true)
         return false
@@ -318,10 +341,10 @@ local function titleHasWords(title, groups)
     return true
 end
 
-function handleLockerDialog(id, title, locker, cfg)
+local function handleLockerDialog(id, title, locker, cfg)
     if locker.getItemFrom > 0 then
         if cfg.intermediateWords and titleHasWords(title, cfg.intermediateWords) then
-            sampSendDialogResponse(id, 1, cfg.intermediateMenuIndex or 1, nil)
+            sampSendDialogResponse(id, 1, cfg.intermediateMenuIndex or 1, "")
             return false
         end
 
@@ -332,13 +355,16 @@ function handleLockerDialog(id, title, locker, cfg)
             return false 
         end
 
-        sampSendDialogResponse(id, 1, locker.currentKey, nil)
+        sampSendDialogResponse(id, 1, locker.currentKey or -1, "")
         locker.gettingItem = false
         return false
     end
 end
 
-function renderLockers()
+local createLockerMenu -- forward declaration: renderLockers calls it, defined below
+
+local function renderLockers()
+    bindUiLibs()
     local lockerTypes = {"BlackMarket", "FactionLocker"}
     if imgui_funcs.CustomButton("Black Market", currentLockerType[0] == 1 and imguiRGBA["ALTRED"] or imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["WHITE"], imgui.ImVec2(100, 0)) then
         currentLockerType[0] = 1
@@ -354,7 +380,7 @@ function renderLockers()
     end
 end
 
-function createCheckbox(label, index, tbl, exclusiveGroups, maxSelections)
+local function createCheckbox(label, index, tbl, exclusiveGroups, maxSelections)
     local isChecked = table.contains(tbl, index)
     if imgui.Checkbox(label, new.bool(isChecked)) then
         if isChecked then
@@ -386,7 +412,7 @@ function createCheckbox(label, index, tbl, exclusiveGroups, maxSelections)
     end
 end
 
-function createMenu(title, items, tbl, exclusiveGroups, maxSelections, options)
+local function createMenu(title, items, tbl, exclusiveGroups, maxSelections, options)
     options = options or {}
     local combineGroups = options.combineGroups or {}
 
@@ -415,7 +441,8 @@ function createMenu(title, items, tbl, exclusiveGroups, maxSelections, options)
     end
 end
 
-function createLockerMenu(name)
+function createLockerMenu(name) -- assigns the forward-declared local above
+    bindUiLibs()
     local pageId = lockers[name].currentKit or 1
     local totalPrice = calculateTotalKitPrice(Lockers[name]["Kit" .. pageId], lockers[name].Items) or 0
     local kits = {}

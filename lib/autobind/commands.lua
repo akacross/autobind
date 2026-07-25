@@ -2,19 +2,42 @@
     autobind.commands — chat-command definitions and registrars split out of
     autobind.lua. Loaded with require() into the same Lua state.
 
-    clientCommands is deliberately a GLOBAL here (it was a scope-local in the
-    entry): the entry's settings UI shows "/<cmd>" labels from it at render
-    time and onScriptTerminate unregisters through it. autobindCommands is
-    module-local (only the registrar uses it). Entry-script locals used by
-    the /version command are injected via M.init(core).
+    De-globalized: clientCommands and the registrars are module-local and
+    exported on M — the settings UI (ui/menus) binds M.clientCommands for
+    its "/<cmd>" labels and the entry uses commandsM.* (registrars,
+    onScriptTerminate unregister loop). autobindCommands stays
+    module-private (only the registrar uses it). Entry-script locals used
+    by the /version command are injected via M.init(core).
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.3.0' }
+
+local wantedM = require('autobind.wanted') -- cached (entry loads it earlier); formatWantedString
+
+-- autobind.vest loads after this module in the entry sequence, so it can't
+-- be top-required here; resolved on first use (a cache hit — command
+-- callbacks run long after all modules are loaded)
+local vestM
+local function vest()
+    vestM = vestM or require('autobind.vest')
+    return vestM
+end
+
+-- autobind.features loads after this module in the entry sequence, so it
+-- can't be top-required here; resolved on first use (a cache hit — every
+-- caller runs long after all modules are loaded)
+local featuresM
+local function features()
+    featuresM = featuresM or require('autobind.features')
+    return featuresM
+end
 
 -- injected from autobind.lua via M.init (values come from core.setup)
+local coreM -- the core module table itself (config save/load, fetch helpers)
 local scriptName, scriptVersion, shortName, getBranchFile, Urls
 
 function M.init(core)
+    coreM = core
     scriptName = core.scriptName
     scriptVersion = core.scriptVersion
     shortName = core.shortName
@@ -22,13 +45,13 @@ function M.init(core)
     Urls = core.Urls -- same table the entry mutates on branch switch
 end
 
-clientCommands = {
+local clientCommands = {
 	vestnear = {
         cmd = "vestnear",
         desc = "Sends a vest offer to the nearest player",
         id = 1,
         func = function(cmd)
-            local message = checkAndSendVest(true)
+            local message = vest().checkAndSendVest(true)
 		    if message then
                 formattedAddChatMessage(message)
             end
@@ -167,7 +190,7 @@ clientCommands = {
         id = 10,
         func = function(cmd)
             AutoVest.donor[0] = toggleBind("DD Mode", AutoVest.donor[0])
-            timers.Vest.timer = setDonorGuardTime(AutoVest.donor[0])
+            timers.Vest.timer = vest().setDonorGuardTime(AutoVest.donor[0])
         end
     },
     vestall = {
@@ -454,8 +477,8 @@ clientCommands = {
                 end
 
                 local title = string.format("{%06x}%s{%06x} - Weather List", clr_GREY, shortName:upper(), clr_WHITE)
-                sampShowDialog(dialogIds.weather.id, title, messages, "Select", "Close", 2)
-                markDialogForResponse()
+                sampShowDialog(features().dialogIds.weather.id, title, messages, "Select", "Close", 2)
+                features().markDialogForResponse()
             else
                 local weatherId = tonumber(params)
                 if weatherId and weatherId >= 0 and weatherId <= 50 then
@@ -583,8 +606,8 @@ clientCommands = {
                 end
 
                 local title = string.format("{%06x}%s{%06x} - Radio List", clr_GREY, shortName:upper(), clr_WHITE)
-                sampShowDialog(dialogIds.radio.id, title, messages, "Select", "Close", 2)
-                markDialogForResponse()
+                sampShowDialog(features().dialogIds.radio.id, title, messages, "Select", "Close", 2)
+                features().markDialogForResponse()
             else
                 local channel = tonumber(params)
                 if channel and channel >= 0 and channel <= 11 then
@@ -674,7 +697,7 @@ clientCommands = {
             sampAddChatMessage("__________WANTED LIST__________", clr_ORANGE)
             if Wanted.List and #Wanted.List > 0 then
                 for _, entry in ipairs(Wanted.List) do
-                    local wantedString = formatWantedString(entry, false, false)
+                    local wantedString = wantedM.formatWantedString(entry, false, false)
 
                     sampAddChatMessage(wantedString, clr_WHITE)
                 end
@@ -736,7 +759,7 @@ clientCommands = {
     }
 }
 
-function registerClientCommands()
+local function registerClientCommands()
     for _, command in pairs(clientCommands) do
         if sampIsChatCommandDefined(command.cmd) then
             sampUnregisterChatCommand(command.cmd)
@@ -798,7 +821,7 @@ local autobindCommands = {
             end
 
             sampShowDialog(
-                dialogIds.abCommand.help, 
+                features().dialogIds.abCommand.help,
                 string.format("{%06x}%s{%06x} - Command Descriptions", clr_GREY, shortName:upper(), clr_WHITE),
                 dialogContent,
                 "Close", 
@@ -869,7 +892,7 @@ local autobindCommands = {
             end
 
             sampShowDialog(
-                dialogIds.abCommand.cmds, 
+                features().dialogIds.abCommand.cmds,
                 string.format("{%06x}%s{%06x} - Command Descriptions", clr_GREY, shortName:upper(), clr_WHITE), 
                 commandList, 
                 "Close", 
@@ -897,11 +920,11 @@ local autobindCommands = {
         end
     end,
     ["saveall"] = function()
-        saveAllConfigs()
+        coreM.saveAllConfigs()
         formattedAddChatMessage("All configs have been saved.")
     end,
     ["loadall"] = function()
-        loadAllConfigs()
+        coreM.loadAllConfigs()
         formattedAddChatMessage("All configs have been loaded.")
     end,
     ["getskin"] = function(newParams, cmd, alias)
@@ -972,12 +995,26 @@ local autobindCommands = {
         statsCmdSent[0] = true
         CurrentPlayerInfo.welcomeMessage[0] = true
     end,
+    ["getallcolors"] = function()
+        for i = 0, sampGetMaxPlayerId(false) do
+            if not sampIsPlayerConnected(i) then
+                goto continue
+            end
+
+            local color = sampGetPlayerColor(i)
+            if color then
+                formattedAddChatMessage(string.format("Player ID: %d, Color: {%06X}%06X", i, color, color))
+            end
+
+            ::continue::
+        end
+    end,
     ["editcolors"] = function()
         colorEditor[0] = not colorEditor[0]
     end,
     ["changelog"] = function(newParams, cmd, alias)
         formattedAddChatMessage("Fetching changelog...")
-        fetchJsonDataDirectlyFromURL(Urls.changelog, function(data)
+        coreM.fetchJsonDataDirectlyFromURL(Urls.changelog, function(data)
             -- expected shape: { entries = { { version, date, changes = {...} }, ... } }, newest first.
             -- The file is branch-agnostic (main mirrors beta 1:1); the dialog
             -- title reports the LOCAL branch, which is where it was fetched from.
@@ -1007,7 +1044,7 @@ local autobindCommands = {
             end
 
             sampShowDialog(
-                dialogIds.abCommand.changelog,
+                features().dialogIds.abCommand.changelog,
                 string.format("{%06x}%s{%06x} - Changelog (%s branch)", clr_GREY, shortName:upper(), clr_WHITE, getBranchFile()),
                 text,
                 "Close",
@@ -1061,7 +1098,7 @@ local autobindCommands = {
     end,
 }
 
-function registerAutobindCommands()
+local function registerAutobindCommands()
     local function handleChatCommand(alias, params)
         local command, newParams = params:match("^(%S*)%s*(.*)")
         if autobindCommands[command] then

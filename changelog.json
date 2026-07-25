@@ -1,6 +1,155 @@
 {
     "entries": [
         {
+            "version": "1.8.32b44",
+            "date": "07/22/26",
+            "changes": [
+                "Internal cleanup (13 and 14, final): the keybind and vest modules no longer share their functions through the global namespace - completing a series that hardens the whole script against conflicts with other scripts. No visible changes."
+            ]
+        },
+        {
+            "version": "1.8.32b43",
+            "date": "07/22/26",
+            "changes": [
+                "Internal cleanup (11 and 12 of a series): the UI widget and style modules no longer share their helpers through the global namespace - no visible changes, hardens against conflicts with other scripts"
+            ]
+        },
+        {
+            "version": "1.8.32b42",
+            "date": "07/22/26",
+            "changes": [
+                "Internal cleanup (10 of a series): the config/update core module no longer shares its functions or update-check state through the global namespace - no visible changes, hardens against conflicts with other scripts"
+            ]
+        },
+        {
+            "version": "1.8.32b41",
+            "date": "07/22/26",
+            "changes": [
+                "Internal cleanup (9 of a series): the wanted-list module no longer shares its functions through the global namespace - no visible changes, hardens against conflicts with other scripts"
+            ]
+        },
+        {
+            "version": "1.8.32b40",
+            "date": "07/22/26",
+            "changes": [
+                "Internal cleanup (8 of a series): the chat-commands module no longer shares its command table or registrars through the global namespace - no visible changes, hardens against conflicts with other scripts"
+            ]
+        },
+        {
+            "version": "1.8.32b39",
+            "date": "07/22/26",
+            "changes": [
+                "Internal cleanup (7 of a series): the turf/point capture module no longer shares its functions or gangzone-pool state through the global namespace - no visible changes, hardens against conflicts with other scripts"
+            ]
+        },
+        {
+            "version": "1.8.32b38",
+            "date": "07/22/26",
+            "changes": [
+                "Internal cleanup (6 of a series): the feature-loops module no longer shares its functions through the global namespace - no visible changes, hardens against conflicts with other scripts"
+            ]
+        },
+        {
+            "version": "1.8.32b37",
+            "date": "07/22/26",
+            "changes": [
+                "Internal cleanup (5 of a series): the settings-menu module no longer shares its functions through the global namespace - no visible changes, hardens against conflicts with other scripts"
+            ]
+        },
+        {
+            "version": "1.8.32b36",
+            "date": "07/21/26",
+            "changes": [
+                "The fast map now shows other players' dots (a player only appears when the server assigns them a radar blip)",
+                "Map icons load faster and no longer cause a brief hitch when the map textures first appear"
+            ]
+        },
+        {
+            "version": "1.8.32b35",
+            "date": "07/18/26",
+            "changes": [
+                "Internal cleanup (3 and 4 of a series): the chat and HUD modules no longer share their functions through the global namespace - no visible changes, hardens against conflicts with other scripts"
+            ]
+        },
+        {
+            "version": "1.8.32b34",
+            "date": "07/18/26",
+            "changes": [
+                "Added more safety guards around looking up players by name (the path used for faction/HQ dispatch messages) to further harden against a client crash"
+            ]
+        },
+        {
+            "version": "1.8.32b33",
+            "date": "07/18/26",
+            "changes": [
+                "The SAMP compatibility libraries (RakLua/SF.lua) are now loaded only when needed - if you run SAMPFUNCS + CLEO, autobind uses those and skips them automatically",
+                "These libraries are treated as part of your base install rather than something autobind downloads"
+            ]
+        },
+        {
+            "version": "1.8.32b32",
+            "date": "07/18/26",
+            "changes": [
+                "Dependency downloads and upgrades now run at game load with a small on-screen progress window, instead of waiting for you to connect - no more chat spam during setup",
+                "The SAMP compatibility libraries (RakLua/SF.lua/sampapi) now self-repair if a file goes missing, instead of failing to load"
+            ]
+        },
+        {
+            "version": "1.8.32b31",
+            "date": "07/18/26",
+            "changes": [
+                "Fixed a crash in the vehicle-storage dialog handling (and any locker dialog) caused by sending a dialog response without a list item or input text"
+            ]
+        },
+        {
+            "version": "1.8.32b30",
+            "date": "07/16/26",
+            "changes": [
+                "Fixed a client crash that happened whenever a faction/HQ dispatch message arrived (backup requests, APB suspect/arrest lines) - caused by looking up a player who wasn't streamed nearby"
+            ]
+        },
+        {
+            "version": "1.8.32b29",
+            "date": "07/16/26",
+            "changes": [
+                "Internal cleanup (2 of a series): the Black Market / Faction Locker module no longer shares its functions through the global namespace - no visible changes, hardens against conflicts with other scripts"
+            ]
+        },
+        {
+            "version": "1.8.32b28",
+            "date": "07/16/26",
+            "changes": [
+                "Startup is now fully deterministic: missing dependencies are downloaded, verified and initialized in one launch - no more manual script reloads to finish installing",
+                "Fixed a race where a freshly downloaded file could be misread as empty during install",
+                "Corrupted or zero-byte dependency files are now detected and re-downloaded automatically",
+                "The whole startup process is logged step by step for easier troubleshooting",
+                "Map rendering optimization: map tiles now draw through the low-level draw list, and the compass and gangzone rendering no longer allocate every frame"
+            ]
+        },
+        {
+            "version": "1.8.32b26",
+            "date": "07/16/26",
+            "changes": [
+                "Fixed: the new library self-update could fail to install a downloaded file (and then stop retrying) - installs are now retried safely and fall back to a copy when the file can't be moved"
+            ]
+        },
+        {
+            "version": "1.8.32b25",
+            "date": "07/16/26",
+            "changes": [
+                "Downloads are now validated before install - a missing file on the server can no longer corrupt your installation with an error page saved as code",
+                "Outdated bundled libraries now update themselves on existing installations (previously only fresh installs received library fixes)",
+                "Script updates now install the whole release as one set - the script and its libraries can no longer end up on mismatched versions"
+            ]
+        },
+        {
+            "version": "1.8.32b24",
+            "date": "07/16/26",
+            "changes": [
+                "Internal cleanup (1 of a series): the FastMap/MiniMap module no longer shares its functions through the global namespace - no visible changes, this hardens the script against conflicts with other scripts and slightly speeds up map rendering"
+            ]
+        },
+        {
             "version": "1.8.32b23",
             "date": "07/12/26",
             "changes": [

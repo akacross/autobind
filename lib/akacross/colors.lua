@@ -1,5 +1,5 @@
 local Colors = {}
-Colors._VERSION = '0.1.4'
+Colors._VERSION = '0.1.5'
 Colors.__index = Colors
 
 local function round(value)
@@ -135,6 +135,13 @@ function Colors.joinARGB(a, r, g, b, normalized)
     )
 
     return color
+end
+
+-- ARGB (or any alpha-in-top-byte format) -> pure 0xRRGGBB. The canonical way
+-- to turn sampGetPlayerColor's 0xAARRGGBB into a key for RRGGBB-keyed tables
+-- (factions.badges, extraBadges, factions.colors) or a {%06x} inline tag.
+function Colors.stripAlpha(color)
+    return bit.band(color, 0xFFFFFF)
 end
 
 function Colors.changeAlpha(color, newAlpha, format)

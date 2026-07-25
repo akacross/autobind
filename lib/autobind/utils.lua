@@ -8,7 +8,41 @@
     are injected once via M.init(core).
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.2.0' }
+
+-- SA-MP player pool is [0, MAX_PLAYERS). Feeding a native player-lookup
+-- (sampGetPlayerColor, sampGetPlayerNickname, ...) an out-of-range id —
+-- most often -1, which sampGetPlayerIdByNickname returns for an
+-- unstreamed player and which is TRUTHY in Lua — makes SF.lua index the
+-- pool at [-1], read a garbage pointer, and __thiscall it: the HQ/dispatch
+-- null-pointer client crash (see docs/CRASH_ANALYSIS.md). These helpers
+-- are the single validated chokepoint. The `id >= 0` test MUST run before
+-- sampIsPlayerConnected so the out-of-bounds read never happens.
+local MAX_PLAYERS = 1004
+
+function isValidPlayerId(id)
+    return type(id) == "number" and id >= 0 and id < MAX_PLAYERS and sampIsPlayerConnected(id)
+end
+
+-- Resolve a nickname to a player id, or nil when not streamed/found.
+-- Normalizes sampGetPlayerIdByNickname's -1 sentinel to nil so plain
+-- `if id then` guards behave correctly at the call sites.
+function resolvePlayerId(nick)
+    local id = sampGetPlayerIdByNickname(nick)
+    if type(id) == "number" and id >= 0 and id < MAX_PLAYERS then
+        return id
+    end
+    return nil
+end
+
+-- Player color for a valid, connected id; `default` (or white) otherwise.
+-- Never passes an out-of-range id to the native.
+function safeGetPlayerColor(id, default)
+    if isValidPlayerId(id) then
+        return sampGetPlayerColor(id)
+    end
+    return default or 0xFFFFFFFF
+end
 
 -- injected from autobind.lua via M.init (values come from core.setup)
 local Paths      -- used by logToFile
@@ -357,7 +391,7 @@ function getVisiblePlayers(maxDist, type)
         local playerInfo = {
             playerId = playerId,
             playerName = playerName,
-            playerColor = sampGetPlayerColor(playerId),
+            playerColor = safeGetPlayerColor(playerId),
             skinId = getCharModel(peds),
             distance = distance,
             pos = {
@@ -396,5 +430,8 @@ M.toggleBind = toggleBind
 M.getSampVersion = getSampVersion
 M.updateCurrentPlayer = updateCurrentPlayer
 M.getVisiblePlayers = getVisiblePlayers
+M.isValidPlayerId = isValidPlayerId
+M.resolvePlayerId = resolvePlayerId
+M.safeGetPlayerColor = safeGetPlayerColor
 
 return M

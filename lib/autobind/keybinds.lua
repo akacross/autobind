@@ -4,25 +4,46 @@
 
     Owns the keyFunctions dispatch table (file-local: the per-bind actions,
     including dynamically registered locker kits), the createKeybinds poll
-    loop body, key-name helpers, and the keybind editor windows. Defined as
-    globals (transitional) so existing call sites keep working: the entry's
-    functionsToRun captures createKeybinds by value, onWindowMessage calls
-    decodeKeyLParam, and the settings tabs call renderKeybinds/keyEditor.
+    loop body, key-name helpers, and the keybind editor windows.
+    De-globalized: everything is module-local; features' functionsToRun
+    captures keybindsM.createKeybinds, the entry uses keybindsM.*
+    (locker-key setup/reset, decodeKeyLParam, renderKeybinds), chat uses
+    getKeybindKeys, and lockers binds keyEditor lazily (this module
+    requires lockers, so lockers must not top-require it back).
     Shared state (Keybinds config, timers, lockers, menu, UI size globals)
     still lives in autobind.lua.
+
+    lockersM: the lockers module is required here (loads it slightly before
+    the entry's own require — safe: lockers has no eager global reads at
+    load; entry still calls its .init(core) afterwards). Named lockersM
+    because `lockers` is the entry's runtime state table.
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local lockersM = require('autobind.lockers')
+
+local M = { _VERSION = '0.2.0' }
+
+-- ui/widgets loads after this module in the entry sequence, so it can't be
+-- top-required here; keyEditor assigns this on first render (a cache hit)
+local getImGuiFontIcon
+
+-- autobind.vest also loads after this module; the Accept/Offer keyFunctions
+-- resolve it on first press (a cache hit — binds fire long after load)
+local vestM
+local function vest()
+    vestM = vestM or require('autobind.vest')
+    return vestM
+end
 
 local keyFunctions = {
     Accept = function()
-        local success, message = checkAndAcceptVest(true)
+        local success, message = vest().checkAndAcceptVest(true)
         if message then
             formattedAddChatMessage(message)
         end
     end,
     Offer = function()
-        local success, message = checkAndSendVest(true)
+        local success, message = vest().checkAndSendVest(true)
         if message then
             formattedAddChatMessage(message)
         end
@@ -159,13 +180,15 @@ local keyFunctions = {
     end
 }
 
-function setupLockerKeyFunctions()
+local setLockerKeyFunctions -- forward declaration: setupLockerKeyFunctions calls it, defined below
+
+local function setupLockerKeyFunctions()
     for name, _ in pairs(lockers) do
         setLockerKeyFunctions(name)
     end
 end
 
-function setLockerKeyFunctions(name)
+function setLockerKeyFunctions(name) -- assigns the forward-declared local above
     if not lockers[name] or not Lockers[name] then
         goto skipSetLockerKeyFunctions
     end
@@ -180,7 +203,7 @@ function setLockerKeyFunctions(name)
     for kitId = maxKits, 1, -1 do
         if keyFunctions[name .. kitId] == nil then
             keyFunctions[name .. kitId] = function()
-                local success = handleLocker(kitId, name, label)
+                local success = lockersM.handleLocker(kitId, name, label)
                 if not success then
                     return
                 end
@@ -191,7 +214,7 @@ function setLockerKeyFunctions(name)
     ::skipSetLockerKeyFunctions::
 end
 
-function resetLockerKeyFunctions()
+local function resetLockerKeyFunctions()
     for name, _ in pairs(lockers) do
         for kitId = 1, maxLockerKits do
             keyFunctions[name .. kitId] = nil
@@ -201,7 +224,7 @@ function resetLockerKeyFunctions()
     end
 end
 
-function getKeybindKeys(bind)
+local function getKeybindKeys(bind)
     local keybind = Keybinds[bind]
     if not keybind then
         return ""
@@ -249,7 +272,7 @@ local function buildKeybindCache()
     return list
 end
 
-function createKeybinds()
+local function createKeybinds()
     local currentTime = os.clock()
 
     if not keybindCache or currentTime - keybindCacheTime > 1 then
@@ -261,6 +284,10 @@ function createKeybinds()
         local key, value = entry.key, entry.value
 
         if entry.lockerType and lockers[entry.lockerType].isProcessing then
+            goto skipKeybinds
+        end
+
+        if not value.Toggle[0] then
             goto skipKeybinds
         end
 
@@ -294,7 +321,7 @@ function createKeybinds()
     end
 end
 
-function decodeKeyLParam(lparam)
+local function decodeKeyLParam(lparam)
     local repeatCount = bit.band(lparam, 0xFFFF)
     local scanCode    = bit.band(bit.rshift(lparam, 16), 0xFF)
     local extended    = bit.band(bit.rshift(lparam, 24), 0x1) ~= 0
@@ -304,7 +331,7 @@ function decodeKeyLParam(lparam)
     return repeatCount, scanCode, extended, altDown, wasDown, released
 end
 
-function showKeyTypeTooltip(keyType)
+local function showKeyTypeTooltip(keyType)
     local tooltips = {
         KeyDown = "Triggers when the key is held down. (Repeats until the key is released)",
         KeyPressed = "Triggers when the key is just pressed down. (Does not repeat until the key is released and pressed again)."
@@ -312,8 +339,11 @@ function showKeyTypeTooltip(keyType)
     imgui_funcs.CustomTooltip(tooltips[keyType] or "Unknown key type.")
 end
 
-changeKey = {}
-function keyEditor(title, index, description)
+local changeKey = {}
+local function keyEditor(title, index, description)
+    -- ui/widgets loads after this module in the entry sequence; bound on
+    -- first render (a cache hit — this only runs long after load)
+    getImGuiFontIcon = getImGuiFontIcon or require('autobind.ui.widgets').getImGuiFontIcon
     local keyBinds = Keybinds[index]
 
     if not keyBinds then
@@ -420,7 +450,7 @@ function keyEditor(title, index, description)
     imgui.EndGroup()
 end
 
-keyEditors = {
+local keyEditors = {
     {label = "Accept", key = "Accept", description = "Accepts a vest from someone. (Options are in Bodyguard Tab)"},
     {label = "Offer", key = "Offer", description = "Offers a vest to someone. (Options are in Bodyguard Tab)"},
     {label = "Request Backup", key = "RequestBackup", description = "Types the backup command depending on what mode is detected"},
@@ -436,7 +466,7 @@ keyEditors = {
     {label = "Fast Map", key = "FastMap", description = "Opens the fast map."}
 }
 
-function renderKeybinds()
+local function renderKeybinds()
     imgui.PushStyleVarVec2(imgui.StyleVar.ItemSpacing, keybindItemSpacing)
     imgui.PushStyleVarVec2(imgui.StyleVar.ItemInnerSpacing, keybindItemSpacing)
 
@@ -457,15 +487,15 @@ function renderKeybinds()
     imgui.PopStyleVar(2)
 end
 
--- Entry-facing wiring points; keyFunctions and the editor internals stay
--- module-private / global-transitional until the de-globalization pass.
+-- Wiring points: features (createKeybinds), entry (setupLockerKeyFunctions/
+-- resetLockerKeyFunctions/decodeKeyLParam/renderKeybinds), chat
+-- (getKeybindKeys), lockers (keyEditor). keyFunctions, setLockerKeyFunctions
+-- and showKeyTypeTooltip are internal-only.
 M.createKeybinds = createKeybinds
 M.setupLockerKeyFunctions = setupLockerKeyFunctions
-M.setLockerKeyFunctions = setLockerKeyFunctions
 M.resetLockerKeyFunctions = resetLockerKeyFunctions
 M.getKeybindKeys = getKeybindKeys
 M.decodeKeyLParam = decodeKeyLParam
-M.showKeyTypeTooltip = showKeyTypeTooltip
 M.keyEditor = keyEditor
 M.renderKeybinds = renderKeybinds
 

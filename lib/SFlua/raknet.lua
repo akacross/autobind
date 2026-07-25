@@ -597,6 +597,14 @@ function sampSendDeathByPlayer(playerId, reason)
 end
 
 function sampSendDialogResponse(id, button, listitem, input)
+    -- [autobind patch] SA-MP defaults for a non-list / no-text response.
+    -- A nil listitem fails the Int16 write and a nil input fails #input —
+    -- both crash the whole dialog handler (seen on the VehicleStorage
+    -- dialog). Defaulting here makes the call crash-proof for any caller.
+    -- NOTE: clobbered by an SF.lua update — reapply (see the player.lua /
+    -- input.lua patches too).
+    listitem = listitem or -1
+    input = input or ""
     local bs = raknetNewBitStream()
     raknetBitStreamWriteInt16(bs, id)
     raknetBitStreamWriteInt8(bs, button)

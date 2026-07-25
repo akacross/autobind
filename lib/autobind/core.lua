@@ -6,20 +6,28 @@
     them before any module can load); it hands them to this module once via
     M.setup. Other modules read them from here (core.Paths, core.Files, ...).
 
-    Transitional layout: the config functions are still defined as globals
-    so existing call sites keep working; mirrored on the module table.
+    De-globalized: every function is module-local and exported on M (the
+    entry uses core.*, commands/menus keep the core table their init
+    receives). This module owns the update-check state —
+    updateStatus/currentContent are module-local, read through
+    M.getUpdateStatus()/M.getCurrentContent() (they are REASSIGNED here,
+    so consumers must not hold a stale binding).
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.3.0' }
 
 -- entry-script context, injected once via M.setup
 local Paths, Files, Urls
 local scriptPath, scriptVersion, shortName, workingDir
+local updateFiles, validateFile, installFile
 
 function M.setup(ctx)
     Paths, Files, Urls = ctx.Paths, ctx.Files, ctx.Urls
     scriptPath, scriptVersion = ctx.scriptPath, ctx.scriptVersion
     shortName, workingDir = ctx.shortName, ctx.workingDir
+    updateFiles = ctx.updateFiles or {}   -- lib-relative paths of self-owned code (fallback file set for updates)
+    validateFile = ctx.validateFile       -- 404-poison/parse validator from the entry bootstrap
+    installFile = ctx.installFile         -- staged-file installer with copy fallback (Wine rename quirk)
     M.Paths, M.Files, M.Urls = ctx.Paths, ctx.Files, ctx.Urls
     M.scriptPath = ctx.scriptPath
     M.scriptName = ctx.scriptName
@@ -32,7 +40,23 @@ function M.setup(ctx)
     M.getBranchUrl = ctx.getBranchUrl -- per-branch raw URL prefix (for cross-branch manifest checks)
 end
 
-function clearConfigs()
+-- update-check state (module-owned; co-moved from the entry's init block).
+-- Reassigned by applyUpdateStatus/failedUpdateStatus below — read it
+-- through the M.get* accessors, never a cached binding.
+local updateStatus = "up_to_date"
+local currentContent = {
+    version = "N/A",
+    lastversion = "N/A",
+    updatedBy = "N/A",
+    date = string.format("%02d/%02d/%02d", os.date("%m"), os.date("%d"), os.date("%Y")),
+    time = string.format("%02d:%02d", os.date("%H"), os.date("%M")),
+    commitURL = "N/A"
+}
+
+function M.getUpdateStatus() return updateStatus end
+function M.getCurrentContent() return currentContent end
+
+local function clearConfigs()
     if doesFileExist(Files.autovest) then
         AutoVest.skins = {}
         AutoVest.names = {}
@@ -67,7 +91,7 @@ function clearConfigs()
     end
 end
 
-function loadAllConfigs()
+local function loadAllConfigs()
     cjc.load(Files.settings, Settings)
     cjc.load(Files.family, Family)
     cjc.load(Files.faction, Faction)
@@ -84,7 +108,7 @@ function loadAllConfigs()
     cjc.load(Files.keybinds, Keybinds)
 end
 
-function saveAllConfigs()
+local function saveAllConfigs()
     Settings()
     Family()
     Faction()
@@ -101,7 +125,7 @@ function saveAllConfigs()
     Keybinds()
 end
 
-function resetAllConfigs()
+local function resetAllConfigs()
     Settings("reset")
     Family("reset")
     Faction("reset")
@@ -118,7 +142,7 @@ function resetAllConfigs()
     Keybinds("reset")
 end
 
-function downloadFilesFromURL(urls, progress, callback)
+local function downloadFilesFromURL(urls, progress, callback)
     local function onComplete(downloadsFinished, fileData)
         callback(downloadsFinished, fileData)
     end
@@ -138,7 +162,7 @@ function downloadFilesFromURL(urls, progress, callback)
     downloads:queueDownloads(urls, onComplete, progress and onProgress or nil)
 end
 
-function fetchJsonDataDirectlyFromURL(url, callback)
+local function fetchJsonDataDirectlyFromURL(url, callback)
     local function onComplete(decodedData)
         callback(decodedData)
     end
@@ -147,15 +171,15 @@ function fetchJsonDataDirectlyFromURL(url, callback)
 end
 
 -- A texture is usable when EITHER its DDS variant or its PNG exists (the
--- loader prefers the DDS; mapIcons is PNG-only).
+-- loader prefers the DDS).
 local imageSets = {
-    { name = "Skins",     flag = "skins",    dds = "skinsDds", png = "skins" },
-    { name = "Map",       flag = "map",      dds = "mapDds",   png = "map" },
-    { name = "Map HD",    flag = "mapHD",    dds = "mapHDDds", png = "mapHD" },
-    { name = "Map Icons", flag = "mapIcons",                   png = "mapIcons" }
+    { name = "Skins",     flag = "skins",    dds = "skinsDds",    png = "skins" },
+    { name = "Map",       flag = "map",      dds = "mapDds",      png = "map" },
+    { name = "Map HD",    flag = "mapHD",    dds = "mapHDDds",    png = "mapHD" },
+    { name = "Map Icons", flag = "mapIcons", dds = "mapIconsDds", png = "mapIcons" }
 }
 
-function checkImageFiles()
+local function checkImageFiles()
     local firstMissing = nil
     for _, set in ipairs(imageSets) do
         if (set.dds and doesFileExist(Files[set.dds])) or doesFileExist(Files[set.png]) then
@@ -170,15 +194,15 @@ function checkImageFiles()
     return true
 end
 
-function downloadImageFiles()
+local function downloadImageFiles()
     -- DDS preferred (replace=false: only missing files download, so this
-    -- also backfills DDS on installs that already have the PNGs); icons
-    -- stay PNG. On a DDS failure the PNG is fetched as a fallback.
+    -- also backfills DDS on installs that already have the PNGs). On a DDS
+    -- failure the PNG is fetched as a fallback.
     local downloadList = {
         {name = "Skins", url = Urls.skinImageDds, path = Files.skinsDds, fallbackUrl = Urls.skinImage, fallbackPath = Files.skins, replace = false},
         {name = "Map", url = Urls.mapImageDds, path = Files.mapDds, fallbackUrl = Urls.mapImage, fallbackPath = Files.map, replace = false},
         {name = "Map HD", url = Urls.mapHDImageDds, path = Files.mapHDDds, fallbackUrl = Urls.mapHDImage, fallbackPath = Files.mapHD, replace = false},
-        {name = "Map Icons", url = Urls.mapIcons, path = Files.mapIcons, replace = false}
+        {name = "Map Icons", url = Urls.mapIconsDds, path = Files.mapIconsDds, fallbackUrl = Urls.mapIcons, fallbackPath = Files.mapIcons, replace = false}
     }
     downloadFilesFromURL(downloadList, true, function(success, fileData)
         if success then
@@ -209,7 +233,7 @@ function downloadImageFiles()
     end)
 end
 
-function checkAutoFetches()
+local function checkAutoFetches()
     -- data is nil when the fetch fails (downloads 1.1.0 reports failures
     -- instead of silently never calling back)
     if AutoVest.autoFetchSkins[0] then
@@ -269,7 +293,7 @@ end
 -- up, and a stale branch file can never strand anyone. On a transient
 -- fetch failure the current channel is kept (no switching on guesses).
 -- alpha/dev users are power users: their own manifest only, never switched.
-function updateCheck(callback)
+local function updateCheck(callback)
     local current = M.getBranchFile()
     updateStatus = "checking" -- immediate UI feedback while manifests fetch
 
@@ -334,68 +358,114 @@ function updateCheck(callback)
     end
 end
 
-function updateScript()
+-- Staged, validated, all-or-nothing update of the WHOLE release set — the
+-- entry plus every module/lib file the release ships. The file list comes
+-- from the release manifest (update.json `files`, lib-relative paths) so a
+-- new version can add files this entry doesn't know about; without it the
+-- entry's own module+akacross set (ctx.updateFiles) is used. Everything
+-- downloads to staging (.new), everything validates BEFORE anything
+-- installs, and the entry swap happens LAST as the commit point — a failed
+-- or 404-poisoned download leaves the current install untouched, and a new
+-- entry can never land next to stale modules.
+local function updateScript()
     Settings.updateInProgress[0] = true
     copy(Settings.lastVersion, scriptVersion)
 
-    downloadFilesFromURL({{url = Urls.script, path = Files.script, replace = true}}, true, function(success)
-        if success then
-            safeThread("thread:core:1", function()
-                formattedAddChatMessage("Update downloaded successfully! Validating correct version before you can reload.")
+    local manifest = currentContent or {}
+    local fileList = type(manifest.files) == "table" and manifest.files or updateFiles
 
-                wait(1000)
+    local downloadList = {}
+    for _, relPath in ipairs(fileList) do
+        -- manifest data is remote input: allow only plain lib-relative paths
+        if type(relPath) == "string" and not relPath:find("%.%.") and not relPath:find("^[\\/]") then
+            local target = Paths.libraries .. relPath:gsub("/", "\\")
+            local folder = target:match("^(.*)[\\/].+$")
+            if folder then createDirectory(folder) end
+            table.insert(downloadList, {url = Urls.libraries .. relPath, path = target .. ".new", replace = true, target = target})
+        end
+    end
+    -- entry last: its swap is the commit point of the whole update
+    table.insert(downloadList, {url = Urls.script, path = Files.script, replace = true, target = scriptPath})
 
-                local okRemove, resultRemove = pcall(os.remove, scriptPath)
-                if not okRemove then
-                    logToFile("Error removing file: " .. resultRemove, "error")
-                    return
-                end
+    local function discardStaging()
+        for _, entry in ipairs(downloadList) do
+            os.remove(entry.path)
+        end
+    end
 
-                local okMove, resultMove = os.rename(Files.script, scriptPath)
-                if not okMove then
-                    logToFile("Error moving file: " .. resultMove, "error")
-                    return
-                end
-
-                wait(1000)
-
-                -- io.open returns (file, err), not (ok, result): the old code
-                -- indexed nil on SUCCESS and crashed the update thread here
-                local file, openErr = io.open(scriptPath, "r")
-                if not file then
-                    logToFile("Error opening file: " .. tostring(openErr), "error")
-                    return
-                end
-
-                local content = file:read("*a")
-                file:close()
-
-                if content then
-                    if autoReboot_Script[0] then
-                        script.load(workingDir .. "\\AutoReboot.lua")
-                    end
-
-                    if currentContent and content:find(currentContent.version) then
-                        formattedAddChatMessage(string.format("Update has been validated! Please type '/%s reload' to finish the update.", shortName))
-                    else
-                        formattedAddChatMessage("Update was not validated! Please try again later.")
-                    end
-                end
-                return
-            end)
-        else
+    downloadFilesFromURL(downloadList, true, function(success)
+        if not success then
+            discardStaging()
             formattedAddChatMessage("Update download failed! Please try again later.")
             Settings.updateInProgress[0] = false
+            return
         end
+
+        safeThread("thread:core:1", function()
+            formattedAddChatMessage(string.format("Update downloaded (%d files). Validating before install...", #downloadList))
+
+            wait(1000)
+
+            -- Phase 1: validate the ENTIRE set before touching the install
+            for _, entry in ipairs(downloadList) do
+                local okFile, why = true, nil
+                if validateFile then
+                    okFile, why = validateFile(entry.path)
+                end
+                if okFile and entry.target == scriptPath then
+                    -- the new entry must also carry the advertised version
+                    local file = io.open(entry.path, "r")
+                    local content = file and file:read("*a")
+                    if file then file:close() end
+                    if not (content and manifest.version and content:find(manifest.version, 1, true)) then
+                        okFile, why = false, "version mismatch"
+                    end
+                end
+                if not okFile then
+                    discardStaging()
+                    logToFile(string.format("Update aborted: %s failed validation (%s)", entry.target, tostring(why)), "error")
+                    formattedAddChatMessage("Update failed validation — nothing was changed. Please try again later.")
+                    Settings.updateInProgress[0] = false
+                    return
+                end
+            end
+
+            -- Phase 2: install libs/modules first, entry last (commit point)
+            for _, entry in ipairs(downloadList) do
+                local okMove
+                if installFile then
+                    okMove = installFile(entry.path, entry.target)
+                else
+                    os.remove(entry.target)
+                    okMove = os.rename(entry.path, entry.target)
+                end
+                if not okMove then
+                    -- installFile already fell back to a byte copy; if even
+                    -- that failed, stop before the entry swap so the running
+                    -- version stays the installed one, and log the point
+                    discardStaging()
+                    logToFile(string.format("Update aborted mid-install: could not install %s — entry NOT swapped, rerun the update", entry.target), "error")
+                    formattedAddChatMessage("Update could not be installed completely! Please run the update again.")
+                    Settings.updateInProgress[0] = false
+                    return
+                end
+            end
+
+            if autoReboot_Script[0] then
+                script.load(workingDir .. "\\AutoReboot.lua")
+            end
+
+            formattedAddChatMessage(string.format("Update has been validated! Please type '/%s reload' to finish the update.", shortName))
+        end)
     end)
 end
 
--- Transitional module-table mirrors of the globals defined above.
+-- Wiring points (entry via core.*, commands/menus via their init-kept core
+-- table). downloadFilesFromURL is internal-only and not exported.
 M.clearConfigs = clearConfigs
 M.loadAllConfigs = loadAllConfigs
 M.saveAllConfigs = saveAllConfigs
 M.resetAllConfigs = resetAllConfigs
-M.downloadFilesFromURL = downloadFilesFromURL
 M.fetchJsonDataDirectlyFromURL = fetchJsonDataDirectlyFromURL
 M.checkImageFiles = checkImageFiles
 M.downloadImageFiles = downloadImageFiles

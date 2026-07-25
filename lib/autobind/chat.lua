@@ -16,19 +16,30 @@
 
 local sampev = require('samp.events')
 local colors = require('akacross.colors')
+local lockersM = require('autobind.lockers') -- cached (entry loads it earlier); NOT `lockers` — that's the entry's state table
+local featuresM = require('autobind.features') -- cached (entry loads it earlier); dialogIds + markDialogForResponse
+local captureM = require('autobind.capture') -- cached (entry loads it earlier); handleCapture
+local wantedM = require('autobind.wanted') -- cached (entry loads it earlier); wanted-list updates from message handlers
+local vestM = require('autobind.vest') -- cached (entry loads it earlier); setDonorGuardTime
+local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); getKeybindKeys
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.4.0' }
 
 -- injected from autobind.lua via M.init (values come from core.setup)
 local shortName
+
+-- Faction APB dispatch state: the "reporter" of a charge/arrest, set by one
+-- HQ handler and consumed by the next. Module-owned (the entry used to
+-- declare these as globals purely to init them nil — no longer needed).
+local factionChargeReporter, factionArrestReporter
 
 function M.init(core)
     shortName = core.shortName
 end
 
--- Chat-message color table. Owned here (the handler tables below read it at
--- construction); the rest of the script reads the global at runtime.
-clrRGBA = {} -- onServerMessage color table
+-- Chat-message color table. Module-local: only the handler tables below
+-- (constructed at load) read it; nothing outside chat.lua uses it.
+local clrRGBA = {} -- onServerMessage color table
 for name, color in pairs(colors.list()) do
     local clrs = colors.convertColor(color, false, true, false)
 
@@ -58,6 +69,52 @@ for name, color in pairs(colors.list()) do
     clrRGBA[name] = colors.joinARGB(clrs.r, clrs.g, clrs.b, clrs.a, false)
 end
 
+local messageHandlersPRP = {
+    {
+        name = "Time Change",
+        pattern = "^The time is now (%d+):(%d+)%.$",
+        color = clrRGBA["WHITE"],
+        action = function(hour, minute)
+            safeThread("thread:chat:1", function()
+                wait(0)
+                captureM.handleCapture(_str(Settings.mode))
+                return
+            end)
+
+            if hour and minute then
+                return {clrRGBA["WHITE"], string.format("The time is now %s:%s.", hour, minute)}
+            end
+        end
+    },
+    {
+        name = "Welcome Message",
+        pattern = "^Welcome to Paraiso Gaming, (.-)%.$",
+        color = clrRGBA["NEWS"],
+        action = function(name)
+            if name then
+                local playerName, playerId = updateCurrentPlayer(true)
+                if not playerName or not playerId then
+                    return
+                end
+
+                safeThread("thread:chat:2", function()
+                    wait(0)
+                    sampSendChat("/stats")
+                    statsCmdSent[0] = true
+                    debugMessage("statsCmdSent set to true", true, true)
+
+                    wait(500)
+                    CurrentPlayerInfo.welcomeMessage[0] = true
+                    debugMessage("welcomeMessage set to true", true, true)
+                    return
+                end)
+
+                return {clrRGBA["NEWS"], string.format("Welcome to Paraiso Gaming, {%06x}%s.", clr_GREY, name)}
+            end
+        end
+    },
+}
+
 local messageHandlersHRP = {
     {
         name = "Time Change",
@@ -66,7 +123,7 @@ local messageHandlersHRP = {
         action = function(hour, minute)
             safeThread("thread:chat:1", function()
                 wait(0)
-                handleCapture(_str(Settings.mode))
+                captureM.handleCapture(_str(Settings.mode))
                 return
             end)
 
@@ -132,10 +189,10 @@ local messageHandlersHRP = {
         pattern = "%*%* Radio %((%-?%d+) kHz%) %*%* (.-): (.+)",
         color = clrRGBA["PUBLICRADIO_COLOR"],
         action = function(freq, playerName, message)
-            local playerId = sampGetPlayerIdByNickname(playerName:gsub("%s+", "_"))
+            local playerId = resolvePlayerId(playerName:gsub("%s+", "_"))
             if playerId then
-                local playerColor = sampGetPlayerColor(playerId)
-                return {clrRGBA["PUBLICRADIO_COLOR"], string.format("** %s Radio ** {%06x}%s (%d){%06x}: %s", _str(Settings.mode), colors.changeAlpha(playerColor, 0), playerName, playerId, clr_PUBLICRADIO_COLOR, message)}
+                local playerColor = safeGetPlayerColor(playerId)
+                return {clrRGBA["PUBLICRADIO_COLOR"], string.format("** %s Radio ** {%06x}%s (%d){%06x}: %s", _str(Settings.mode), colors.stripAlpha(playerColor), playerName, playerId, clr_PUBLICRADIO_COLOR, message)}
             end
         end
     },
@@ -329,7 +386,9 @@ local messageHandlersHRP = {
 
             -- Format and return the modified radio chat message
             if playerName then
-                local playerId = sampGetPlayerIdByNickname(playerName:gsub("%s+", "_"))
+                -- id is only formatted (%d), never passed to a native here;
+                -- -1 fallback preserves the prior display for unstreamed
+                local playerId = resolvePlayerId(playerName:gsub("%s+", "_")) or -1
                 local divOrRank = skipDiv and rank or string.format("%s %s", div, rank)
                 return {
                     clrRGBA["TEAM_FBI_COLOR"],
@@ -386,14 +445,12 @@ local messageHandlersHRP = {
         pattern = "That player isn't near you%.$",
         color = clrRGBA["GREY"],
         action = function()
-            if AutoVest.guardFeatures[0] then
-                if bodyguard.received[0] then
-                    bodyguard.received[0] = false
-                    setTimer(1.0, timers.Vest)
-                end
-
-                return {clrRGBA["GREY"], "That player isn't near you."}
+            if not AutoVest.guardFeatures[0] then
+                return
             end
+
+            setTimer(1.0, timers.Vest)
+            bodyguard.received[0] = false
         end
     },
     {
@@ -401,14 +458,12 @@ local messageHandlersHRP = {
         pattern = "You can't /guard while aiming%.$",
         color = clrRGBA["GREY"],
         action = function()
-            if AutoVest.guardFeatures[0] then
-                if bodyguard.received[0] then
-                    bodyguard.received[0] = false
-                    setTimer(1.0, timers.Vest)
-
-                    return {clrRGBA["GREY"], "You can't /guard while aiming."}
-                end
+            if not AutoVest.guardFeatures[0] then
+                return
             end
+
+            setTimer(1.0, timers.Vest)
+            bodyguard.received[0] = false
         end
     },
     {
@@ -416,16 +471,12 @@ local messageHandlersHRP = {
         pattern = "You must wait (%d+) seconds? before selling another vest%.?",
         color = clrRGBA["GREY"],
         action = function(cooldown)
-            if AutoVest.guardFeatures[0] then
-                cooldown = tonumber(cooldown)
-                bodyguard.received[0] = false
-                setTimer(cooldown + 0.5, timers.Vest)
-
-                if cooldown > 1 then
-                    return {clrRGBA["GREY"], string.format("You must wait %s seconds before selling another vest.", cooldown)}
-                end
-                return false
+            if not AutoVest.guardFeatures[0] then
+                return
             end
+
+            setTimer(tonumber(cooldown) + 0.5, timers.Vest)
+            bodyguard.received[0] = false
         end
     },
     {
@@ -433,22 +484,26 @@ local messageHandlersHRP = {
         pattern = "%* You offered protection to (.+) for %$([%d,]+)%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function(nickname, price)
-            if AutoVest.guardFeatures[0] then
-                copy(bodyguard.playerName, nickname:gsub("%s+", "_"), sizeof(bodyguard.playerName))
-                bodyguard.playerId[0] = sampGetPlayerIdByNickname(_str(bodyguard.playerName))
-
-                local cleanPrice = price:gsub(",", "")
-                bodyguard.price[0] = tonumber(cleanPrice)
-
-                if bodyguard.received[0] then
-                    bodyguard.received[0] = false
-                    timers.Vest.last = os.clock()
-                end
-
-                if _str(bodyguard.playerName) ~= "" and bodyguard.playerId[0] ~= -1 then
-                    return {clrRGBA["LIGHTBLUE"], string.format("* You offered protection to %s (%d) for $%s.", nickname, bodyguard.playerId[0], price)}
-                end
+            if not AutoVest.guardFeatures[0] then
+                return
             end
+
+            copy(bodyguard.playerName, nickname:gsub("%s+", "_"), sizeof(bodyguard.playerName))
+            bodyguard.playerId[0] = sampGetPlayerIdByNickname(_str(bodyguard.playerName))
+
+            local cleanPrice = price:gsub(",", "")
+            bodyguard.price[0] = tonumber(cleanPrice)
+
+            if bodyguard.received[0] then
+                bodyguard.received[0] = false
+                timers.Vest.last = os.clock()
+            end
+
+            if bodyguard.playerId[0] == -1 or bodyguard.playerId[0] == nil or _str(bodyguard.playerName) == "" or bodyguard.price[0] == nil then
+                return
+            end
+
+            return {clrRGBA["LIGHTBLUE"], string.format("* You offered protection to %s (%d) for $%s.", _str(bodyguard.playerName), bodyguard.playerId[0], bodyguard.price[0])}
         end
     },
     {
@@ -456,13 +511,16 @@ local messageHandlersHRP = {
         pattern = "You are not a bodyguard%.$",
         color = clrRGBA["GREY"],
         action = function()
-            if AutoVest.guardFeatures[0] and bodyguard.enable[0] then
+            if not AutoVest.guardFeatures[0] then
+                return
+            end
+
+            bodyguard.received[0] = false
+
+            if bodyguard.enable[0] then
                 bodyguard.enable[0] = false
                 copy(bodyguard.playerName, "", sizeof(bodyguard.playerName))
                 bodyguard.playerId[0] = -1
-                bodyguard.received[0] = false
-
-                return {clrRGBA["GREY"], "You are not a bodyguard, temporarily disabling autovest until you are a bodyguard again."}
             end
         end
     },
@@ -471,12 +529,17 @@ local messageHandlersHRP = {
         pattern = "%* You are now a Bodyguard, type %/help to see your new commands%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function()
-            if AutoVest.guardFeatures[0] and not bodyguard.enable[0] then
-                bodyguard.enable[0] = true
-                bodyguard.received[0] = false
-
-                return {clrRGBA["LIGHTBLUE"], "You are now a bodyguard, enabling autovest."}
+            if not AutoVest.guardFeatures[0] then
+                return
             end
+
+            bodyguard.received[0] = false
+
+            safeThread("thread:chat:5", function()
+                wait(0)
+                formattedAddChatMessage(string.format("You can %s autoguard at any time by typing /%s.", bodyguard.enable[0] and "disable" or "enable", ClientCommands.autoguard.cmd), clr_LIGHTBLUE)
+                return
+            end)
         end
     },
     {
@@ -484,15 +547,11 @@ local messageHandlersHRP = {
         pattern = "You are not near the person offering you guard!",
         color = clrRGBA["GRAD2"],
         action = function()
-            if AutoVest.acceptFeatures[0] then
-                if accepter.received[0] and _str(accepter.playerName) ~= "" and accepter.playerId[0] ~= -1 then
-                    if accepter.enable[0] then
-                        accepter.received[0] = false
-                    end
-
-                    return {clrRGBA["GRAD2"], string.format("You are not close enough to %s (%d).", _str(accepter.playerName):gsub("_", " "), accepter.playerId[0])}
-                end
+            if not AutoVest.acceptFeatures[0] then
+                return
             end
+
+            accepter.received[0] = false
         end
     },
     {
@@ -500,38 +559,49 @@ local messageHandlersHRP = {
         pattern = "^%* Bodyguard (.+) wants to protect you for %$([%d,]+)%, type %/accept bodyguard to accept%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function(nickname, price)
-            if AutoVest.acceptFeatures[0] then
-                copy(accepter.playerName, nickname:gsub("%s+", "_"), sizeof(accepter.playerName))
-                accepter.playerId[0] = sampGetPlayerIdByNickname(_str(accepter.playerName))
+            if not AutoVest.acceptFeatures[0] then
+                return
+            end
+
+            copy(accepter.playerName, nickname:gsub("%s+", "_"), sizeof(accepter.playerName))
+            accepter.playerId[0] = sampGetPlayerIdByNickname(_str(accepter.playerName))
                 
-                local cleanPrice = price:gsub(",", "")
-                accepter.price[0] = tonumber(cleanPrice)
+            local cleanPrice = price:gsub(",", "")
+            accepter.price[0] = tonumber(cleanPrice)
 
-                accepter.thread = safeThread("thread:chat:4", function()
-                    wait(0)
-                    if accepter.price[0] ~= 200 then
-                        accepter.received[0] = true
-                        accepter.thread = nil
-                        return
-                    end
-
-                    if getCharArmour(ped) < 49 and sampGetPlayerAnimationId(ped) ~= 746 and ((accepter.enable[0] and not checkTimer(timers.Heal)) or (accepter.enable[0] and enteredPoint)) and not checkTimer(timers.Muted) then
-                        sampSendChat("/accept bodyguard")
-                        wait(1000)
-                    end
-
+            accepter.thread = safeThread("thread:chat:4", function()
+                wait(0)
+                if accepter.price[0] ~= 200 then
                     accepter.received[0] = true
-                    accepter.thread:terminate()
                     accepter.thread = nil
                     return
-                end)
-
-                if _str(accepter.playerName) ~= "" and accepter.playerId[0] ~= -1 then
-                    local accept = Keybinds.Accept
-                    local acceptType = accept.Toggle[0] and string.format("press %s to accept", getKeybindKeys("Accept")) or "type /accept bodyguard to accept"
-                    return {clrRGBA["LIGHTBLUE"], string.format("* %s (%d) wants to protect you for $%s, %s.", nickname, accepter.playerId[0], price, acceptType)}
                 end
+
+                if getCharArmour(ped) < 49 and sampGetPlayerAnimationId(ped) ~= 746 and ((accepter.enable[0] and not checkTimer(timers.Heal)) or (accepter.enable[0] and enteredPoint)) and not checkTimer(timers.Muted) then
+                    sampSendChat("/accept bodyguard")
+                    wait(1000)
+                end
+
+                accepter.received[0] = true
+                accepter.thread = nil
+                return
+            end)
+
+            if accepter.playerId[0] == -1 or accepter.playerId[0] == nil or _str(accepter.playerName) == "" or accepter.price[0] == nil then
+                return
             end
+                
+            local acceptKeys = keybindsM.getKeybindKeys("Accept")
+            if not acceptKeys or acceptKeys == "" then
+                acceptKeys = "unbound"
+            end
+
+            local acceptType = "type /accept bodyguard to accept"
+            if Keybinds.Accept.Toggle[0] then
+                acceptType = string.format("press %s to accept", acceptKeys)
+            end
+
+            return {clrRGBA["LIGHTBLUE"], string.format("* %s (%d) wants to protect you for $%s, %s.", _str(accepter.playerName), accepter.playerId[0], accepter.price[0], acceptType)}
         end
     },
     {
@@ -539,20 +609,19 @@ local messageHandlersHRP = {
         pattern = "^%* You accepted the protection for %$(%d+) from (.+)%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function(price, nickname)
-            if AutoVest.acceptFeatures[0] then
-                local playerId = accepter.playerId[0]
-
-                if accepter.thread and accepter.enable[0] then
-                    accepter.thread:terminate()
-                    accepter.thread = nil
-                end
-
-                copy(accepter.playerName, "", sizeof(accepter.playerName))
-                accepter.playerId[0] = -1
-                accepter.received[0] = false
-                accepter.price[0] = 0
-                return {clrRGBA["LIGHTBLUE"], string.format("* You accepted the protection for $%d from %s (%d).", price, nickname, playerId)}
+            if not AutoVest.acceptFeatures[0] then
+                return
             end
+
+            if accepter.thread and accepter.enable[0] then -- terminate the thread if it's still running
+                accepter.thread:terminate()
+                accepter.thread = nil
+            end
+
+            copy(accepter.playerName, "", sizeof(accepter.playerName))
+            accepter.playerId[0] = -1
+            accepter.received[0] = false
+            accepter.price[0] = 0
         end
     },
     {
@@ -560,14 +629,13 @@ local messageHandlersHRP = {
         pattern = "%* (.+) accepted your protection, and the %$(%d+) was added to your money.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function(nickname, price)
-            if AutoVest.acceptFeatures[0] then
-                local playerId = bodyguard.playerId[0]
-                    
-                copy(bodyguard.playerName, "", sizeof(bodyguard.playerName))
-                bodyguard.playerId[0] = -1
-                bodyguard.received[0] = false
-                return {clrRGBA["LIGHTBLUE"], string.format("* %s (%d) accepted your protection, and the $%d was added to your money.", nickname, playerId, price)}
+            if not AutoVest.acceptFeatures[0] then
+                return
             end
+
+            copy(bodyguard.playerName, "", sizeof(bodyguard.playerName))
+            bodyguard.playerId[0] = -1
+            bodyguard.received[0] = false
         end
     },
     {
@@ -575,11 +643,11 @@ local messageHandlersHRP = {
         pattern = "You can't afford the Protection!",
         color = clrRGBA["GREY"],
         action = function()
-            if AutoVest.acceptFeatures[0] then
-                accepter.received[0] = false
-
-                return {clrRGBA["GREY"], "You can't afford the protection!"}
+            if not AutoVest.acceptFeatures[0] then
+                return
             end
+
+            accepter.received[0] = false
         end
     },
     {
@@ -587,17 +655,20 @@ local messageHandlersHRP = {
         pattern = "You can't use your lockers if you were recently shot.",
         color = clrRGBA["WHITE"],
         action = function()
-            formattedAddChatMessage("You can't use your lockers if you were recently shot. Timer extended by 5 seconds.")
             setTimer(5, timers.Heal)
 
-            if lockers["FactionLocker"].thread then
+            safeThread("thread:chat:6", function()
+                wait(0)
+                formattedAddChatMessage("Locker bind timer extended by 5 seconds.")
+                return
+            end)
+
+            if lockers["FactionLocker"].thread then -- terminate the thread if it's still running
                 lockers["FactionLocker"].thread:terminate()
             end
 
             lockers["FactionLocker"].isBindActive = false
             lockers["FactionLocker"].isProcessing = false
-
-            return false
         end
     },
     {
@@ -605,9 +676,7 @@ local messageHandlersHRP = {
         pattern = "^You can't heal if you were recently shot, except within points, events, minigames, and paintball%.$",
         color = clrRGBA["WHITE"],
         action = function()
-            formattedAddChatMessage("You can't heal after being attacked recently. Timer extended by 5 seconds.")
             setTimer(5, timers.Heal)
-            return false
         end
     },
     {
@@ -616,7 +685,7 @@ local messageHandlersHRP = {
         color = clrRGBA["GREY"],
         action = function()
             AutoVest.donor[0] = false
-            timers.Vest.timer = setDonorGuardTime(AutoVest.donor[0])
+            timers.Vest.timer = vestM.setDonorGuardTime(AutoVest.donor[0])
         end
     },
     {
@@ -650,16 +719,18 @@ local messageHandlersHRP = {
                 return
             end
 
-            if autofind.enable[0] then
-                autofind.received[0] = false
-                if autofind.counter[0] > 0 then
-                    autofind.counter[0] = 0
-                end
-                setTimer(5.0, timers.Find)
+            if not autofind.enable[0] then
+                return
+            end
+
+            setTimer(5.0, timers.Find)
+            autofind.received[0] = false
+            if autofind.counter[0] > 0 then
+                autofind.counter[0] = 0
             end
         end
     },
-    {
+    {--
         name = "Can't Find Person Hidden in Turf",
         pattern = "^You can't find that person as they're hidden in one of their turfs%.$",
         color = clrRGBA["GREY"],
@@ -668,14 +739,14 @@ local messageHandlersHRP = {
                 return
             end
 
-            if autofind.enable[0] and _str(autofind.playerName) ~= "" and autofind.playerId[0] ~= -1 then
-                autofind.received[0] = false
-                if autofind.counter[0] > 0 then
-                    autofind.counter[0] = 0
-                end
-                formattedAddChatMessage(string.format("%s (ID: %d) is hidden in a turf. Autofind will try again in 5 seconds.", _str(autofind.playerName):gsub("_", " "), autofind.playerId[0]))
-                setTimer(5.0, timers.Find)
-                return false
+            if not autofind.enable[0] then
+                return
+            end
+
+            setTimer(5.0, timers.Find)
+            autofind.received[0] = false
+            if autofind.counter[0] > 0 then
+                autofind.counter[0] = 0
             end
         end
     },
@@ -688,14 +759,14 @@ local messageHandlersHRP = {
                 return
             end
 
-            if autofind.enable[0] then
-                autofind.received[0] = false
-                if autofind.counter[0] > 0 then
-                    autofind.counter[0] = 0
-                end
-                autofind.enable[0] = false
-                formattedAddChatMessage("You are no longer finding anyone because you are not a detective.")
-                return false
+            if not autofind.enable[0] then
+                return
+            end
+
+            autofind.enable[0] = false
+            autofind.received[0] = false
+            if autofind.counter[0] > 0 then
+                autofind.counter[0] = 0
             end
         end
     },
@@ -708,15 +779,10 @@ local messageHandlersHRP = {
                 return
             end
 
-            if _str(autofind.playerName) ~= "" and autofind.playerId[0] ~= -1 then
-                autofind.received[0] = false
-                if autofind.counter[0] > 0 then
-                    autofind.counter[0] = 0
-                end
-                autofind.enable[0] = true
-                setTimer(0.1, timers.Find)
-                formattedAddChatMessage(string.format("You are now a detective and re-enabling autofind on %s (ID: %d).", _str(autofind.playerName):gsub("_", " "), autofind.playerId[0]))
-                return false
+            setTimer(0.1, timers.Find)
+            autofind.received[0] = false
+            if autofind.counter[0] > 0 then
+                autofind.counter[0] = 0
             end
         end
     },
@@ -729,18 +795,20 @@ local messageHandlersHRP = {
                 return
             end
 
-            if autofind.enable[0] then
-                autofind.received[0] = false
-                autofind.counter[0] = autofind.counter[0] + 1
-                if autofind.counter[0] >= 5 then
-                    autofind.enable[0] = false
-                    autofind.playerId[0] = -1
-                    copy(autofind.playerName, "", sizeof(autofind.playerName))
-                    autofind.counter[0] = 0
-                    formattedAddChatMessage("You are no longer finding anyone because you are unable to find this person.")
-                    return false
-                end
-                setTimer(5, timers.Find)
+            if not autofind.enable[0] then
+                return
+            end
+
+            setTimer(5, timers.Find)
+            autofind.received[0] = false
+            autofind.counter[0] = autofind.counter[0] + 1
+            if autofind.counter[0] >= 5 then
+                autofind.counter[0] = 0
+                autofind.enable[0] = false
+                formattedAddChatMessage("Auto-find disabled.")
+
+                copy(autofind.playerName, "", sizeof(autofind.playerName))
+                autofind.playerId[0] = -1
             end
         end
     },
@@ -753,16 +821,16 @@ local messageHandlersHRP = {
                 return
             end
 
+            if not autofind.enable[0] then
+                return
+            end
+
+            timers.Find.last = os.clock()
+            autofind.received[0] = false
+
             local cleanLocation = location:match("^%s*(.-)%s*$") or ""
-
-            if autofind.enable[0] then
-                timers.Find.last = os.clock()
-                autofind.received[0] = false
-                if _str(autofind.playerName):gsub("_", " "):match(nickname) then
-                    copy(autofind.location, cleanLocation, sizeof(autofind.location))
-                end
-
-                return {clrRGBA["GRAD2"], string.format("%s (%d) has been last seen %s.", nickname, autofind.playerId[0], (cleanLocation == "" and "out of the map or no location was provided" or string.format("at {%06x}%s", clr_YELLOW, cleanLocation)))}
+            if _str(autofind.playerName):gsub("_", " "):match(nickname) then
+                copy(autofind.location, cleanLocation, sizeof(autofind.location))
             end
         end
     },
@@ -775,10 +843,12 @@ local messageHandlersHRP = {
                 return
             end
 
-            if autofind.enable[0] then
-                timers.Find.last = os.clock()
-                autofind.received[0] = false
+            if not autofind.enable[0] then
+                return
             end
+
+            timers.Find.last = os.clock()
+            autofind.received[0] = false
         end
     },
     {
@@ -787,7 +857,6 @@ local messageHandlersHRP = {
         color = clrRGBA["GRAD2"],
         action = function()
             backup.enable[0] = false
-            return {clrRGBA["GRAD2"], "Your backup request has been cleared."}
         end
     },
     {
@@ -796,7 +865,6 @@ local messageHandlersHRP = {
         color = clrRGBA["GREY"],
         action = function()
             backup.enable[0] = true
-            return {clrRGBA["GRAD2"], "You already have an active backup request!"}
         end
     },
     {
@@ -805,7 +873,6 @@ local messageHandlersHRP = {
         color = clrRGBA["GRAD2"],
         action = function()
             backup.enable[0] = false
-            return {clrRGBA["GRAD2"], "You don't have an active backup request!"}
         end
     },
     {
@@ -814,7 +881,6 @@ local messageHandlersHRP = {
         color = clrRGBA["GRAD2"],
         action = function()
             backup.enable[0] = false
-            return {clrRGBA["GRAD2"], "Your backup request has been cleared automatically."}
         end
     },
     {
@@ -823,9 +889,11 @@ local messageHandlersHRP = {
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(nickname, location)
             local cleanLocation = location:match("^%s*(.-)%s*$") or ""
-            local playerId = sampGetPlayerIdByNickname(nickname:gsub("%s+", "_"))
-            local playerColor = sampGetPlayerColor(playerId)
-            if playerId and cleanLocation then
+            -- resolvePlayerId → nil when the requester isn't streamed (the
+            -- HQ-dispatch case); safeGetPlayerColor never touches a bad id
+            local playerId = resolvePlayerId(nickname:gsub("%s+", "_"))
+            local playerColor = safeGetPlayerColor(playerId)
+            if playerId then
                 local _, localPlayerId = sampGetPlayerIdByCharHandle(ped)
                 if localPlayerId == playerId then
                     backup.enable[0] = true
@@ -834,8 +902,11 @@ local messageHandlersHRP = {
                     backup.playerId[0] = playerId
                     copy(backup.location, location, sizeof(backup.location))
                 end
-                return {clrRGBA["WHITE"], string.format("{%06x}%s (%d) {%06x}is requesting immediate backup %s.", colors.changeAlpha(playerColor, 0), nickname, playerId, clr_GREY, (cleanLocation == "" and "out of the map or no location was provided" or string.format("at {%06x}%s", clr_YELLOW, cleanLocation)))}
             end
+            -- always render the line (streamed or not); only show the id
+            -- when known
+            local idText = playerId and string.format(" (%d)", playerId) or ""
+            return {clrRGBA["WHITE"], string.format("{%06x}%s%s {%06x}is requesting immediate backup %s.", colors.stripAlpha(playerColor), nickname, idText, clr_GREY, (cleanLocation == "" and "out of the map or no location was provided" or string.format("at {%06x}%s", clr_YELLOW, cleanLocation)))}
         end
     },
     {
@@ -844,7 +915,6 @@ local messageHandlersHRP = {
         color = clrRGBA["GRAD2"],
         action = function()
             backup.enable[0] = false
-            return {clrRGBA["GRAD2"], "You have cleared your beacon."}
         end
     },
     {
@@ -853,7 +923,6 @@ local messageHandlersHRP = {
         color = clrRGBA["GRAD2"],
         action = function()
             backup.enable[0] = false
-            return {clrRGBA["GRAD2"], "Your beacon has been cleared automatically."}
         end
     },
     {
@@ -861,7 +930,7 @@ local messageHandlersHRP = {
         pattern = "^(.+) is requesting help at (.+).$",
         color = clrRGBA["YELLOW"],
         action = function(nickname, location)
-            local playerId = sampGetPlayerIdByNickname(nickname:gsub("%s+", "_"))
+            local playerId = resolvePlayerId(nickname:gsub("%s+", "_"))
             if playerId and location then
                 local _, localPlayerId = sampGetPlayerIdByCharHandle(ped)
                 if localPlayerId == playerId then
@@ -1038,8 +1107,8 @@ local messageHandlersHRP = {
             if Settings.autoFarm[0] then
                 farmer.farming[0] = true
             else
-                sampShowDialog(dialogIds.farmer.id2, string.format("{%06x}%s{%06x} - Auto Farming", clr_GREY, shortName:upper(), clr_WHITE), "Do you want to enable auto farming?\nThis will automatically type /farm and /harvest for you.", "Close", "Enable", 0)
-                markDialogForResponse()
+                sampShowDialog(featuresM.dialogIds.farmer.id2, string.format("{%06x}%s{%06x} - Auto Farming", clr_GREY, shortName:upper(), clr_WHITE), "Do you want to enable auto farming?\nThis will automatically type /farm and /harvest for you.", "Close", "Enable", 0)
+                featuresM.markDialogForResponse()
             end
         end
     },
@@ -1088,7 +1157,7 @@ local messageHandlersHRP = {
                     setGameKeyState(key, 0)
                     farmer.harvesting[0] = false
                     farmer.harvestingCount[0] = 8
-                    if sampGetCurrentDialogId() == dialogIds.farmer.id then
+                    if sampGetCurrentDialogId() == featuresM.dialogIds.farmer.id then
                         sampCloseCurrentDialogWithButton(1)
                     end
                     return
@@ -1108,7 +1177,7 @@ local messageHandlersHRP = {
                     if not farmer.farming[0] then
                         farmer.farming[0] = true
                     end
-                    createFarmerDialog()
+                    lockersM.createFarmerDialog()
                     while isCharInAnyCar(ped) do
                         local vehid = storeCarCharIsInNoSave(ped)
                         if getCarSpeed(vehid) > 0.1 then
@@ -1197,17 +1266,20 @@ local messageHandlersHRP = {
         pattern = "^HQ:%s*Suspect:%s*%{%x+%}(.-)%{%x+%}%s*-%s*Crime:%s*%{%x+%}(.-)$",
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(suspect, crime)
-            local suspectId = sampGetPlayerIdByNickname(suspect:gsub(" ", "_"))
-            updateWantedList("charged", "add", suspect, suspectId, 1)
+            -- nil (not -1) for unstreamed APB subjects: the id is stored as
+            -- entry.id and later read by sampGetPlayerColor in wanted.lua —
+            -- feeding -1 there is report 3's crash. -1 kept only for display.
+            local suspectId = resolvePlayerId(suspect:gsub(" ", "_"))
+            wantedM.updateWantedList("charged", "add", suspect, suspectId, 1)
 
             if factionChargeReporter then
                 if Faction.hideChargeReporter[0] then
                     local reporter = factionChargeReporter
-                    local reporterId = sampGetPlayerIdByNickname(reporter:gsub(" ", "_"))
+                    local reporterId = resolvePlayerId(reporter:gsub(" ", "_"))
                     factionChargeReporter = nil
                     return {
-                        clrRGBA["TEAM_BLUE_COLOR"], 
-                        string.format("HQ: %s (%d) has charged %s (%d) with {%06x}'%s'", reporter, reporterId, suspect, suspectId, clr_WHITE, crime)
+                        clrRGBA["TEAM_BLUE_COLOR"],
+                        string.format("HQ: %s (%d) has charged %s (%d) with {%06x}'%s'", reporter, reporterId or -1, suspect, suspectId or -1, clr_WHITE, crime)
                     }
                 end
             end
@@ -1219,8 +1291,8 @@ local messageHandlersHRP = {
         color = clrRGBA["DEPTRADIO"],
         action = function(name, charges)
             charges = tonumber(charges)
-            local id = sampGetPlayerIdByNickname(name:gsub(" ", "_"))
-            updateWantedList("returned", "set", name, id, charges)
+            local id = resolvePlayerId(name:gsub(" ", "_"))
+            wantedM.updateWantedList("returned", "set", name, id, charges)
         end
     },
     {
@@ -1228,8 +1300,8 @@ local messageHandlersHRP = {
         pattern = "^HQ:%s*(.-)%s*has been reported for a robbery on a%s*(.-)%s*in%s*(.-)%.$",
         color = clrRGBA["DEPTRADIO"],
         action = function(name, store, location)
-            local id = sampGetPlayerIdByNickname(name:gsub(" ", "_"))
-            updateWantedList("robbery", "add", name, id, 1)
+            local id = resolvePlayerId(name:gsub(" ", "_"))
+            wantedM.updateWantedList("robbery", "add", name, id, 1)
         end
     },
     {
@@ -1248,17 +1320,17 @@ local messageHandlersHRP = {
         pattern = "^HQ:%s*(.-)%s*has been processed, was arrested%.$",
         color = clrRGBA["ARRESTED"],
         action = function(suspect)
-            local suspectId = sampGetPlayerIdByNickname(suspect:gsub(" ", "_"))
-            checkWantedList("processed", suspect, nil)
+            local suspectId = resolvePlayerId(suspect:gsub(" ", "_"))
+            wantedM.checkWantedList("processed", suspect, nil)
 
             if factionArrestReporter then
                 if Faction.hideArrestReporter[0] then
                     local reporter = factionArrestReporter
-                    local reporterId = sampGetPlayerIdByNickname(reporter:gsub(" ", "_"))
+                    local reporterId = resolvePlayerId(reporter:gsub(" ", "_"))
                     factionArrestReporter = nil
                     return {
-                        clrRGBA["TEAM_BLUE_COLOR"], 
-                        string.format("HQ: %s (%d) has arrested %s (%d).", reporter, reporterId, suspect, suspectId)
+                        clrRGBA["TEAM_BLUE_COLOR"],
+                        string.format("HQ: %s (%d) has arrested %s (%d).", reporter, reporterId or -1, suspect, suspectId or -1)
                     }
                 end
             end
@@ -1269,7 +1341,7 @@ local messageHandlersHRP = {
         pattern = "^%*%s*LEO%s*(.+)%s*has%s*cleared%s*(.+)'s%s*records%s*and%s*outstanding%s*charges%.$",
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(name, suspect)
-            checkWantedList("cleared", suspect, nil)
+            wantedM.checkWantedList("cleared", suspect, nil)
         end
     },
     {
@@ -1281,7 +1353,7 @@ local messageHandlersHRP = {
                 wanted.listReceived[0] = true
             end
 
-            checkWantedList("update", nil, nil)
+            wantedM.checkWantedList("update", nil, nil)
 
             if not Wanted.Enabled[0] then
                 return
@@ -1305,7 +1377,7 @@ local messageHandlersHRP = {
         pattern = "^(.+) %((%d+)%): %{%x+%}(%d+) outstanding charge[s]?%.$",
         color = clrRGBA["WHITE"],
         action = function(name, id, charges)
-            updateWantedList("command", "set", name, tonumber(id), tonumber(charges))
+            wantedM.updateWantedList("command", "set", name, tonumber(id), tonumber(charges))
 
             if not Wanted.Enabled[0] then
                 return
@@ -1330,7 +1402,7 @@ local messageHandlersHRP = {
         color = clrRGBA["LIGHTBLUE"],
         action = function()
             wanted.lawyer[0] = true
-            clearWantedList()
+            wantedM.clearWantedList()
         end
     },
     {
@@ -1339,7 +1411,7 @@ local messageHandlersHRP = {
         color = clrRGBA["GREY"],
         action = function()
             wanted.lawyer[0] = false
-            clearWantedList()
+            wantedM.clearWantedList()
         end
     },
     {
@@ -1714,12 +1786,8 @@ local messageHandlersHRP = {
         pattern = "^%s*You have %$([%d,]+) in your account%.$",
         color = clrRGBA["YELLOW"],
         action = function(balance)
-            local numeric = tonumber((balance:gsub(",", "")))
-            menu.ATM.bankBalance[0] = numeric
-
-            if menu.ATM.window[0] then
-                return false
-            end
+            local numeric = balance:gsub(",", "")
+            menu.ATM.bankBalance[0] = tonumber(numeric)
         end
     }
 }
@@ -1757,8 +1825,9 @@ local function indexMessageHandlers()
     end
 end
 
-function setMessageHandlers()
+local function setMessageHandlers()
     local servers = {
+        {name = "Paraiso Roleplay", handlers = messageHandlersPRP},
         {name = "Horizon Roleplay", handlers = messageHandlersHRP},
         {name = "Lawless Roleplay", handlers = messageHandlersLRP}
     }

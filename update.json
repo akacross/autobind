@@ -1,8 +1,33 @@
 {
-    "version": "1.8.32b23",
-    "lastversion": "1.8.32b23",
+    "version": "1.8.32b44",
+    "lastversion": "1.8.32b44",
     "updatedBy": "akacross",
-    "date": "07/15/26",
-    "time": "14:48",
-    "commitURL": "https://gitlab.com/akacross/autobind/-/commits/beta/"
+    "date": "07/25/26",
+    "time": "00:16",
+    "commitURL": "https://gitlab.com/akacross/autobind/-/commits/main/",
+    "files": [
+        "autobind/capture.lua",
+        "autobind/chat.lua",
+        "autobind/commands.lua",
+        "autobind/core.lua",
+        "autobind/errors.lua",
+        "autobind/fastmap.lua",
+        "autobind/features.lua",
+        "autobind/hud.lua",
+        "autobind/keybinds.lua",
+        "autobind/lockers.lua",
+        "autobind/ui/menus.lua",
+        "autobind/ui/style.lua",
+        "autobind/ui/widgets.lua",
+        "autobind/utils.lua",
+        "autobind/vest.lua",
+        "autobind/wanted.lua",
+        "akacross/colors.lua",
+        "akacross/downloads.lua",
+        "akacross/functions.lua",
+        "akacross/imgui_funcs.lua",
+        "notifications.lua",
+        "SFlua/player.lua",
+        "SFlua/raknet.lua"
+    ]
 }

@@ -1,24 +1,28 @@
 --[[
     autobind.ui.widgets — reusable imgui widget helpers split out of
     autobind.lua. Loaded with require() into the same Lua state.
-    Globals (transitional). getImGuiFontIcon must be defined before
-    ui.style's pivotTypes and the entry's skin-icon state initializers run
-    (it is: this module is required before ui.style).
+    De-globalized: getImGuiFontIcon/createFontMenuElement are module-local,
+    exported on M. ui.style top-requires this module for its load-time
+    pivotTypes icons (this module is required before ui.style); earlier-
+    loading consumers (wanted, lockers, keybinds) bind lazily on first
+    render; the entry and ui/menus bind the M exports by name at load.
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.2.0' }
 
 -- render-path locals: these run per widget per frame; global lookups there
 -- are wasted work (same cached instances the dep loop injects into _G)
 local imgui = require('mimgui')
 local imgui_funcs = require('akacross.imgui_funcs')
+local hudM = require('autobind.hud') -- cached (entry loads hud first); createFont for HUD-element font rebuilds
 
 -- fAwesome5 icon table: same cached instance the dependency loop later
--- injects as the global `fa`; set here so load-time icon lookups resolve.
-fa = fa or require('fAwesome5')
+-- injects as the global `fa` (the entry's font loader reads that global;
+-- this module no longer writes it).
+local fa = require('fAwesome5')
 
 local iconCache = {}
-function getImGuiFontIcon(icon)
+local function getImGuiFontIcon(icon)
     local cached = iconCache[icon]
     if cached then return cached end
     cached = fa and fa["ICON_FA_" .. icon] or "?"
@@ -82,7 +86,7 @@ local function colorEditBuffer(key, argb)
     return buf.edit
 end
 
-function createFontMenuElement(name, title, element, disableColor)
+local function createFontMenuElement(name, title, element, disableColor)
     if element.enable == nil then
         return
     end
@@ -124,7 +128,7 @@ function createFontMenuElement(name, title, element, disableColor)
         for i = 1, #FONT_FLAG_NAMES do
             imgui.PushStyleVarVec2(imgui.StyleVar.ItemSpacing, fontMenuItemSpacing)
             if imgui.Checkbox(FONT_FLAG_NAMES[i], element.flags[FONT_FLAG_KEYS[i]]) then
-                createFont(name, element)
+                hudM.createFont(name, element)
             end
             imgui.PopStyleVar()
         end
@@ -135,7 +139,7 @@ function createFontMenuElement(name, title, element, disableColor)
 
     imgui.PushItemWidth(80)
     if imgui.InputText(ids.font, element.font, sizeof(element.font), imgui.InputTextFlags.EnterReturnsTrue) then
-        createFont(name, element)
+        hudM.createFont(name, element)
     end
     imgui.PopItemWidth()
     imgui.NextColumn()
@@ -145,7 +149,7 @@ function createFontMenuElement(name, title, element, disableColor)
         imgui.PushItemWidth(imgui.GetWindowWidth() * 0.65)
         if imgui.InputInt(ids.sizeCustom, element.size, 1) then
             if element.size[0] >= 4 and element.size[0] <= 72 then
-                createFont(name, element)
+                hudM.createFont(name, element)
             end
         end
         imgui.PopItemWidth()
@@ -156,7 +160,7 @@ function createFontMenuElement(name, title, element, disableColor)
         for _, size in ipairs(commonSizes) do
             if imgui.Selectable(intLabel(size), element.size[0] == size) then
                 element.size[0] = size
-                createFont(name, element)
+                hudM.createFont(name, element)
             end
         end
 
@@ -196,5 +200,6 @@ end
 
 M.getImGuiFontIcon = getImGuiFontIcon
 M.createFontMenuElement = createFontMenuElement
+M.fa = fa -- the fAwesome5 instance (same one the entry's dep loop injects as _G.fa)
 
 return M

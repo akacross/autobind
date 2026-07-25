@@ -1,14 +1,28 @@
 script_name("autobind")
-script_version("1.8.32b23")
+script_version("1.8.32b44")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
--- Compatibility layer: by default autobind uses SF.lua + RakLua, so it works
--- WITHOUT SAMPFUNCS.asi and CLEO.asi. If you'd rather use SAMPFUNCS + CLEO
--- (which provide the SAMP API themselves), comment out the three lines below.
-local RakLua = require 'RakLua'
-RakLua.defineSampLuaCompatibility()
-pcall(require, 'sflua')
+-- SAMP-API layer. Two ways to get it, checked in order:
+--   1. SAMPFUNCS.asi (+ CLEO.asi) already provide the SAMP Lua API — if
+--      SAMPFUNCS is loaded, use it and skip the RakLua/SF.lua trio entirely
+--      (fewer libs, less to keep in sync).
+--   2. Otherwise load RakLua + SF.lua, which provide the same API WITHOUT
+--      SAMPFUNCS/CLEO. These (RakLua/SF.lua/sampapi) are NOT downloaded by
+--      autobind — the end user installs them as part of the base bundle;
+--      a missing one is a hard prerequisite error, surfaced clearly here.
+if not isSampfuncsLoaded() then
+    local ok, err = pcall(function()
+        local RakLua = require('RakLua')
+        RakLua.defineSampLuaCompatibility()
+        pcall(require, 'sflua')
+    end)
+    if not ok then
+        print(("[autobind] SAMP compatibility libraries (RakLua/SF.lua/sampapi) are missing or broken: %s"):format(tostring(err)))
+        print("[autobind] Install them, or run with SAMPFUNCS.asi + CLEO.asi. Script cannot continue.")
+        return
+    end
+end
 
 local scriptPath = thisScript().path
 local scriptName = thisScript().name
@@ -53,11 +67,14 @@ local Files = {
     mapHD = Paths.assets .. 'sa_map_hd.png',
     skins = Paths.assets .. 'sa_skins.png',
     -- DXT-compressed variants: ~zero decode cost vs 1.5-1.8s per PNG; the
-    -- texture loader prefers <name>Dds when the file exists (mapIcons has
-    -- no DDS: its width isn't DXT block-aligned and it decodes in ~56ms)
+    -- texture loader prefers <name>Dds when the file exists. mapIcons is
+    -- DXT5+mips, atlas padded 4094x68 -> 4096x128 (power-of-two both dims,
+    -- else D3D9 rescales the mipmapped texture at load); ICONS_ATLAS.atlas
+    -- _sizes in fastmap matches the padded 4096x128.
     mapDds = Paths.assets .. 'sa_map.dds',
     mapHDDds = Paths.assets .. 'sa_map_hd.dds',
-    skinsDds = Paths.assets .. 'sa_skins.dds'
+    skinsDds = Paths.assets .. 'sa_skins.dds',
+    mapIconsDds = Paths.assets .. 'sa_map_icons.dds'
 }
 
 local configFilesNames = {
@@ -136,7 +153,8 @@ local Urls = {
     skinImage = assetsUrl .. "sa_skins.png",
     mapImageDds = assetsUrl .. "sa_map.dds",
     mapHDImageDds = assetsUrl .. "sa_map_hd.dds",
-    skinImageDds = assetsUrl .. "sa_skins.dds"
+    skinImageDds = assetsUrl .. "sa_skins.dds",
+    mapIconsDds = assetsUrl .. "sa_map_icons.dds"
 }
 
 function updateBranchUrls()
@@ -155,6 +173,7 @@ function updateBranchUrls()
     Urls.mapImageDds = assetsUrl .. "sa_map.dds"
     Urls.mapHDImageDds = assetsUrl .. "sa_map_hd.dds"
     Urls.skinImageDds = assetsUrl .. "sa_skins.dds"
+    Urls.mapIconsDds = assetsUrl .. "sa_map_icons.dds"
 end
 
 local function safeRequire(moduleName)
@@ -251,7 +270,7 @@ local dependencies = {
     },
     {required = true, name = 'carbJsonConfig', var = 'cjc', localFile = "carbJsonConfig.lua"},
     {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.1.1"},
-    {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.4"},
+    {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.5"},
     {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.2.0"},
     {required = true, name = "akacross.functions", var = "extra_funcs", localFile = "akacross/functions.lua", version = "0.0.2"}, -- was missing from this manifest: fresh installs had nothing to download it and died at require()
     {required = false, name = "autobind.modules", 
@@ -284,34 +303,164 @@ if getMoonloaderVersion() >= 27 then
     end
 end
 
-local function downloadFiles(table, onCompleteCallback)
-    local downloadsInProgress = 0
-    local downloadsStarted = false
-    local callbackCalled = false
+-- 404-poison guard: a raw-URL 404 returns an HTML error page that the
+-- downloader happily saves as .lua, and the next require() then bricks the
+-- install. Every downloaded file must pass this BEFORE being trusted:
+-- non-empty, not an error page, and .lua files must actually parse.
+local function validateDownloadedFile(path)
+    local file = io.open(path, "rb")
+    if not file then
+        return false, "unreadable"
+    end
+    local head = file:read(256) or ""
+    file:close()
+    if #head == 0 then
+        return false, "empty file"
+    end
+    if head:find("^%s*<") or head:find("^%s*404") then
+        return false, "error page (404?)"
+    end
+    if path:lower():find("%.lua$") then
+        local chunk, parseErr = loadfile(path)
+        if not chunk then
+            return false, "Lua parse: " .. tostring(parseErr)
+        end
+    end
+    return true
+end
 
-    for _, file in ipairs(table) do
+-- Install a staged download over its target. os.rename fails under
+-- Wine/Windows while ANY handle is still attached to either file (seen
+-- 2026-07-16: the downloader's handle on a just-finished .new); fall back
+-- to a byte copy, which only needs write access to the target.
+local function installStagedFile(staging, target)
+    os.remove(target)
+    if os.rename(staging, target) then
+        return true
+    end
+    local src = io.open(staging, "rb")
+    if not src then
+        return false, "cannot read staged file"
+    end
+    local content = src:read("*a")
+    src:close()
+    local dst, openErr = io.open(target, "wb")
+    if not dst then
+        return false, "cannot write target: " .. tostring(openErr)
+    end
+    dst:write(content)
+    dst:close()
+    os.remove(staging)
+    return true
+end
+
+-- Startup barrier: the bootstrap main() below waits on this instead of
+-- reloading the script. `ready` flips at the very end of the dependency
+-- callback; `runMain` is the real main loop the callback assigns; `failed`
+-- carries a fatal bootstrap error; `downloadResult` hands the async
+-- download outcome to the main coroutine; `initCallback` is the deferred
+-- init when dependencies had to be downloaded first.
+local startup = {
+    ready = false, failed = nil, runMain = nil, downloadResult = nil,
+    initCallback = nil, t0 = os.clock(),
+    -- drives the native progress window (see the bootstrap onD3DPresent):
+    -- status one of checking/downloading/initializing/failed; current = file
+    -- being fetched; done/total = counters; message = failure detail
+    progress = { status = "checking", current = "", done = 0, total = 0, message = nil },
+}
+local function startupStage(msg)
+    print(("[startup] %.2fs %s"):format(os.clock() - startup.t0, msg))
+end
+
+-- A path existing is not enough: a zero-byte or unreadable file (crashed
+-- download, disk hiccup) must count as MISSING so it goes back through the
+-- validated download path instead of poisoning a require() later.
+local function fileMissingOrEmpty(path)
+    if not doesFileExist(path) then
+        return true
+    end
+    local file = io.open(path, "rb")
+    if not file then
+        return true
+    end
+    local size = file:seek("end")
+    file:close()
+    return not size or size == 0
+end
+
+local function downloadFiles(fileTable, onCompleteCallback)
+    -- count the whole batch BEFORE starting any download: a callback that
+    -- fires synchronously (tiny/cached file) must not zero the counter
+    -- while later files are still unqueued
+    local total = #fileTable
+    local completed = 0
+    local finished = false
+
+    startup.progress.status = "downloading"
+    startup.progress.total = total
+    startup.progress.done = 0
+
+    local function onAllDownloadsDone()
+        -- Validate OUTSIDE the download callbacks: MoonLoader fires status
+        -- 6 before the downloader flushes/closes the file, so reading it
+        -- in-callback can see 0 bytes (the "first file is empty" bug —
+        -- and the earlier os.remove on that open handle failed silently,
+        -- which is why a manual reload used to "fix" it: the bytes had
+        -- flushed by then). errors.lua is NOT loaded on this pre-module
+        -- path — raw lua_thread.create must stay.
+        lua_thread.create(function()
+            wait(250) -- settle: let the downloader flush and close handles
+            local invalidFiles = {}
+            for _, file in ipairs(fileTable) do
+                local okFile, why
+                for attempt = 1, 8 do
+                    okFile, why = validateDownloadedFile(file.path)
+                    if okFile or (why ~= "empty file" and why ~= "unreadable") then
+                        break -- valid, or definitively bad (error page / parse failure)
+                    end
+                    startupStage(("still waiting on %s (attempt %d: %s)"):format(file.path, attempt, why))
+                    wait(250)
+                end
+                if okFile then
+                    startupStage("validated " .. file.path)
+                else
+                    if os.remove(file.path) then
+                        startupStage(("discarded invalid download %s (%s)"):format(file.path, tostring(why)))
+                    else
+                        startupStage(("invalid download %s (%s) could not be deleted — possibly still mid-write; it will be re-checked next launch"):format(file.path, tostring(why)))
+                    end
+                    table.insert(invalidFiles, {url = file.url, path = file.path, reason = why})
+                end
+            end
+            onCompleteCallback(#invalidFiles == 0, invalidFiles)
+        end)
+    end
+
+    if total == 0 then
+        onCompleteCallback(false, {})
+        return
+    end
+
+    for _, file in ipairs(fileTable) do
         local folderPath = file.path:match("^(.*)[\\/].+$")
         if folderPath and #folderPath > 0 then
             createDirectory(folderPath)
         end
 
-        downloadsInProgress = downloadsInProgress + 1
-        downloadsStarted = true
+        startup.progress.current = file.url:match("([^/]+)$") or file.url
+        startupStage("downloading " .. file.url)
         downloadUrlToFile(file.url, file.path, function(id, status, p1, p2)
-            if status == 6 then
-                downloadsInProgress = downloadsInProgress - 1
-            end
-
-            if downloadsInProgress == 0 and onCompleteCallback and not callbackCalled then
-                callbackCalled = true
-                onCompleteCallback(downloadsStarted)
+            if status == 6 and not finished then
+                completed = completed + 1
+                startup.progress.done = completed
+                startup.progress.current = file.url:match("([^/]+)$") or file.url
+                if completed >= total then
+                    finished = true
+                    startup.progress.status = "validating"
+                    onAllDownloadsDone()
+                end
             end
         end)
-    end
-
-    if not downloadsStarted and onCompleteCallback and not callbackCalled then
-        callbackCalled = true
-        onCompleteCallback(downloadsStarted)
     end
 end
 
@@ -324,7 +473,7 @@ local function checkAndDownloadDependencies(callback)
         if libFiles then
             for _, file in ipairs(libFiles) do
                 local fullPath = Paths.libraries .. file:gsub("/", "\\")
-                if not doesFileExist(fullPath) then
+                if fileMissingOrEmpty(fullPath) then
                     filesMissing = true
                     table.insert(missingFiles, {
                         url = Urls.libraries .. file,
@@ -336,7 +485,7 @@ local function checkAndDownloadDependencies(callback)
 
         if dep.resourceFile then
             local fullPath = Paths.resource .. dep.resourceFile:gsub("/", "\\")
-            if not doesFileExist(fullPath) then
+            if fileMissingOrEmpty(fullPath) then
                 filesMissing = true
                 table.insert(missingFiles, {
                     url = Urls.resource .. dep.resourceFile,
@@ -346,75 +495,212 @@ local function checkAndDownloadDependencies(callback)
         end
     end
 
-    print("Missing dependencies: " .. #missingFiles)
-    if #missingFiles > 0 then
-        downloadFiles(missingFiles, function(downloadResult)
-            if downloadResult then
-                -- pre-module path: errors.lua (safeThread) is NOT loaded when
-                -- dependencies are missing — must stay lua_thread.create here
-                lua_thread.create(function()
-                    wait(1000)
-                    thisScript():reload()
-                end)
-            else
-                print("Download failed. Please check your internet connection and try again.")
-            end
-        end)
-    elseif #missingFiles == 0 then
+    startupStage(("dependency scan: %d file(s) missing or empty"):format(#missingFiles))
+    if #missingFiles == 0 then
         callback()
+        return
+    end
+
+    -- Deferred init: downloads run async and validate in a background
+    -- thread; the bootstrap main() coroutine picks up the result via the
+    -- startup barrier and runs the init callback itself — no reload.
+    startup.initCallback = callback
+    downloadFiles(missingFiles, function(downloadResult, invalidFiles)
+        startup.downloadResult = { ok = downloadResult, invalid = invalidFiles or {} }
+    end)
+end
+
+-- Bootstrap main: SAMP-FREE. Runs at game load and drives only the
+-- dependency phase — scan, download (native progress window, no chat),
+-- validate, then in-place init once ready. NO SAMP calls here: SAMPFUNCS/
+-- CLEO and the SAMP API need not exist yet; the SAMP gate lives in
+-- startup.runMain (the real init). Reload stays only as the fallback if
+-- in-place init fails.
+function main()
+    local defaultFont = Files.trebucbd
+    assert(doesFileExist(defaultFont), string.format('[%s] Font "%s" doesn\'t exist!', shortName:upper(), defaultFont))
+
+    if #missingFiles > 0 then
+        startup.progress.status = "downloading"
+        startupStage(("%d dependency file(s) missing — downloading"):format(#missingFiles))
+    end
+
+    local lastHeartbeat = os.clock()
+    while true do
+        if startup.ready and startup.runMain then break end
+
+        if startup.failed then
+            startup.progress.status = "failed"
+            startup.progress.message = startup.failed
+            startupStage("startup failed: " .. tostring(startup.failed))
+            wait(-1)
+        end
+
+        -- downloads that never complete (dead network) would otherwise be
+        -- silent forever; keep a low-frequency heartbeat in the log
+        if os.clock() - lastHeartbeat > 30 then
+            lastHeartbeat = os.clock()
+            startupStage("still waiting on dependency downloads...")
+        end
+
+        if startup.downloadResult then
+            local result = startup.downloadResult
+            startup.downloadResult = nil
+            if result.ok and startup.initCallback then
+                startup.progress.status = "initializing"
+                startupStage("downloads validated — initializing in place (no reload)")
+                local okInit, initErr = pcall(startup.initCallback)
+                if not okInit or not startup.ready then
+                    -- fallback: the old full-reload path, kept as safety net
+                    startupStage("in-place init failed" .. (initErr and (": " .. tostring(initErr)) or "") .. " — reloading script as fallback")
+                    wait(500)
+                    thisScript():reload()
+                    wait(-1)
+                end
+            else
+                for _, file in ipairs(result.invalid) do
+                    print(("[startup] failed: %s -> %s"):format(file.url, tostring(file.reason)))
+                end
+                startup.failed = #result.invalid > 0
+                    and "dependency downloads failed validation (see log)"
+                    or "dependency downloads failed (connection?)"
+            end
+        end
+
+        wait(50)
+    end
+
+    startup.runMain()
+end
+
+-- Native progress window for the dependency phase — MoonLoader core render
+-- API only (no SAMP, no downloaded lib like mimgui, which may itself be
+-- downloading). Draws a small centred panel while there is work to show;
+-- the real onD3DPresent (defined in the init callback) overwrites this
+-- global once init completes, so the window vanishes on its own. Every draw
+-- is pcall-guarded — a render hiccup must never break the bootstrap.
+local bootstrapFont = nil
+local function drawBootstrapWindow()
+    local p = startup.progress
+    -- nothing to show: no downloads in flight and not in a failed state
+    if startup.ready then return end
+    if p.status ~= "downloading" and p.status ~= "validating"
+       and p.status ~= "initializing" and p.status ~= "failed" then
+        return
+    end
+
+    if not bootstrapFont then
+        bootstrapFont = renderCreateFont("Trebuchet MS", 9, 0x1 + 0x4) -- bold + antialias
+    end
+
+    local sw, sh = getScreenResolution()
+    local w, h = 360, 74
+    local x, y = (sw - w) / 2, sh * 0.80
+    local bg     = 0xE6000000
+    local border = 0xFF2D7D46
+    local white  = 0xFFFFFFFF
+    local grey   = 0xFFB0B0B0
+    local red    = 0xFFBA4747
+
+    renderDrawBoxWithBorder(x, y, w, h, bg, 1.0, border)
+
+    renderFontDrawText(bootstrapFont, "autobind {A0A0A0}- preparing", x + 12, y + 8, white)
+
+    local line, colr
+    if p.status == "failed" then
+        line = "Failed: " .. tostring(p.message or "see log")
+        colr = red
+    elseif p.status == "downloading" then
+        line = ("Downloading dependencies  %d / %d"):format(p.done, math.max(p.total, 1))
+        colr = white
+    elseif p.status == "validating" then
+        line = "Validating downloads..."
+        colr = white
+    else
+        line = "Initializing..."
+        colr = white
+    end
+    renderFontDrawText(bootstrapFont, line, x + 12, y + 30, colr)
+
+    if p.current and #p.current > 0 and p.status == "downloading" then
+        local name = #p.current > 46 and (p.current:sub(1, 43) .. "...") or p.current
+        renderFontDrawText(bootstrapFont, "{909090}" .. name, x + 12, y + 50, grey)
     end
 end
 
-function main()
-    if not isSampLoaded() or not isSampfuncsLoaded() then return end
-
-    while not isSampAvailable() do wait(100) end
-
-    if #missingFiles > 0 then
-        local missingFileText = #missingFiles == 1 and "file" or "files"
-        sampAddChatMessage(("[%s] {FFFFFF}Some dependencies are missing, downloading now... (Missing: %d %s)"):format(shortName:upper(), #missingFiles, missingFileText), 0xBA4747) -- #BA4747
-        for _, file in ipairs(missingFiles) do
-            print(file.url)
-            print(file.path)
-        end
-    end
-
-    wait(-1)
+function onD3DPresent()
+    -- bootstrap-only handler; replaced by the real one after init
+    pcall(drawBootstrapWindow)
 end
 
 local okScript, resultScript = pcall(checkAndDownloadDependencies, function()
 statusMessages = {success = {}, failed = {}}
+startupStage("dependencies present — initializing")
+
+-- (SAMP-API compat — RakLua/SF.lua, or SAMPFUNCS — was loaded at the very
+-- top of the script; the download phase stays SAMP-call-free regardless.)
 
 -- Modules split out of this file live in lib/autobind/ and load into this
--- same Lua state (their functions stay global for now). utils must load
--- before the dependency loop below: it provides compareVersions and
+-- same Lua state (most functions stay global transitionally; fastmap is
+-- fully module-scoped — use fastmap.*). utils must load before the
+-- dependency loop below: it provides compareVersions and
 -- removeScriptPath, which the loop's version checks and error paths use.
+-- Self-owned code that ships with every release (autobind modules +
+-- akacross libs). updateScript re-downloads this whole set together with
+-- the entry so a new entry can never run against stale modules — the
+-- script version acts as the master version of the set. The release
+-- manifest (update.json `files`) overrides this list when present, which
+-- also covers files a NEW version adds that this entry doesn't know about.
+local updateFiles = {}
+for _, dep in ipairs(dependencies) do
+    if dep.name == "autobind.modules" or dep.name:find("^akacross%.") then
+        for _, depFile in ipairs(dep.localFiles or {dep.localFile}) do
+            table.insert(updateFiles, depFile)
+        end
+    end
+end
+
 local core = require('autobind.core')
 core.setup({
     Paths = Paths, Files = Files, Urls = Urls,
     scriptPath = scriptPath, scriptName = scriptName, scriptVersion = scriptVersion,
     scriptUrl = scriptUrl, shortName = shortName, workingDir = workingDir,
     getBranchFile = getBranchFile, setBranch = setBranch,
-    getBranchUrl = function(branch) return getBranchUrl(scriptUrl, branch) end
+    getBranchUrl = function(branch) return getBranchUrl(scriptUrl, branch) end,
+    updateFiles = updateFiles, validateFile = validateDownloadedFile,
+    installFile = installStagedFile
 })
 local utils = require('autobind.utils')
 utils.init(core)
 local errors = require('autobind.errors') -- provides safeCall/captureError globals; logs to logs/autobind/errors-*.log and optionally reports to a Sentry-compatible API (config/autobind/errors.json)
 errors.init(core)
-local fastmap = require('autobind.fastmap')
-require('autobind.wanted') -- not bound to a local: the entry has a global `wanted` state table it must not shadow
-require('autobind.keybinds')
-require('autobind.commands').init(core)
-require('autobind.capture')
-require('autobind.vest')
-require('autobind.lockers').init(core)
-require('autobind.hud')
-require('autobind.ui.widgets') -- before ui.style: pivotTypes there uses getImGuiFontIcon at load
-require('autobind.ui.style')
-require('autobind.ui.menus').init(core)
-require('autobind.features')          -- owns dialogIds + sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText
-require('autobind.chat').init(core)   -- owns clrRGBA + sampev.onServerMessage (single slots; do not redefine here)
+local fastmap = require('autobind.fastmap') -- de-globalized: all access via fastmap.* (renderMap, fastmapIconSizesUpdate)
+local wantedM = require('autobind.wanted') -- de-globalized: use wantedM.*; NOT `wanted` — that's the entry's runtime state table (shadowing hazard)
+local keybindsM = require('autobind.keybinds') -- de-globalized: use keybindsM.* (locker-key setup/reset, decodeKeyLParam, renderKeybinds)
+local commandsM = require('autobind.commands') -- de-globalized: use commandsM.* (registrars, clientCommands table)
+commandsM.init(core)
+local captureM = require('autobind.capture') -- de-globalized: use captureM.* (capture loops, gangzone pool cache, updateFaction)
+local vestM = require('autobind.vest') -- de-globalized: use vestM.* (resetAccepterAndBodyguard + vest send/accept)
+local lockersM = require('autobind.lockers') -- NOT `lockers`: that's the entry's runtime state table (shadowing hazard)
+lockersM.init(core)
+local hudM = require('autobind.hud') -- de-globalized: use hudM.* (createFonts/createFont/drawElements/dragElements)
+local widgetsM = require('autobind.ui.widgets') -- before ui.style: pivotTypes there uses getImGuiFontIcon at load
+local styleM = require('autobind.ui.style')
+-- de-globalized (widgets + style): the exports are bound by name here so
+-- the many call sites below read unchanged as entry locals
+local getImGuiFontIcon, createFontMenuElement = widgetsM.getImGuiFontIcon, widgetsM.createFontMenuElement
+local imguiRGBA, pivotTypes = styleM.imguiRGBA, styleM.pivotTypes
+local apply_custom_style, editColor, undoColor = styleM.apply_custom_style, styleM.editColor, styleM.undoColor
+local needCursor, setupWindowDraggingAndSize = styleM.needCursor, styleM.setupWindowDraggingAndSize
+local customTitleBar, updateButtonColor = styleM.customTitleBar, styleM.updateButtonColor
+local menusM = require('autobind.ui.menus') -- de-globalized: use menusM.* (settings-tab and top-menu renderers)
+menusM.init(core)
+local featuresM = require('autobind.features') -- de-globalized: use featuresM.*; owns sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText + the dialogIds registry
+local chatM = require('autobind.chat') -- owns sampev.onServerMessage (single slot; do not redefine here); de-globalized, use chatM.*
+chatM.init(core)
+startupStage("autobind modules required")
 
+local staleLibs, satisfiedLibs = {}, {}
 for _, dep in ipairs(dependencies) do
     if dep.required then
         local ok, mod = safeRequire(dep.name)
@@ -430,17 +716,31 @@ for _, dep in ipairs(dependencies) do
                 end
             end
 
-            if dep.version then
-                print("Version check for " .. depName .. " (" .. mod._VERSION .. ") ".. versionTypes[compareVersions(mod._VERSION, dep.version)])
-                if compareVersions(mod._VERSION, dep.version) == -1 then
-                    --I want to test downloading libs and see if we can clear the old one without a reload
-                    --if not we will have to reload the script for new versions of my libs.
-                    --I will have to test this.
-                    --For now I will just skip the version check.
+            if dep.version and dep.localFile then
+                local installedVersion = mod._VERSION or "0.0.0"
+                local cmp = compareVersions(installedVersion, dep.version)
+                print("Version check for " .. depName .. " (" .. installedVersion .. ") " .. versionTypes[cmp])
+                if cmp == -1 then
+                    table.insert(staleLibs, {name = depName, file = dep.localFile, installed = installedVersion, required = dep.version})
+                else
+                    table.insert(satisfiedLibs, dep.localFile)
                 end
             end
         else
             table.insert(statusMessages.failed, ("%s (%s)"):format(depName, removeScriptPath(mod)))
+            -- post-mortem: log WHY the require failed (missing vs empty vs
+            -- corrupt/parse) instead of leaving just the require error
+            for _, depFile in ipairs(dep.localFiles or (dep.localFile and {dep.localFile}) or {}) do
+                local depPath = Paths.libraries .. depFile:gsub("/", "\\")
+                if depFile:lower():find("%.lua$") then
+                    local okFile, why = validateDownloadedFile(depPath)
+                    if not okFile then
+                        startupStage(("dependency %s: %s failed validation: %s"):format(depName, depFile, tostring(why)))
+                    end
+                elseif fileMissingOrEmpty(depPath) then
+                    startupStage(("dependency %s: %s is missing or empty"):format(depName, depFile))
+                end
+            end
         end
     end
 end
@@ -449,6 +749,132 @@ print("Loaded modules: " .. table.concat(statusMessages.success, ", "))
 if #statusMessages.failed > 0 then
     print("Failed to load modules: " .. table.concat(statusMessages.failed, ", "))
 end
+startupStage("dependency loop done")
+
+-- Module pins: autobind's own modules are versioned as a set by the script
+-- version, but a pre-b25 updateScript (single-file) leaves them stale when
+-- it installs a newer entry. Pinning the modules this entry depends on lets
+-- the same staged-redownload machinery below heal such installs. Bump a
+-- module's _VERSION and its pin here whenever the entry starts relying on
+-- new behavior in it.
+for _, pin in ipairs({
+    -- 0.2.1 pins deliberately step past the 0.2.0 depsync markers left by
+    -- the b25 in-callback-rename bug, so affected installs retry
+    {name = "core",    mod = core,    file = "autobind/core.lua",    required = "0.3.0"},
+    {name = "fastmap", mod = fastmap, file = "autobind/fastmap.lua", required = "0.2.5"},
+    -- pinned for the b30 crash fix: guarantees the safe player-id helpers
+    -- reach installs even if only the entry updated (see CRASH_ANALYSIS.md)
+    {name = "utils",   mod = utils,   file = "autobind/utils.lua",   required = "0.2.0"},
+}) do
+    local installedVersion = (pin.mod and pin.mod._VERSION) or "0.0.0"
+    if compareVersions(installedVersion, pin.required) == -1 then
+        table.insert(staleLibs, {name = pin.name, file = pin.file, installed = installedVersion, required = pin.required})
+    else
+        table.insert(satisfiedLibs, pin.file)
+    end
+end
+
+-- Version-pin enforcement (the depends contract): a required lib older than
+-- its pin in `dependencies` is redownloaded — staged to .new, validated,
+-- installed — and the script reloads ONCE to pick it up. depsync.json
+-- records the required version last attempted per file, so a repo that
+-- still serves the old lib cannot cause a download/reload loop; the record
+-- clears itself once the pin is satisfied.
+do
+    local depsyncFile = Paths.settings .. "depsync.json"
+    local function readDepsync()
+        local file = io.open(depsyncFile, "r")
+        if not file then return {} end
+        local content = file:read("*a")
+        file:close()
+        if not content or content:find("^%s*$") then return {} end
+        local okDecode, data = pcall(decodeJson, content)
+        return (okDecode and type(data) == "table") and data or {}
+    end
+    local function writeDepsync(data)
+        local file = io.open(depsyncFile, "w")
+        if not file then return end
+        file:write(encodeJson(data))
+        file:close()
+    end
+
+    local depsync = readDepsync()
+    local dirty = false
+    for _, libFile in ipairs(satisfiedLibs) do
+        if depsync[libFile] ~= nil then
+            depsync[libFile] = nil
+            dirty = true
+        end
+    end
+
+    local toFetch = {}
+    for _, lib in ipairs(staleLibs) do
+        if depsync[lib.file] == lib.required then
+            print(("Lib %s is still %s (need %s) after a previous redownload — the repo may not carry it yet, skipping."):format(lib.name, lib.installed, lib.required))
+        else
+            table.insert(toFetch, lib)
+        end
+    end
+
+    if #toFetch == 0 then
+        if dirty then writeDepsync(depsync) end
+    else
+        local pending = #toFetch
+        local results = {}
+        local function onOneDone()
+            pending = pending - 1
+            if pending > 0 then return end
+            -- install OUTSIDE the download callbacks: when status 6 fires
+            -- the downloader can still hold the .new handle, which makes
+            -- os.rename fail under Wine/Windows (bit fastmap.lua on
+            -- 2026-07-16 — the bigger file lost the race, core.lua won it)
+            safeThread("thread:entry:depsync", function()
+                wait(500)
+                local installedCount = 0
+                for _, res in ipairs(results) do
+                    if res.valid then
+                        local okInstall, installErr = installStagedFile(res.staging, res.target)
+                        if okInstall then
+                            installedCount = installedCount + 1
+                            -- marker guards the served-version-still-old loop;
+                            -- cleared next launch once the pin is satisfied
+                            depsync[res.lib.file] = res.lib.required
+                        else
+                            -- deliberately NO marker: an install failure
+                            -- should retry next launch, not get stuck
+                            print(("Could not install the %s update (%s) — will retry next launch."):format(res.lib.name, tostring(installErr)))
+                        end
+                    else
+                        os.remove(res.staging)
+                        depsync[res.lib.file] = res.lib.required -- repo serves garbage; skip until the pin moves
+                        print(("Downloaded %s update failed validation (%s) — keeping the current version."):format(res.lib.name, res.why))
+                    end
+                end
+                writeDepsync(depsync)
+                if installedCount > 0 then
+                    print(("Updated %d outdated librar%s — reloading to apply."):format(installedCount, installedCount == 1 and "y" or "ies"))
+                    wait(500)
+                    thisScript():reload()
+                end
+            end)
+        end
+
+        for _, lib in ipairs(toFetch) do
+            local target = Paths.libraries .. lib.file:gsub("/", "\\")
+            local staging = target .. ".new"
+            os.remove(staging) -- clear a leftover from an earlier failed attempt
+            print(("Lib %s is outdated (%s < %s), downloading update..."):format(lib.name, lib.installed, lib.required))
+            downloadUrlToFile(Urls.libraries .. lib.file, staging, function(id, status)
+                if status ~= 6 then return end
+                local okFile, why = validateDownloadedFile(staging)
+                table.insert(results, {lib = lib, staging = staging, target = target, valid = okFile, why = why})
+                onOneDone()
+            end)
+        end
+    end
+end
+
+startupStage("version pins checked")
 
 script_dependencies(table.unpack(statusMessages.success))
 
@@ -491,7 +917,7 @@ chargeList = {Charges = {}}
 -- Config Tables
 Settings = {
     enableDebugMessages = new.bool(false),
-    checkForUpdatesAtStart = new.bool(false),
+    checkForUpdatesAtStart = new.bool(true),
     updateInProgress = new.bool(false),
     lastVersion = new.char[32](""),
     fetchBeta = new.bool(false),
@@ -788,8 +1214,8 @@ DefaultFastMap = deepCopyCdata(FastMap)
 DefaultKeybinds = deepCopyCdata(Keybinds)
 
 -- Clear and Load Configs
-clearConfigs()
-loadAllConfigs()
+core.clearConfigs()
+core.loadAllConfigs()
 
 chatMessageTemp = function(message, color, prefixColor)
     if isSampAvailable() then
@@ -1012,12 +1438,9 @@ factions = {
 
 for name, faction in pairs(factionData) do
     if faction.enabled[0] then
-        updateFaction(name, false)
+        captureM.updateFaction(name, false)
     end
 end
-
-gangZoneData = nil
-gangZonePoolPtr = nil
 currentGangZone = new.int(-1)
 radarTrace = nil
 centerPlayerOnMap = new.bool(false)
@@ -1026,11 +1449,10 @@ turfAltColor = ffi.new("uint32_t[1]", 0xAA3333AA)
 autoCapture = new.bool(false)
 usingSprunk = new.bool(false)
 currentRadio = new.int(0)
-factionChargeReporter = nil
-factionArrestReporter = nil
+-- factionChargeReporter/factionArrestReporter are now module-local in chat.lua
 
 timers = {
-	Vest = {timer = setDonorGuardTime(false), last = 0, sentTime = 0, timeOut = 5.0},
+	Vest = {timer = vestM.setDonorGuardTime(false), last = 0, sentTime = 0, timeOut = 5.0},
 	Accept = {timer = 0.5, last = 0},
 	Heal = {timer = 13.0, last = 0},
     Pot = {timer = 6.5, last = 0},
@@ -1200,15 +1622,8 @@ lockersDefaults = deepCopyCdata(lockers)
 
 elementDragged = new.bool(false)
 
-updateStatus = "up_to_date"
-currentContent = {
-    version = "N/A",
-    lastversion = "N/A",
-    updatedBy = "N/A",
-    date = string.format("%02d/%02d/%02d", os.date("%m"), os.date("%d"), os.date("%Y")),
-    time = string.format("%02d:%02d", os.date("%H"), os.date("%M")),
-    commitURL = "N/A"
-}
+-- update-check state (updateStatus/currentContent) is owned by core now;
+-- read it via core.getUpdateStatus()/core.getCurrentContent()
 
 updateStatusIcons = {
     up_to_date = function(showIcon) 
@@ -1268,7 +1683,7 @@ menu = {
         window = new.bool(false),
         conditions = menuDefaultConditions,
         pos = Windows.positions.Confirm,
-        size = imgui.ImVec2(282, 160),
+        size = imgui.ImVec2(282, 170),
         pivot = imgui.ImVec2(0.5, 0.5),
         update = new.bool(false),
         dragging = new.bool(true),
@@ -1449,15 +1864,15 @@ menu = {
 
 initFunctions = {
     function()
-        registerClientCommands()
+        commandsM.registerClientCommands()
         debugMessage("registerClientCommands initialized", true, true)
     end,
     function()
-        createFonts()
+        hudM.createFonts()
         debugMessage("Fonts initialized", true, true)
     end,
     function()
-        timers.Vest.timer = setDonorGuardTime(AutoVest.donor[0])
+        timers.Vest.timer = vestM.setDonorGuardTime(AutoVest.donor[0])
 
         local currentTime = os.clock()
         for name, timer in pairs(timers) do
@@ -1487,15 +1902,15 @@ initFunctions = {
         debugMessage("Weather/Time/Sun initialized", true, true)
     end,
     function()
-        setupLockerKeyFunctions()
+        keybindsM.setupLockerKeyFunctions()
         debugMessage("Locker Key Functions initialized", true, true)
     end,
     function()
-        checkAutoFetches()
+        core.checkAutoFetches()
         debugMessage("Auto Fetch finished", true, true)
     end,
     function()
-        downloadImageFiles()
+        core.downloadImageFiles()
         debugMessage("Checking Images finished", true, true)
     end,
     function()
@@ -1506,8 +1921,9 @@ initFunctions = {
         end
 
         if Settings.checkForUpdatesAtStart[0] then
-            updateCheck(function()
-                notification.Notification("Update", updateStatusIcons[updateStatus](false) or "Update", updateTypeStyles[updateStatus] or "error", 8.0)
+            core.updateCheck(function()
+                local status = core.getUpdateStatus()
+                notification.Notification("Update", updateStatusIcons[status](false) or "Update", updateTypeStyles[status] or "error", 8.0)
             end)
         end
         debugMessage("Update Checks Finished", true, true)
@@ -1567,8 +1983,11 @@ function setCharSpeed(ped, speed)
     setCharVelocity(ped, vx, vy, vz)
 end
 
-function main()
-    checkImageFiles()
+-- The real main loop. Assigned to the startup barrier instead of defining
+-- global main(): the bootstrap main() is already running when deferred
+-- (post-download) init happens, so it dispatches here once ready.
+startup.runMain = function()
+    core.checkImageFiles()
 
     if not isSampLoaded() or not isSampfuncsLoaded() then return end
 
@@ -1591,8 +2010,8 @@ function main()
         end
     end
     
-    registerAutobindCommands()
-    disableF1KeyAndDialog()
+    commandsM.registerAutobindCommands()
+    --disableF1KeyAndDialog()
     setupRadio()
 
     safeThread("thread:entry:3", function()
@@ -1615,12 +2034,8 @@ function main()
 
         debugMessage("Gamestate: " .. sampGetGamestate(), true, true)
 
-        gangZonePoolPtr = sampGetGangzonePoolPtr()
-        debugMessage(string.format("Gangzone Pool Pointer: 0x%X", gangZonePoolPtr), true, true)
-
-        if gangZonePoolPtr then
-            gangZoneData = ffi.cast('struct stGangzonePool*', gangZonePoolPtr)
-        end
+        local _, gzPoolPtr = captureM.refreshGangZonePool() -- primes capture's module-owned cache
+        debugMessage(string.format("Gangzone Pool Pointer: 0x%X", gzPoolPtr or 0), true, true)
 
         radarTrace = ffi.cast("struct tRadarTrace*", 0xBA86F0)
 
@@ -1642,15 +2057,15 @@ function main()
         copy(CurrentPlayerInfo.currentServerIP, ip, sizeof(CurrentPlayerInfo.currentServerIP))
         CurrentPlayerInfo.currentServerPort[0] = port
 
-        setMessageHandlers()
-        
+        chatM.setMessageHandlers()
+
         return
     end)
 
     local function mainTick()
         displayRadar(not FastMap.Enable[0])
 
-        local ok, result = safeCall("main:listenToFunctions", listenToFunctions)
+        local ok, result = safeCall("main:listenToFunctions", featuresM.listenToFunctions)
         if not ok then
             debugMessage("listenToFunctions error: " .. removeScriptPath(result), true, true)
         end
@@ -1687,7 +2102,7 @@ function onScriptTerminate(scr, quitGame)
         end)
 
         safeCall("terminate:commands", function()
-            for _, command in pairs(clientCommands) do
+            for _, command in pairs(commandsM.clientCommands) do
                 sampUnregisterChatCommand(command.cmd)
                 if command.alt then
                     for _, alt in ipairs(command.alt) do
@@ -1699,7 +2114,7 @@ function onScriptTerminate(scr, quitGame)
         end)
 
         safeCall("terminate:configs", function()
-            saveAllConfigs()
+            core.saveAllConfigs()
             print("Configs saved.")
         end)
 
@@ -1798,7 +2213,7 @@ function sampev.onShowDialog(id, style, title, button1, button2, text)
     end
 
     if title:find("Vehicle storage") and style == 2 then
-        local ok, newText = safeCall("dialog:VehicleStorage", DialogVehicleStorage, id, style, title, button1, button2, text)
+        local ok, newText = safeCall("dialog:VehicleStorage", featuresM.DialogVehicleStorage, id, style, title, button1, button2, text)
         if not ok then
             debugMessage(newText, false, true)
             goto skipDialog
@@ -1809,7 +2224,7 @@ function sampev.onShowDialog(id, style, title, button1, button2, text)
         end
     end
     
-    local okBM, handledBM = safeCall("dialog:BlackMarket", handleLockerDialog, id, title, lockers.BlackMarket, {
+    local okBM, handledBM = safeCall("dialog:BlackMarket", lockersM.handleLockerDialog, id, title, lockers.BlackMarket, {
         mainWords = {{"Black Market"}}
     })
     if not okBM then
@@ -1820,7 +2235,7 @@ function sampev.onShowDialog(id, style, title, button1, button2, text)
         return handledBM
     end
 
-    local okFL, handledFL = safeCall("dialog:FactionLocker", handleLockerDialog, id, title, lockers.FactionLocker, {
+    local okFL, handledFL = safeCall("dialog:FactionLocker", lockersM.handleLockerDialog, id, title, lockers.FactionLocker, {
         mainWords = {{"LSPD", "FBI", "ARES"}, {"Equipment", "Weapons"}},
         intermediateWords = {{"LSPD", "FBI", "ARES"}, {"Menu"}},
         intermediateMenuIndex = 1
@@ -1837,7 +2252,7 @@ function sampev.onShowDialog(id, style, title, button1, button2, text)
 end
 
 function sampev.onSendDialogResponse(dialogId, button, listboxId, input)
-    if handleLocalDialogResponse(dialogId, button, listboxId, input) then
+    if featuresM.handleLocalDialogResponse(dialogId, button, listboxId, input) then
         return false -- response to one of our shimmed local dialogs; keep it off the wire
     end
 
@@ -1878,9 +2293,9 @@ function sampev.onDisplayGameText(style, time, text)
 end
 
 function sampev.onSendClientJoin()
-    resetAccepterAndBodyguard()
+    vestM.resetAccepterAndBodyguard()
 
-    clearWantedList()
+    wantedM.clearWantedList()
 
     CurrentPlayerInfo.welcomeMessage[0] = false
     backup.enable[0] = false
@@ -2067,14 +2482,14 @@ local function d3dPresentTick()
         goto skipOnD3DPresent
     end
 
-    local ok, result = safeCall("d3d:drawElements", drawElements)
+    local ok, result = safeCall("d3d:drawElements", hudM.drawElements)
     if not ok then
         debugMessage(string.format("onD3DPresent drawElements error: %s", removeScriptPath(result)), true, true)
         goto skipOnD3DPresent
     end
 
     if menu.Settings.window[0] then
-        local ok, result = safeCall("d3d:dragElements", dragElements)
+        local ok, result = safeCall("d3d:dragElements", hudM.dragElements)
         if not ok then
             debugMessage(string.format("onD3DPresent dragElements error: %s", removeScriptPath(result)), true, true)
             goto skipOnD3DPresent
@@ -2135,14 +2550,8 @@ local function windowMessageTick(msg, wparam, lparam)
         timers.Pause.last = os.clock()
     end
 
-    --[[if msg == wm.WM_KEYFIRST then
-        print(vk.id_to_name(wparam) or wparam)
-        local repeatCount, scanCode, extended, altDown, wasDown, released = decodeKeyLParam(lparam)
-        print(repeatCount, scanCode, extended, altDown, wasDown, released)
-    end]]
-
     if wparam == VK_ESCAPE and msg ~= wm.WM_CHAR then
-        local repeatCount, scanCode, extended, altDown, wasDown, released = decodeKeyLParam(lparam)
+        local repeatCount, scanCode, extended, altDown, wasDown, released = keybindsM.decodeKeyLParam(lparam)
         if scanCode == 1 then
             local anyMenuOpen = false
             for key, state in pairs(menuData.states) do
@@ -2374,7 +2783,6 @@ imgui.OnInitialize(function()
 
     local defaultFont = Files.trebucbd
     assert(doesFileExist(defaultFont), string.format('[%s] Font "%s" doesn\'t exist!', shortName:upper(), defaultFont))
-
     if doesFileExist(Files.samsungSans) then
         debugMessage("Font Samsung Sans found, using it as default font.", true, true)
         defaultFont = Files.samsungSans
@@ -2460,7 +2868,6 @@ skinSelectedWidth = new.float(menu.Skins.size.x - 43)
 skinReturnIcon = getImGuiFontIcon("ARROW_LEFT")
 skinReturnButtonSize = imgui.ImVec2(20, 20)
 
-NewNames = {}
 NameBuffer = new.char[128]("Name")
 NameItemSpacing = imgui.ImVec2(4, 4)
 NameLinkIcon = getImGuiFontIcon("LINK")
@@ -2610,8 +3017,8 @@ customMapData = {
     }
 }
 
-fastmapIconSizesUpdate("FastMap")
-fastmapIconSizesUpdate("MiniMap")
+fastmap.fastmapIconSizesUpdate("FastMap")
+fastmap.fastmapIconSizesUpdate("MiniMap")
 
 ignoreMapIcons = {
     {x = 1099.5510253906, y = 1601.4969482422},
@@ -2630,9 +3037,6 @@ lastMouseX = new.float(0)
 lastMouseY = new.float(0)
 baseSize = new.int(256)
 fastmapOceanOffsets = imgui.ImVec4(0.5833333333333334, 0.9166666666666666, 0.6666666666666666, 1.0)
-
-currentMapRotationEnabled = false
-currentMapRotationCenterX, currentMapRotationCenterY = nil, nil
 
 atmBtnSize = imgui.ImVec2(90, 34)
 atmBtnSpacing = new.float(15)
@@ -2695,7 +3099,12 @@ sideMenuButtons = {
                 "Let's roll!",
                 "Time to chill!",
                 "Going green!",
-                "Light it up!"
+                "Light it up!",
+                "Going to the bakers!",
+                "Keep it lit!",
+                "Stay lifted!",
+                "Elevate your mind!",
+                "Inhale the good vibes!"
             })
             notification.Notification(scriptName:upperFirst(), randomMessage, "success", math.random(5, 10))
         end
@@ -2711,7 +3120,7 @@ sideMenuButtons = {
         textColor = Windows.colors.text,
         font = "medium",
         action = function()
-            saveAllConfigs()
+            core.saveAllConfigs()
             notification.Notification(scriptName:upperFirst(), "All configurations saved successfully!", "success", 8.0)
         end
     },
@@ -2726,8 +3135,8 @@ sideMenuButtons = {
         textColor = Windows.colors.text,
         font = "medium",
         action = function()
-            clearConfigs()
-            loadAllConfigs()
+            core.clearConfigs()
+            core.loadAllConfigs()
             notification.Notification(scriptName:upperFirst(), "All configurations reloaded successfully!", "success", 8.0)
         end
     },
@@ -2742,18 +3151,18 @@ sideMenuButtons = {
         textColor = Windows.colors.text,
         font = "medium",
         action = function()
-            resetAllConfigs()
+            core.resetAllConfigs()
 
-            createFonts()
+            hudM.createFonts()
 
-            resetLockerKeyFunctions()
-            setupLockerKeyFunctions()
+            keybindsM.resetLockerKeyFunctions()
+            keybindsM.setupLockerKeyFunctions()
 
             vehicles.initialFetch[0] = false
             vehicles.populating[0] = true
             sampSendChat("/vst")
 
-            checkAutoFetches()
+            core.checkAutoFetches()
 
             notification.Notification(scriptName:upperFirst(), "All configurations reset successfully!", "success", 8.0)
         end
@@ -2761,7 +3170,7 @@ sideMenuButtons = {
     {
         name = "Update",
         id = 5,
-        icon = function() return updateStatusIcons[updateStatus](true) or "Update" end,
+        icon = function() return updateStatusIcons[core.getUpdateStatus()](true) or "Update" end,
         tooltip = 'Update Menu',
         color = updateButtonColor(),
         hoveredColor = Windows.colors.hovered,
@@ -2788,56 +3197,56 @@ topMenuButtons = {
         id = 1,
         icon = getImGuiFontIcon("COGS") .. " Autobind",
         tooltip = "Open Autobind",
-        render = function() renderAutoBind() end,
+        render = function() menusM.renderAutoBind() end,
         padding = topMenuButtonsPadding
     },
     {
         id = 2,
         icon = getImGuiFontIcon("SHIELD_ALT") .. " Bodyguard",
         tooltip = "Open Bodyguard",
-        render = function() renderGuard() end,
+        render = function() menusM.renderGuard() end,
         padding = topMenuButtonsPadding
     },
     {
         id = 3,
         icon = getImGuiFontIcon("SHOPPING_CART") .. " Lockers",
         tooltip = "Open Lockers",
-        render = function() renderLockers() end,
+        render = function() lockersM.renderLockers() end,
         padding = topMenuButtonsPadding
     },
     {
         id = 4,
         icon = getImGuiFontIcon("KEYBOARD") .. " Keybinds",
         tooltip = "Open Keybinds",
-        render = function() renderKeybinds() end,
+        render = function() keybindsM.renderKeybinds() end,
         padding = topMenuButtonsPadding
     },
     {
         id = 5,
         icon = function(mode) return mode == "Faction" and getImGuiFontIcon("USER_SHIELD") .. " Factions" or getImGuiFontIcon("USER_COG") .. " Families" end,
         tooltip = function(mode) return "Open " .. (mode == "Faction" and "Factions" or "Families") end,
-        render = function(mode) renderGroups(mode) end,
+        render = function(mode) menusM.renderGroups(mode) end,
         padding = topMenuButtonsPadding
     },
     {
         id = 6,
         icon = getImGuiFontIcon("STAR") .. " Wanted",
         tooltip = "Open Wanted",
-        render = function() renderWanted() end,
+        render = function() wantedM.renderWanted() end,
         padding = topMenuButtonsPadding
     },
     {
         id = 7,
         icon = getImGuiFontIcon("CAR") .. " VStorage",
         tooltip = "Open Vehicle Storage",
-        render = function() renderVehicleStorage() end,
+        render = function() menusM.renderVehicleStorage() end,
         padding = topMenuButtonsPadding
     },
     {
         id = 8,
         icon = getImGuiFontIcon("MAP") .. " Fast Map",
         tooltip = "Open Fast Map",
-        render = function() renderFastMapSettings() end,
+        render = function() menusM.renderFastMapSettings() end,
         padding = topMenuButtonsPadding
     },
 }
@@ -2849,16 +3258,16 @@ chargeData = {
 }
 
 local renderFunctions = {
-    Settings = {renderMenu = renderMainSettings, parameters = {}},
-    Confirm = {renderMenu = renderConfirm, parameters = {}},
-    Charges = {renderMenu = renderChargeMenu, parameters = {}},
-    Names = {renderMenu = renderNames, parameters = {}},
-    Skins = {renderMenu = renderSkins, parameters = {}},
-    ATM = {renderMenu = renderATM, parameters = {}},
-    VehicleStorage = {renderMenu = renderVStorageMenu, parameters = {}},
-    Wanted = {renderMenu = renderWantedMenu, parameters = {}},
-    FastMap = {renderMenu = renderMap, parameters = {"FastMap"}},
-    MiniMap = {renderMenu = renderMap, parameters = {"MiniMap"}}
+    Settings = {renderMenu = menusM.renderMainSettings, parameters = {}},
+    Confirm = {renderMenu = menusM.renderConfirm, parameters = {}},
+    Charges = {renderMenu = menusM.renderChargeMenu, parameters = {}},
+    Names = {renderMenu = menusM.renderNames, parameters = {}},
+    Skins = {renderMenu = menusM.renderSkins, parameters = {}},
+    ATM = {renderMenu = menusM.renderATM, parameters = {}},
+    VehicleStorage = {renderMenu = menusM.renderVStorageMenu, parameters = {}},
+    Wanted = {renderMenu = wantedM.renderWantedMenu, parameters = {}},
+    FastMap = {renderMenu = fastmap.renderMap, parameters = {"FastMap"}},
+    MiniMap = {renderMenu = fastmap.renderMap, parameters = {"MiniMap"}}
 }
 
 -- render labels precomputed: the dispatcher runs per window per frame and
@@ -2969,8 +3378,8 @@ function(self)
                 end
 
                 if key == "FastMap" then
-                    fastmapIconSizesUpdate("FastMap")
-                    refreshGangZonePool()
+                    fastmap.fastmapIconSizesUpdate("FastMap")
+                    captureM.refreshGangZonePool()
                 end
             end
 
@@ -3068,7 +3477,7 @@ function(self)
                     local textLines = {}
                     if Wanted.List and #Wanted.List > 0 then
                         for i, entry in ipairs(Wanted.List) do
-                            table.insert(textLines, formatWantedString(entry, Wanted.Ping[0], Wanted.Stars[0]))
+                            table.insert(textLines, wantedM.formatWantedString(entry, Wanted.Ping[0], Wanted.Stars[0]))
                         end
                     else
                         textLines[1] = "No current wanted suspects."
@@ -3132,6 +3541,9 @@ end).HideCursor = true
 -- Every sampev handler (entry + modules) is now assigned; wrap them all so
 -- a handler error is captured/reported instead of killing the script.
 errors.wrapSampEvents()
+
+startupStage("initialization complete — ready")
+startup.ready = true
 
 end) -- End of checkAndDownloadDependencies
 

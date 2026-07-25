@@ -2,15 +2,30 @@
     autobind.fastmap — FastMap/MiniMap subsystem split out of autobind.lua.
     Loaded with require() into the same Lua state as the main script.
 
-    Everything here is defined as a global (transitional) so the entry
-    script's render wiring (renderFunctions / imgui.OnFrame) keeps working.
-    Shared map state (customMapData, FastMap, baseSize, menu, imguiTextures,
-    ...) still lives in autobind.lua as globals and is read at call time.
+    De-globalized: every function here is module-local; the entry reaches
+    the public surface through the returned M table (renderMap,
+    fastmapIconSizesUpdate). Shared map state (customMapData, FastMap,
+    baseSize, menu, imguiTextures, ...) still lives in autobind.lua as
+    globals and is read at call time.
 ]]
 
 local ffi = require('ffi')
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.2.5' }
+
+-- autobind.capture loads after this module in the entry sequence, so it
+-- can't be top-required here; resolved on first use (a cache hit — the
+-- gangzone overlay only draws long after all modules are loaded)
+local captureM
+local function capture()
+    captureM = captureM or require('autobind.capture')
+    return captureM
+end
+
+-- MiniMap rotate-with-camera state, set per frame by renderMap and read by
+-- the coordinate/render helpers below. Module-owned; not visible outside.
+local currentMapRotationEnabled = false
+local currentMapRotationCenterX, currentMapRotationCenterY = nil, nil
 
 ffi.cdef[[
     typedef int int32_t;
@@ -101,33 +116,39 @@ ffi.cdef[[
 ]]
 
 local markersBase = ffi.cast("struct st3dMarker*", 0xC7DD58)
-function get3dMarker(index) 
+local function get3dMarker(index) 
     if index >= 0 and index < 32 then 
         return markersBase[index] 
     end 
 end
 
 local checkpointsBase = ffi.cast("struct stCheckpoint*", 0xC7F158)
-function getCheckpoint(index) 
+local function getCheckpoint(index) 
     if index >= 0 and index < 32 then 
         return checkpointsBase[index]
     end 
 end
 
 local ICONS_ATLAS = {
-    atlas_sizes = { { 4094, 68 } },
+    -- 4096x128, not the original 4094x68: both dims must be power-of-two or
+    -- D3D9 decompresses+rescales the mipmapped texture at load (that rescale
+    -- cost 73ms create at 4096x68 vs ~4ms for the POT maps). sa_map_icons
+    -- .dds and its .png fallback are both padded to 4096x128 (icons stay at
+    -- top-left, x<=4091, y<=65). UVs are x/W, y/H, so these must equal the
+    -- loaded texture's dimensions for either file.
+    atlas_sizes = { { 4096, 128 } },
     cell_size = { 64, 64 },
     padding = 2,
     first_id = 2,
 }
 
-function fastmapIconSizesUpdate(mapName)
+local function fastmapIconSizesUpdate(mapName)
     for key, value in pairs(customMapData[mapName].sizes) do
         value[0] = FastMap.IconSizes[key][0] * (customMapData[mapName].zoom[0] * FastMap.IconScale[0])
     end
 end
 
-function ImRotate(vec, cos_a, sin_a)
+local function ImRotate(vec, cos_a, sin_a)
     return imgui.ImVec2(
         vec.x * cos_a - vec.y * sin_a,
         vec.x * sin_a + vec.y * cos_a
@@ -144,7 +165,7 @@ local scratch_cam   = ffi.new("float[3]")
 local scratch_point = ffi.new("float[3]")
 local scratch_src   = ffi.new("float[3]")
 
-function getPointAtAndCamera(range)
+local function getPointAtAndCamera(range)
     -- The CCamera routine (0x514970) reads live camera state and faults if
     -- called before the player/world exists (connect or spawn screen).
     if not doesCharExist(PLAYER_PED) then
@@ -161,7 +182,7 @@ function getPointAtAndCamera(range)
            scratch_cam[0],   scratch_cam[1],   scratch_cam[2]
 end
 
-function getGameRadarOrientation()
+local function getGameRadarOrientation()
     if not doesCharExist(PLAYER_PED) then
         return 0 -- no rotation offset until the player has spawned
     end
@@ -176,7 +197,7 @@ function getGameRadarOrientation()
     return rad
 end
   
-function convertGameToImGuiMapCoords(gameX, gameY, zoom)
+local function convertGameToImGuiMapCoords(gameX, gameY, zoom)
     local tileGridSize = baseSize[0] * 12 * zoom
     local margin = tileGridSize * (mapOuterMarginSizeInTiles / 12)
     
@@ -189,7 +210,7 @@ function convertGameToImGuiMapCoords(gameX, gameY, zoom)
     return mapX, mapY
 end
 
-function convertGameCoordsToImGuiMapCoords(gameX, gameY, centerX, centerY, zoom)
+local function convertGameCoordsToImGuiMapCoords(gameX, gameY, centerX, centerY, zoom)
     local mapX, mapY = convertGameToImGuiMapCoords(gameX, gameY, zoom)
 
     local cx, cy = centerX, centerY
@@ -214,7 +235,7 @@ function convertGameCoordsToImGuiMapCoords(gameX, gameY, centerX, centerY, zoom)
     return mapX, mapY
 end
 
-function convertImGuiMapCoordsToGameCoords(x, y, scrollX, scrollY, windowPos, zoom)
+local function convertImGuiMapCoordsToGameCoords(x, y, scrollX, scrollY, windowPos, zoom)
     local mapX = x + scrollX - windowPos.x
     local mapY = y + scrollY - windowPos.y
 
@@ -232,7 +253,7 @@ function convertImGuiMapCoordsToGameCoords(x, y, scrollX, scrollY, windowPos, zo
     return gameX, gameY
 end
 
-function calculateEdgeOfScreen(windowPos, half, screenX, screenY)
+local function calculateEdgeOfScreen(windowPos, half, screenX, screenY)
     local winLeft = windowPos.x
     local winTop = windowPos.y
     local winRight = winLeft + imgui.GetWindowWidth()
@@ -277,7 +298,7 @@ function calculateEdgeOfScreen(windowPos, half, screenX, screenY)
     return screenX, screenY
 end
 
-function fastmapZoomAndDrag(name)
+local function fastmapZoomAndDrag(name)
     if name == "MiniMap" then return end
 
     local mapData = customMapData[name]
@@ -371,7 +392,7 @@ function fastmapZoomAndDrag(name)
     end    
 end
 
-centerToMapPosition = function(mapX, mapY, name)
+local centerToMapPosition = function(mapX, mapY, name)
     local winSize = imgui.GetWindowSize()
             
     local scrollX = mapX - (winSize.x / 2)
@@ -386,7 +407,7 @@ centerToMapPosition = function(mapX, mapY, name)
     imgui.SetScrollY(scrollY)
 end
 
-function fastmapCenterOnPlayer(mapX, mapY, name)
+local function fastmapCenterOnPlayer(mapX, mapY, name)
     if name == "FastMap" and not centerPlayerOnMap[0] then
         centerToMapPosition(mapX, mapY, name)
         centerPlayerOnMap[0] = true
@@ -395,7 +416,7 @@ function fastmapCenterOnPlayer(mapX, mapY, name)
     end
 end
 
-function setWayPointOnMap(scrollX, scrollY, windowPos, name)
+local function setWayPointOnMap(scrollX, scrollY, windowPos, name)
     if name == "MiniMap" then return end
     local mapData = customMapData[name]
     if imgui.IsMouseClicked(1, false) then
@@ -411,7 +432,7 @@ function setWayPointOnMap(scrollX, scrollY, windowPos, name)
     end
 end
 
-function fastmapRenderMap(drawList, scrollX, scrollY, windowPos, name)
+local function fastmapRenderMap(drawList, scrollX, scrollY, windowPos, name)
     if getActiveInterior() ~= 0 and name == "MiniMap" then
         return
     end
@@ -511,6 +532,15 @@ function fastmapRenderMap(drawList, scrollX, scrollY, windowPos, name)
         end
     end
     do
+        -- Draw tiles through the DRAWLIST, not imgui.Image widgets: this is
+        -- the non-rotated path (FastMap + FixedNorth MiniMap), and it used
+        -- to submit up to 144 full widgets per frame. ImGui 1.92 made
+        -- per-item overhead much higher and its item layout snaps tile
+        -- positions per frame (the "map jitter" after the 1.72→1.92 mimgui
+        -- upgrade). AddImage draws at exact float screen coords — same math
+        -- the rotated AddImageQuad branch above already uses — so it's both
+        -- cheaper and stable. Scroll extent still comes from the Dummy in
+        -- renderMap, so dropping the widgets doesn't shrink the region.
         local winSize = imgui.GetWindowSize()
         local rx_min = math.max(0, math.floor((scrollX - cp0.x) / tSize))
         local ry_min = math.max(0, math.floor((scrollY - cp0.y) / tSize))
@@ -518,7 +548,10 @@ function fastmapRenderMap(drawList, scrollX, scrollY, windowPos, name)
         local ry_max = math.min(totalTiles - 1, math.floor((scrollY + winSize.y - cp0.y) / tSize))
         for ry = ry_min, ry_max do
             for rx = rx_min, rx_max do
-                imgui.SetCursorPos(imgui.ImVec2(cp0.x + rx * tSize, cp0.y + ry * tSize))
+                local sx0 = (cp0.x + rx * tSize) - scrollX + windowPos.x
+                local sy0 = (cp0.y + ry * tSize) - scrollY + windowPos.y
+                local pmin = imgui.ImVec2(sx0, sy0)
+                local pmax = imgui.ImVec2(sx0 + tSize, sy0 + tSize)
                 if rx >= M and rx < M + 12 and ry >= M and ry < M + 12 then
                     local c = rx - M
                     local r = ry - M
@@ -526,16 +559,16 @@ function fastmapRenderMap(drawList, scrollX, scrollY, windowPos, name)
                     local v0 = (r * baseSize[0]) / atlas_h
                     local u1 = ((c + 1) * baseSize[0]) / atlas_w
                     local v1 = ((r + 1) * baseSize[0]) / atlas_h
-                    imgui.Image(
+                    drawList:AddImage(
                         texture,
-                        imgui.ImVec2(tSize, tSize),
+                        pmin, pmax,
                         imgui.ImVec2(u0, v0),
                         imgui.ImVec2(u1, v1)
                     )
                 else
-                    imgui.Image(
+                    drawList:AddImage(
                         texture,
-                        imgui.ImVec2(tSize, tSize),
+                        pmin, pmax,
                         imgui.ImVec2(fastmapOceanOffsets.x, fastmapOceanOffsets.y),
                         imgui.ImVec2(fastmapOceanOffsets.z, fastmapOceanOffsets.w)
                     )
@@ -545,25 +578,28 @@ function fastmapRenderMap(drawList, scrollX, scrollY, windowPos, name)
     end
 end
 
-function fastmapGangzones(drawList, scrollX, scrollY, windowPos, name)
+-- scratch color reused across every zone every frame (was a fresh table
+-- per zone per frame — with a full pool that's up to 1024 allocations)
+local gzScratchColor = {r = 0, g = 0, b = 0, a = 0.6}
+
+local function fastmapGangzones(drawList, scrollX, scrollY, windowPos, name)
     local mapData = customMapData[name]
-    refreshGangZonePool()
+    local gangZoneData = capture().refreshGangZonePool()
     if gangZoneData then
         local currentTime = os.clock()
         local flashFactor = (math.sin(currentTime * math.pi * 2) + 1) / 2
-      
+
         for i = 0, 1023 do
             if gangZoneData.iIsListed[i] ~= 0 and gangZoneData.pGangzone[i] ~= nil then
                 local pos = gangZoneData.pGangzone[i].fPosition
                 local mainColor = colors.convertColor(gangZoneData.pGangzone[i].dwColor, true, true)
                 local altColor = colors.convertColor(gangZoneData.pGangzone[i].dwAltColor or gangZoneData.pGangzone[i].dwColor, true, true)
-            
-                local currentColor = {
-                    r = mainColor.r + (altColor.r - mainColor.r) * flashFactor,
-                    g = mainColor.g + (altColor.g - mainColor.g) * flashFactor,
-                    b = mainColor.b + (altColor.b - mainColor.b) * flashFactor,
-                    a = mainColor.a or 0.6
-                }
+
+                local currentColor = gzScratchColor
+                currentColor.r = mainColor.r + (altColor.r - mainColor.r) * flashFactor
+                currentColor.g = mainColor.g + (altColor.g - mainColor.g) * flashFactor
+                currentColor.b = mainColor.b + (altColor.b - mainColor.b) * flashFactor
+                currentColor.a = mainColor.a or 0.6
             
                 local minX, maxX = math.min(pos[0], pos[2]), math.max(pos[0], pos[2])
                 local minY, maxY = math.min(pos[1], pos[3]), math.max(pos[1], pos[3])
@@ -611,7 +647,7 @@ function fastmapGangzones(drawList, scrollX, scrollY, windowPos, name)
     end
 end
 
-function fastmapIcons(drawList, scrollX, scrollY, windowPos, name)
+local function fastmapIcons(drawList, scrollX, scrollY, windowPos, name)
     local mapData = customMapData[name]
     local borderSize = menu[name].borderSize[0]
     local size = mapData.sizes.Icon[0]
@@ -690,7 +726,7 @@ function fastmapIcons(drawList, scrollX, scrollY, windowPos, name)
     end
 end
 
-renderCheckpoint = function(drawList, scrollX, scrollY, windowPos, name, cpX, cpY, cpZ, cpType, cpColor)
+local renderCheckpoint = function(drawList, scrollX, scrollY, windowPos, name, cpX, cpY, cpZ, cpType, cpColor)
     local mapData = customMapData[name]
     local size = mapData.sizes.Checkpoint[0]
     local borderSize = mapData.borderSizes.Checkpoint[0]
@@ -736,7 +772,7 @@ renderCheckpoint = function(drawList, scrollX, scrollY, windowPos, name, cpX, cp
     end
 end
 
-renderVehicle = function(drawList, scrollX, scrollY, windowPos, name, vX, vY, vZ)
+local renderVehicle = function(drawList, scrollX, scrollY, windowPos, name, vX, vY, vZ)
     local mapData = customMapData[name]
     local size = mapData.sizes.Vehicle[0]
     local borderSize = mapData.borderSizes.Vehicle[0]
@@ -784,7 +820,9 @@ renderVehicle = function(drawList, scrollX, scrollY, windowPos, name, vX, vY, vZ
     end
 end
 
-renderPlayer = function(drawList, scrollX, scrollY, windowPos, name, pX, pY, pZ, color)
+local showAllPlayers = false
+
+local renderPlayer = function(drawList, scrollX, scrollY, windowPos, name, pX, pY, pZ, color)
     local mapData = customMapData[name]
     local size = mapData.sizes.Player[0]
     local borderSize = mapData.borderSizes.Player[0]
@@ -795,7 +833,9 @@ renderPlayer = function(drawList, scrollX, scrollY, windowPos, name, pX, pY, pZ,
     playerScreenX, playerScreenY = calculateEdgeOfScreen(windowPos, half, playerScreenX, playerScreenY)
     if playerScreenX == nil or playerScreenY == nil then return end
     local playerColor = colors.convertColor(color, true, true)
-    playerColor.a = 0.8
+    if showAllPlayers then -- only if its true
+        playerColor.a = 0.8
+    end
     if playerColor.a > 0 then
         local _, _, playerZ = getCharCoordinates(PLAYER_PED)
         local dz = pZ - playerZ
@@ -836,7 +876,7 @@ renderPlayer = function(drawList, scrollX, scrollY, windowPos, name, pX, pY, pZ,
     end
 end
 
-function fastmapCheckpoints(drawList, scrollX, scrollY, windowPos, name)
+local function fastmapCheckpoints(drawList, scrollX, scrollY, windowPos, name)
     for i = 0, 31 do
         local markerData = get3dMarker(i)
         local checkpointData = getCheckpoint(i)
@@ -854,7 +894,7 @@ function fastmapCheckpoints(drawList, scrollX, scrollY, windowPos, name)
     end
 end
 
-function fastmapVehicles(drawList, scrollX, scrollY, windowPos, name)
+local function fastmapVehicles(drawList, scrollX, scrollY, windowPos, name)
     for _, vehicle in ipairs(getAllVehicles()) do
         if getDriverOfCar(vehicle) == -1 and doesVehicleExist(vehicle) then
             local vX, vY, vZ = getCarCoordinates(vehicle)
@@ -863,7 +903,7 @@ function fastmapVehicles(drawList, scrollX, scrollY, windowPos, name)
     end
 end
 
-function fastmapPlayers(drawList, scrollX, scrollY, windowPos, name)
+local function fastmapPlayers(drawList, scrollX, scrollY, windowPos, name)
     local capturedIds = {}
     for _, data in ipairs(getVisiblePlayers(-1, "all")) do
         renderPlayer(drawList, scrollX, scrollY, windowPos, name, data.pos.x, data.pos.y, data.pos.z, data.playerColor)
@@ -874,23 +914,27 @@ function fastmapPlayers(drawList, scrollX, scrollY, windowPos, name)
         if capturedIds[id] or not data.active then
             goto continue
         end
-        local playerColor = sampGetPlayerColor(id)
+        local playerColor = safeGetPlayerColor(id)
         renderPlayer(drawList, scrollX, scrollY, windowPos, name, data.x, data.y, data.z, playerColor)
         ::continue::
     end
 end
 
-function fastmapCompass(drawList, scrollX, scrollY, windowPos, name)
+-- static compass anchor points: hoisted out of fastmapCompass, which used
+-- to rebuild this table (and 4 sub-tables) every frame per map window
+local compassPoints = {
+    {x = 0.0, y = 999999.0, label = 'N'},
+    {x = 999999.0, y = 0.0, label = 'E'},
+    {x = -999999.0, y = 0.0, label = 'W'},
+    {x = 0.0, y = -999999.0, label = 'S'}
+}
+
+local function fastmapCompass(drawList, scrollX, scrollY, windowPos, name)
     local mapData = customMapData[name]
     local size = mapData.sizes.Compass[0]
     local borderSize = mapData.borderSizes.Compass[0]
     local half = size * 0.8
-    local compass = {
-        {x = 0.0, y = 999999.0, label = 'N'},
-        {x = 999999.0, y = 0.0, label = 'E'},
-        {x = -999999.0, y = 0.0, label = 'W'},
-        {x = 0.0, y = -999999.0, label = 'S'}
-    }
+    local compass = compassPoints
     for i = 1, #compass do
         local c = compass[i]
         local mapX, mapY = convertGameCoordsToImGuiMapCoords(c.x, c.y, nil, nil, mapData.zoom[0])
@@ -908,7 +952,7 @@ function fastmapCompass(drawList, scrollX, scrollY, windowPos, name)
     end
 end
 
-function fastmapMainPlayer(drawList, mapX, mapY, scrollX, scrollY, windowPos, name)
+local function fastmapMainPlayer(drawList, mapX, mapY, scrollX, scrollY, windowPos, name)
     local mapData = customMapData[name]
     local borderSize = mapData.borderSizes.MainPlayer[0]
     local size = mapData.sizes.MainPlayer[0]
@@ -952,7 +996,7 @@ function fastmapMainPlayer(drawList, mapX, mapY, scrollX, scrollY, windowPos, na
     )
 end
 
-function renderMap(name)
+local function renderMap(name)
     local mapData = customMapData[name]
     imgui.SetCursorPos(imgui.ImVec2(0, 0))
     imgui.PushStyleVarVec2(imgui.StyleVar.ItemSpacing, windowSpacing)
@@ -1006,10 +1050,9 @@ function renderMap(name)
     imgui.PopStyleVar()
 end
 
--- Only the entry-facing wiring points are mirrored here (the entry's
--- renderFunctions table and load-time icon-size calls). Everything else in
--- this file is an internal helper that will become module-local in the
--- de-globalization pass rather than part of the public API.
+-- Public surface: only the entry-facing wiring points (the entry's
+-- renderFunctions table and the icon-size calls). Everything else in this
+-- file is a module-local helper.
 M.ICONS_ATLAS = ICONS_ATLAS
 M.fastmapIconSizesUpdate = fastmapIconSizesUpdate
 M.renderMap = renderMap

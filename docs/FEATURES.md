@@ -115,12 +115,33 @@ with a favourite-station shortcut; Horizon radio/login music can be muted.
 
 ## Updater & dependency bootstrap (core.lua, entry)
 
-On first run the entry downloads any missing libraries/resources from the
-GitLab branch and reloads. `updateCheck` compares `update.json` against the
-running version (beta channel honoured via `fetchBeta`), and `updateScript`
-downloads, swaps, and validates the new entry file before prompting
-`/ab reload`. Skin/name allowlists and map/skin images auto-fetch the same
-way.
+On first run — or whenever a dependency file is missing, zero-byte, or
+corrupt — the entry downloads it from the GitLab branch, validates it
+(non-empty, not an error page, Lua must parse), and finishes initializing
+**in the same launch** (no reload; b28 startup barrier — see
+STARTUP.md). `updateCheck` picks the update channel from both branch
+manifests (Beta toggle honoured via `fetchBeta`, auto-returns to main when
+main catches up), and `updateScript` upgrades the WHOLE release as one
+validated set — new entry plus every module/lib in the release manifest —
+before prompting `/ab reload`. Bundled akacross libs and the core/fastmap
+modules carry version pins and self-heal on existing installs. Skin/name
+allowlists auto-fetch; map/skin textures download as DDS (near-zero decode
+cost) with PNG fallback and load asynchronously off-thread.
+
+## Error tracking (errors.lua)
+
+Every event handler, thread, and render call runs wrapped: an error is
+captured with a traceback to `logs/autobind/errors-*.log` instead of
+killing the script, deduplicated per session, and (optionally, once a DSN
+is set in `config/autobind/errors.json`) reported to a Sentry-compatible
+endpoint. Hard crashes are detected from moonloader.log on the next start.
+`/ab errors` shows stats; `/ab errors test` sends a test event.
+
+## Performance overlay (`/ab perf`)
+
+Live frame cost of the UI: total ms/frame, allocation KB/frame, FPS, and
+per-window render cost — the measuring tool behind the b21–b23 UI
+optimization pass (300–400 → 700–800 fps minimap-only).
 
 ## Reconnect tools (features.lua, commands.lua)
 

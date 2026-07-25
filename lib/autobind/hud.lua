@@ -2,18 +2,19 @@
     autobind.hud — screen text elements (fonts, draw, drag) split out of
     autobind.lua. Loaded with require() into the same Lua state.
 
-    Owns the element definitions (module-local closures over shared feature
-    state) and the myFonts/dragState/flagValues globals. The entry's
-    onD3DPresent calls drawElements/dragElements; settings code calls
-    createFonts/createFont. elementDragged stays in the entry (it needs
-    imgui's `new`, which doesn't exist at module load time).
+    De-globalized: element definitions and myFonts/dragState/flagValues are
+    module-local. Consumers use the returned M table — the entry's
+    onD3DPresent calls hudM.drawElements/hudM.dragElements, settings code
+    calls hudM.createFonts, and ui/widgets calls hudM.createFont.
+    elementDragged stays in the entry (it needs imgui's `new`, which doesn't
+    exist at module load time).
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.2.1' }
 
-myFonts = {}
-dragState = {}
-flagValues = {
+local myFonts = {}
+local dragState = {}
+local flagValues = {
     BOLD = 0x1, 
     ITALICS = 0x2,
     BORDER = 0x4, 
@@ -86,9 +87,14 @@ local elements = {
         textFunc = function()
             local okId, playerId = sampGetPlayerIdByCharHandle(ped)
             if not okId then return "" end
-            local playerColor = colors.changeAlpha(sampGetPlayerColor(playerId), 0)
+
+            -- We are getting the local peds color not another players color should be safe
+            local playerColor = colors.stripAlpha(sampGetPlayerColor(playerId))
             local badges = factions.badges[playerColor] or extraBadges[playerColor]
-            return badges and string.format("{%06x}%s", playerColor, badges) or ""
+
+            -- If there is no match just return "No Badge"
+            local displayBadges = badges and string.format("{%06x}%s", playerColor, badges) or "No Badge"
+            return displayBadges
         end,
         isVisible = function()
             return (_str(Settings.mode) == "Faction" and true or false) or menu.Settings.window[0]
@@ -100,7 +106,7 @@ for name, element in pairs(elements) do
     dragState[name] = {dragging = false, offsetX = 0, offsetY = 0}
 end
 
-function createFont(name, element)
+local function createFont(name, element)
     local flag_sum = 0
 
     for flagName, flagValue in pairs(flagValues) do
@@ -112,13 +118,13 @@ function createFont(name, element)
     myFonts[name] = renderCreateFont(_str(element.font), element.size[0], flag_sum)
 end
 
-function createFonts()
+local function createFonts()
     for name, element in pairs(Elements) do
         createFont(name, element)
     end
 end
 
-function getAlignment(type, width)
+local function getAlignment(type, width)
     local align = 0
     if type == "center" then
         align = width / 2
@@ -156,7 +162,7 @@ local function getElementState(key, value)
     return cached
 end
 
-function drawElements()
+local function drawElements()
     for key, value in pairs(Elements) do
         if not value.enable[0] or not elements[key] then
             goto continue
@@ -179,7 +185,7 @@ function drawElements()
     end
 end
 
-function dragElements()
+local function dragElements()
     if not isCursorActive() then return end
 
     for key, value in pairs(Elements) do
