@@ -21,7 +21,9 @@
 
 local lockersM = require('autobind.lockers')
 
-local M = { _VERSION = '0.2.0' }
+local M = { _VERSION = '0.3.0' }
+
+local scaleM = require('autobind.ui.scale') -- leaf module: safe to top-require regardless of entry load order
 
 -- ui/widgets loads after this module in the entry sequence, so it can't be
 -- top-required here; keyEditor assigns this on first render (a cache hit)
@@ -340,114 +342,232 @@ local function showKeyTypeTooltip(keyType)
 end
 
 local changeKey = {}
-local function keyEditor(title, index, description)
+
+-- ui/style loads after this module; imguiRGBA (ImVec4 palette) is bound on first
+-- render, a cache hit. Card colours + rounding derive from it, once.
+local imguiRGBA
+local kbCardBg, kbCardRounding, kbCol
+
+-- Scaled sizes for the modern keybind "card". scaleM.v2 allocates, so these are
+-- built once and rebuilt on UI-scale change (never per frame). Card height is
+-- content-fit (computed per bind), so only its width is a constant here.
+local kbCardWidth, kbKeycapSize, kbModeSize, kbRemoveSize, kbAddSize, kbPillSize, kbGhostSize
+local kbCardPad, kbInnerSpacing, kbSepGap, kbCardScratch
+local kbKeycapH, kbKeycapPadX, kbKeycapScratch
+local function rebuildKeybindCardSizes()
+    kbCardWidth    = scaleM.f(163)
+    kbKeycapSize   = scaleM.v2(46, 20)   -- ghost / minimum keycap size
+    kbKeycapH      = scaleM.f(20)
+    kbKeycapPadX   = scaleM.f(14)        -- text padding so real keycaps grow to fit long names
+    kbModeSize     = scaleM.v2(46, 20)
+    kbRemoveSize   = scaleM.v2(20, 20)
+    kbAddSize      = scaleM.v2(22, 20)
+    kbPillSize     = scaleM.v2(40, 20)
+    kbGhostSize    = scaleM.v2(46 + 46 + 20 + 8, 20) -- keycap + mode + remove + gaps: a full row
+    kbCardPad      = scaleM.v2(7, 6)
+    kbInnerSpacing = scaleM.v2(4, 4)
+    kbSepGap       = scaleM.f(7)
+    kbCardRounding = scaleM.f(6)
+end
+rebuildKeybindCardSizes()
+scaleM.onRebuild(rebuildKeybindCardSizes)
+
+-- Bind the ImVec4 palette + build the per-element colour sets once (base,
+-- hover, active, text) — passed straight to imgui_funcs.CustomButton.
+local function ensureKeybindColors()
+    if kbCol then return end
+    imguiRGBA = imguiRGBA or require('autobind.ui.style').imguiRGBA
+    kbCardBg = imgui.ImVec4(1, 1, 1, 0.045) -- faint raised panel over the dark window
+    kbCol = {
+        on     = {imguiRGBA["REALGREEN"], imguiRGBA["GREEN"],    imguiRGBA["REALGREEN"], imguiRGBA["WHITE"]},
+        off    = {imguiRGBA["DARKGREY"],  imguiRGBA["ALTRED"],   imguiRGBA["RED"],       imguiRGBA["LIGHTGREY"]},
+        keycap = {imguiRGBA["DARKGREY"],  imguiRGBA["ALTRED"],   imguiRGBA["RED"],       imguiRGBA["WHITE"]},
+        rebind = {imguiRGBA["YELLOW"],    imguiRGBA["ORANGE"],   imguiRGBA["ORANGE"],    imguiRGBA["BLACK"]},
+        hold   = {imguiRGBA["TWPURPLEALT"], imguiRGBA["TWPURPLE"], imguiRGBA["TWPURPLE"], imguiRGBA["WHITE"]},
+        tap    = {imguiRGBA["ORANGE"],    imguiRGBA["RED"],      imguiRGBA["RED"],       imguiRGBA["BLACK"]},
+        remove = {imguiRGBA["DARKGREY"],  imguiRGBA["REALRED"],  imguiRGBA["RED"],       imguiRGBA["WHITE"]},
+        add    = {imguiRGBA["DARKGREY"],  imguiRGBA["ALTRED"],   imguiRGBA["RED"],       imguiRGBA["LIGHTGREY"]},
+        ghost  = {imgui.ImVec4(1,1,1,0.04), imgui.ImVec4(1,1,1,0.11), imgui.ImVec4(1,1,1,0.16), imguiRGBA["GREY"]},
+    }
+end
+
+local function cbtn(set, label, size)
+    return imgui_funcs.CustomButton(label, set[1], set[2], set[3], set[4], size)
+end
+
+local KB_MAX_KEYS = 3
+
+-- One key row height (frame + inner spacing); used for the card height.
+local function kbRowHeight()
+    return imgui.GetFrameHeight() + kbInnerSpacing.y
+end
+
+-- Card height. Cards always show KB_MAX_KEYS slots (real keys + ghost slots), so
+-- every vertical card is the same height; a horizontal card is a single strip
+-- (name + keys on one row).
+local function keyEditorHeight(horizontal)
+    local rowH = kbRowHeight()
+    if horizontal then
+        return kbCardPad.y * 2 + rowH + kbInnerSpacing.y
+    end
+    -- + one inner spacing of slack so the 3rd slot never overflows into a scrollbar
+    return kbCardPad.y * 2 + rowH + kbSepGap + rowH * KB_MAX_KEYS + kbInnerSpacing.y
+end
+
+-- Begin capturing the next keypress into slot `slot` of this bind.
+local function beginRebind(index, keyBinds, slot)
+    changeKey[index] = slot
+    safeThread("thread:keybinds:1", function()
+        while changeKey[index] == slot do
+            wait(0)
+            local keydown, result = getDownKeys(true)
+            if result then
+                keyBinds.Keys[slot] = keydown
+                changeKey[index] = false
+            end
+        end
+        return
+    end)
+end
+
+-- Append an empty slot and immediately start capturing a key for it.
+local function addKeyAndRebind(index, keyBinds)
+    table.insert(keyBinds.Keys, 0)
+    if type(keyBinds.Types) ~= "table" then
+        keyBinds.Types = {keyBinds.Types or "KeyDown"}
+    end
+    table.insert(keyBinds.Types, "KeyDown")
+    beginRebind(index, keyBinds, #keyBinds.Keys)
+end
+
+-- A filled key slot: keycap (click to rebind) + Hold/Tap toggle + remove.
+-- Returns true if the key was removed this frame (caller stops the loop).
+local function renderKeySlot(index, i, keyBinds)
+    local key = keyBinds.Keys[i]
+    local rebinding = changeKey[index] == i
+    local capText = rebinding and (getImGuiFontIcon("KEYBOARD") .. " ..")
+        or (key ~= 0 and vk.id_to_name(key) or getImGuiFontIcon("KEYBOARD"))
+    -- keycap grows to fit long names (e.g. "Left Button") so the text never clips
+    kbKeycapScratch = kbKeycapScratch or imgui.ImVec2(0, 0)
+    kbKeycapScratch.x = math.max(kbKeycapSize.x, imgui_funcs.calcTextSize(capText).x + kbKeycapPadX)
+    kbKeycapScratch.y = kbKeycapH
+    if cbtn(rebinding and kbCol.rebind or kbCol.keycap, capText .. "##k" .. index .. i, kbKeycapScratch) then
+        beginRebind(index, keyBinds, i)
+    end
+    imgui_funcs.CustomTooltip(rebinding and "Press any key to bind it..." or "Click to rebind this key.")
+
+    imgui.SameLine()
+    local currentType = keyBinds.Types
+    if type(currentType) == "table" then
+        currentType = currentType[i] or "KeyDown"
+    elseif type(currentType) ~= "string" then
+        currentType = "KeyDown"
+    end
+    local isTap = currentType == "KeyPressed"
+    if cbtn(isTap and kbCol.tap or kbCol.hold, (isTap and "Tap" or "Hold") .. "##mode" .. index .. i, kbModeSize) then
+        if type(keyBinds.Types) ~= "table" then
+            keyBinds.Types = {keyBinds.Types or "KeyDown"}
+        end
+        keyBinds.Types[i] = isTap and "KeyDown" or "KeyPressed"
+    end
+    showKeyTypeTooltip(currentType)
+
+    imgui.SameLine()
+    local removed = false
+    if cbtn(kbCol.remove, getImGuiFontIcon("TIMES") .. "##rm" .. index .. i, kbRemoveSize) then
+        table.remove(keyBinds.Keys, i)
+        if type(keyBinds.Types) == "table" then
+            table.remove(keyBinds.Types, i)
+        end
+        removed = true
+    end
+    imgui_funcs.CustomTooltip("Remove this key.")
+    return removed
+end
+
+-- An empty "ghost" slot: a faint placeholder that keeps every card a constant
+-- KB_MAX_KEYS tall. Clicking it appends a key and captures at once. Vertical
+-- ghosts fill the whole key-row width; horizontal ones are keycap-sized inline.
+local function renderGhostSlot(index, i, keyBinds, horizontal)
+    if cbtn(kbCol.ghost, getImGuiFontIcon("PLUS") .. "##ghost" .. index .. i,
+            horizontal and kbKeycapSize or kbGhostSize) then
+        addKeyAndRebind(index, keyBinds)
+    end
+    imgui_funcs.CustomTooltip("Empty slot - click to add a key (max 3).")
+end
+
+-- Modern keybind editor card. opts = { width = <px>, horizontal = <bool> }.
+--  * vertical (default): enable pill + name header, then KB_MAX_KEYS stacked
+--    slots (filled keys, then faint ghost slots). Used in the Keybinds window.
+--  * horizontal: name row over a single strip of slots — fills wide space, used
+--    for the kit keybind in the lockers menu.
+-- Same widget in both places, per the shared-editor design.
+local function keyEditor(title, index, description, opts)
+    opts = opts or {}
+    local horizontal = opts.horizontal
     -- ui/widgets loads after this module in the entry sequence; bound on
     -- first render (a cache hit — this only runs long after load)
     getImGuiFontIcon = getImGuiFontIcon or require('autobind.ui.widgets').getImGuiFontIcon
-    local keyBinds = Keybinds[index]
+    ensureKeybindColors()
 
+    local keyBinds = Keybinds[index]
     if not keyBinds then
         Keybinds[index] = deepCopyCdata(DefaultKeybinds[index])
+        keyBinds = Keybinds[index]
     end
-
+    if not keyBinds then return end -- unknown bind with no default: nothing to draw
     if not keyBinds.Keys then
-        Keybinds[index].Keys = deepCopyCdata(DefaultKeybinds[index].Keys)
+        keyBinds.Keys = deepCopyCdata(DefaultKeybinds[index].Keys)
     end
-
     if not keyBinds.Types then
-        Keybinds[index].Types = deepCopyCdata(DefaultKeybinds[index].Types)
+        keyBinds.Types = deepCopyCdata(DefaultKeybinds[index].Types)
     end
 
-    imgui.BeginGroup()
+    kbCardScratch = kbCardScratch or imgui.ImVec2(0, 0)
+    kbCardScratch.x = opts.width or kbCardWidth
+    kbCardScratch.y = keyEditorHeight(horizontal)
 
-    local checkBoxColor = keyBinds.Toggle[0] and clr_REALGREEN or clr_RED
-    local checkBoxText = keyBinds.Toggle[0] and "On" or "Off"
-    imgui.Checkbox(checkBoxText .. "##" .. index, keyBinds.Toggle)
-    imgui_funcs.CustomTooltip(string.format("Toggle this key binding. {%06x}(%s)", checkBoxColor, checkBoxText))
+    imgui.PushStyleColor(imgui.Col.ChildBg, kbCardBg)
+    imgui.PushStyleVarFloat(imgui.StyleVar.ChildRounding, kbCardRounding)
+    imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, kbCardPad)
+    imgui.PushStyleVarVec2(imgui.StyleVar.ItemSpacing, kbInnerSpacing)
+    imgui.BeginChild("##kbcard_" .. index, kbCardScratch, true, imgui.WindowFlags.NoScrollbar)
 
-    imgui.SameLine(38)
+    -- Header: enable pill + name.
+    local on = keyBinds.Toggle[0]
+    if cbtn(on and kbCol.on or kbCol.off, (on and "ON" or "OFF") .. "##tgl" .. index, kbPillSize) then
+        keyBinds.Toggle[0] = not keyBinds.Toggle[0]
+    end
+    imgui_funcs.CustomTooltip(on and "Enabled - click to disable this keybind." or "Disabled - click to enable this keybind.")
+
+    imgui.SameLine()
     imgui.AlignTextToFramePadding()
-    imgui.Text(string.format("[%s]", title))
+    imgui.Text(title)
     if description then
         imgui_funcs.CustomTooltip(description)
     end
 
-    for i = 1, 3 do
-        local isExistingKey = i <= #keyBinds.Keys
-        
-        if isExistingKey then
-            local key = keyBinds.Keys[i]
-            local buttonText = changeKey[index] and changeKey[index] == i and getImGuiFontIcon("KEYBOARD") or (key ~= 0 and vk.id_to_name(key) or getImGuiFontIcon("KEYBOARD"))
-            local buttonSize = imgui_funcs.calcTextSize(buttonText) + keyEditorPadding
+    if not horizontal then
+        imgui.Separator()
+    end
 
-            imgui.AlignTextToFramePadding()
-            if imgui.Button(buttonText .. '##' .. index .. i, buttonSize) then
-                changeKey[index] = i
-                safeThread("thread:keybinds:1", function()
-                    while changeKey[index] == i do 
-                        wait(0)
-                        local keydown, result = getDownKeys(true)
-                        if result then
-                            keyBinds.Keys[i] = keydown
-                            changeKey[index] = false
-                        end
-                    end
-                    return
-                end)
-            end
-            imgui_funcs.CustomTooltip(("Press to change, Key: %d"):format(i))
-
-            imgui.SameLine()
-            local keyTypes = {"KeyDown", "KeyPressed"}
-            
-            local currentType = keyBinds.Types
-            if type(currentType) == "table" then
-                currentType = currentType[i] or "KeyDown"
-            elseif type(currentType) ~= "string" then
-                currentType = "KeyDown"
-            end
-            
-            imgui.PushItemWidth(keyEditorComboWidth[0])
-            if imgui.BeginCombo("##KeyType"..index..i, currentType:gsub("KeyPressed", "Tap"):gsub("KeyDown", "Hold")) then
-                for _, keyType in ipairs(keyTypes) do
-                    if imgui.Selectable(keyType:gsub("KeyPressed", "Tap"):gsub("KeyDown", "Hold"), currentType == keyType) then
-                        if type(keyBinds.Types) ~= "table" then
-                            keyBinds.Types = {keyBinds.Types or "KeyDown"}
-                        end
-                        keyBinds.Types[i] = keyType
-                    end
-                    showKeyTypeTooltip(keyType)
-                end
-                imgui.EndCombo()
-            end
-            imgui.PopItemWidth()
-            showKeyTypeTooltip(currentType)
-
-            imgui.SameLine()
-            imgui.AlignTextToFramePadding()
-            if imgui.Button("-##remove" .. index .. i, keyEditorRemoveBtnSize) then
-                table.remove(keyBinds.Keys, i)
-                if type(keyBinds.Types) == "table" then
-                    table.remove(keyBinds.Types, i)
-                end
-            end
-            imgui_funcs.CustomTooltip("Remove this key binding.")
+    -- KB_MAX_KEYS slots: filled keys first, ghost placeholders after. Horizontal
+    -- keeps everything on the header row (name then keys); vertical stacks them.
+    local nKeys = #keyBinds.Keys
+    for i = 1, KB_MAX_KEYS do
+        if horizontal then
+            imgui.SameLine(0, i == 1 and kbInnerSpacing.x * 3 or kbInnerSpacing.x * 2)
+        end
+        if i <= nKeys then
+            if renderKeySlot(index, i, keyBinds) then break end -- array shifted
         else
-            imgui.AlignTextToFramePadding()
-            local addButtonText = string.format("Add Key #%d", i)
-            local addButtonSize = imgui_funcs.calcTextSize(addButtonText) + keyEditorPadding + keyEditorAddBtnSize
-            if imgui.Button(addButtonText .. "##add" .. index .. i, addButtonSize) then
-                table.insert(keyBinds.Keys, 0)
-                if type(keyBinds.Types) ~= "table" then
-                    keyBinds.Types = {keyBinds.Types or "KeyDown"}
-                end
-                table.insert(keyBinds.Types, "KeyDown")
-            end
-            imgui_funcs.CustomTooltip("Add a new key binding.")
+            renderGhostSlot(index, i, keyBinds, horizontal)
         end
     end
 
-    imgui.EndGroup()
+    imgui.EndChild()
+    imgui.PopStyleVar(3)
+    imgui.PopStyleColor(1)
 end
 
 local keyEditors = {
@@ -467,24 +587,37 @@ local keyEditors = {
 }
 
 local function renderKeybinds()
-    imgui.PushStyleVarVec2(imgui.StyleVar.ItemSpacing, keybindItemSpacing)
-    imgui.PushStyleVarVec2(imgui.StyleVar.ItemInnerSpacing, keybindItemSpacing)
-
+    local cols = keybindColumns[0]
+    local gapX, gapY = scaleM.f(8), scaleM.f(8)
+    local rightPad = scaleM.f(10)
     local startPos = imgui.GetCursorPos()
-    for index, editor in ipairs(keyEditors) do
-        local column = (index - 1) % keybindColumns[0]
-        local row = math.floor((index - 1) / keybindColumns[0])
-        local posX = startPos.x + column * (keybindSize.x + keybindSpacing[0])
-        local posY = startPos.y + row * (keybindSize.y + (keybindSpacing[0] / keybindColumns[0]) + 5)
-        imgui.SetCursorPosX(posX)
-        imgui.SetCursorPosY(posY)
+    local y = startPos.y
 
-        keyEditor(editor.label, editor.key, editor.description)
+    -- Cards fill the panel width evenly (less a right margin), so the grid never
+    -- runs into the window edge however wide the UI is scaled.
+    local cardW = (imgui.GetContentRegionAvail().x - rightPad - gapX * (cols - 1)) / cols
+    -- Every card shows all 3 slots (ghosts fill the empties), so the whole grid
+    -- is a uniform height — one measurement drives every row.
+    local rowH = keyEditorHeight(false)
+
+    local i = 1
+    while i <= #keyEditors do
+        for c = 0, cols - 1 do
+            local editor = keyEditors[i + c]
+            if editor then
+                imgui.SetCursorPosX(startPos.x + c * (cardW + gapX))
+                imgui.SetCursorPosY(y)
+                keyEditor(editor.label, editor.key, editor.description, {width = cardW})
+            end
+        end
+
+        y = y + rowH + gapY
+        i = i + cols
     end
 
+    -- reserve the grid's height so the child scrolls to the last row
+    imgui.SetCursorPosY(y)
     imgui.NewLine()
-    
-    imgui.PopStyleVar(2)
 end
 
 -- Wiring points: features (createKeybinds), entry (setupLockerKeyFunctions/

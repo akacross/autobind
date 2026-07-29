@@ -4,6 +4,46 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b45] — 2026-07-24 — resolution-aware UI + keybind/locker redesign + window-state persistence
+
+First build past the b44 de-globalization baseline: a UI batch. **Beta-prep —
+NOT yet deployed.** Before it ships, `ui/scale.lua` must be registered in the
+entry's module/download list AND update.json's `files` manifest (fresh-install
+blocker), and the responsive UI still needs its in-game resolution matrix.
+
+### Added
+- **Resolution-/DPI-aware UI** (`lib/autobind/ui/scale.lua`, `_VERSION` 0.1.0):
+  one grow-only "uniform zoom" factor anchored at 1920×1080 = 1.0,
+  `clamp(auto · userMult · dpi, 0.5, 5.0)`, `min` of both axes so ultrawide
+  doesn't over-widen. Fonts, window/child sizes, padding/spacing, and widget
+  widths scale through it; positions stay relative. **Settings → AutoBind "UI
+  Scale" slider** (persisted, Apply-committed), **Reset Windows** button, a 1 Hz
+  live resolution-change poll, and a crisp render-thread font-atlas re-bake.
+- **Window open-state persistence**: each `menu[name].window` bool is now a
+  shared reference into a persisted `Windows.states` table — saved to
+  `windows.json` on exit, restored on load, so a window left open reappears
+  open. Confirm (the update dialog) is excluded.
+- **Fast Map**: editable screen-edge padding, resizable Mini Map, and separate
+  full-map / mini-map border colors.
+
+### Changed
+- **Keybind editor redesigned** (`keybinds.lua`): per-bind "cards" — ON/OFF
+  pill, clickable keycaps (grow to fit long names), per-key Hold/Tap toggles,
+  add/remove + faint "ghost" slots, in a width-filling responsive grid. The
+  `keyEditor` widget is now shared vertical/horizontal via `opts = {width,
+  horizontal}`.
+- **Locker menu redesigned** (`lockers.lua`, `ui/menus.lua`): uses the shared
+  horizontal keybind card for the kit bind; reworked weapon/reserved panels;
+  all scaleM-aware.
+
+### Pending (before deploy)
+- Register `ui/scale.lua` (module list + update.json `files`) — fresh-install
+  blocker.
+- In-game matrix: 1024×768 → 4K, ultrawide, true high-DPI, map overlays at
+  1440p/4K.
+- Bump `keybinds.lua` / `lockers.lua` `_VERSION` (+ pins if the entry relies on
+  the new behavior) when the redesign is committed.
+
 ## [1.8.32b44] — 2026-07-22 — de-globalization 13 & 14: keybinds + vest (pass complete)
 
 Final slice of the de-globalization pass (fastmap=b24, lockers=b29,

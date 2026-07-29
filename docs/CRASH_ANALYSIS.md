@@ -3,6 +3,14 @@
 Analysis of three SA-MP 0.3.7 client crash reports (`crash.txt`, `crash 2.txt`,
 `crash 3.txt`, from `/mnt/data/Downloads/`). All three are **the same crash**.
 
+> **Two further, unrelated crash families are tracked at the bottom of this
+> file** — "## Crash #6" (render-time fault, module `0x03F20000`) and
+> "## Crash #7 + #8" (render/D3D fault in a large `0x78xxxxxx` module,
+> **reproducible via `/ab testchat debug bodyguard`**). Neither is part of the
+> HQ-dispatch family below; each is a distinct signature and failure mode. See
+> each section for status: **#6 is now LIKELY RESOLVED** (2026-07-24, HUD/font
+> rendering reworked); **#7 + #8 remain OPEN**.
+
 ## b30 hardening — a real latent bug, but attribution now IN DOUBT
 
 > **UPDATE (b31 client still crashed — see the "Post-fix report" section):** the
@@ -197,3 +205,188 @@ mod:
    (CLEO, `.asi`, SAMPFUNCS addons — anything that reacts to backup/dispatch
    broadcasts) until the HQ lines stop crashing, or get a module-list crash dump
    to name the DLL at the faulting address directly.
+
+---
+
+## Crash #6 (`crash 6.txt`) — SEPARATE crash family, render-time fault (LIKELY RESOLVED)
+
+> **UPDATE (2026-07-24): likely resolved.** The author reworked the HUD/font
+> rendering code and reports the fault "seems okay" — no recurrence since.
+> Treat as resolved-pending-confirmation; reopen if it returns. The original
+> analysis below is retained for the diagnostic trail.
+
+A single dump (`crash 6.txt`, committed 2026-07-19 in `132e216` alongside the
+hud `0.2.1` change). It is **not** the HQ-dispatch null-pointer above — different
+faulting module, non-null registers, and a rendering-path signature. Undiagnosed
+and lower-confidence than the family above (one dump, no repro steps, no
+confirmed trigger string).
+
+**Raw signature**
+
+| Field | Value |
+|---|---|
+| Exception addr | `0x03F2F6E3` |
+| Module base | `0x03F20000` → **offset `0x0000F6E3`** |
+| SCM Op | `0x160` |
+| LastRendObj | `19095` (populated) |
+| Registers | `EAX 0x12`, `EBX/ECX 0x4CA`, `EDX 0x383BB228`, `ESI 0x730EFE60`, `EDI 0x01D49B58` — **none null** |
+
+**Why this is NOT the HQ-dispatch family (crashes 1–5):**
+
+1. Every dump in that family faulted at **lua51.dll offset `0x4C713`** (the
+   generic "native called from Lua faulted" return site). Crash #6 faults at
+   **offset `0x0000F6E3` in a different module** (`0x03F20000`).
+2. That family's defining register state was `EAX/ECX/ESI = 0` — the null-`this`
+   `__thiscall` signature. Crash #6 has **all registers non-null**, so it is not
+   a method call on a null object at all.
+3. Different `SCM Op` (`0x160` vs `0x685`) and `LastRendObj` is set — the game was
+   mid-render when it faulted, not mid chat-message handling.
+
+**What it looks like instead — a render-time fault:**
+
+- `LastRendObj = 19095` plus **gta_sa.exe font/print return addresses** on the
+  stack (`0x0053DFE2`, `0x0053EAA6`, `0x0053EAC4`, `0x0053ECC2` — the CFont/print
+  region), two **screen-coordinate floats** (`0x442AC000` = 682.0,
+  `0x43C00000` = 384.0), Windows **GDI/user32** frames (`0x768xxxxx`,
+  `0x76F0xxxx`, `0x751E101C`), and a consistent **`0x730xxxxx` runtime module**
+  (`ESI` + a long run of `0x7306xxxx`/`0x730Bxxxx`/`0x730Cxxxx` return addresses).
+- Taken together the fault is on the **text/HUD rendering path** — drawing font
+  text at ~`(682, 384)` — not on a Lua→native player-lookup chain.
+
+**Relation to the FactionBadge `0.2.1` change (the reason it was committed here):**
+
+The hud change (`lib/autobind/hud.lua:92`) swapped the local-ped badge color from
+the validated chokepoint back to the raw native:
+
+```lua
+-- before: colors.changeAlpha(safeGetPlayerColor(playerId), 0)
+-- after:  colors.changeAlpha(sampGetPlayerColor(playerId), 0)   -- "local ped, should be safe"
+```
+
+The "should be safe" comment is **mechanically correct**, and the swap is an
+**unlikely cause** of crash #6:
+
+- For the local ped, `sampGetPlayerIdByCharHandle(ped)` returns the local
+  player's **own id**, which is valid and connected. `safeGetPlayerColor`
+  (`utils.lua:40`) would pass `isValidPlayerId` and call `sampGetPlayerColor(id)`
+  with **the same id**. The two paths are behaviorally identical here — the swap
+  does **not** reintroduce the out-of-range `[-1]` pool read the chokepoint
+  exists to prevent (that bug needs a *nickname→-1* input, which this path never
+  produces).
+- Even a garbage color value cannot crash the renderer on this line:
+  `string.format("{%06x}%s", playerColor, badges)` masks the color to 6 hex
+  digits and `factions.badges[playerColor]` is a plain table lookup.
+
+So the link to crash #6 is **temporal** (the crash file was committed in the same
+commit as the hud change), **not established as causal**. Reverting the swap is
+low-value for this crash; it neither reintroduces a known bug nor is likely to
+fix crash #6.
+
+**What's actually unresolved / next steps:**
+
+- **Name the `0x03F20000` module.** Like the family above, this dump format has
+  **no loaded-module list**, so the faulting DLL can't be named from the file
+  alone. Map the address to a base in a live session, or get a module-list dump.
+  Candidates given the render context: `moonloader.asi` or a d3d/font layer.
+- Treat it as a **HUD text-draw crash in general**, not FactionBadge-specific —
+  any element `textFunc` feeding the font renderer is in scope.
+- If it recurs / becomes reproducible: bisect by toggling HUD elements, and check
+  whether it only happens in **Faction mode** (FactionBadge visible) or
+  independently of it.
+
+---
+
+## Crash #7 + #8 (same crash) — THIRD family, render/D3D fault, NOW REPRODUCIBLE
+
+Two pasted dumps (2026-07-22). They are **the same crash**, and the second one
+came with a **reproduction trigger**, which promotes this from "one-off" to a
+tracked, reproducible bug. Still not the HQ-dispatch family and not Crash #6's
+module — a distinct third signature, faulting in a large `0x78xxxxxx` module on
+the render/Direct3D side.
+
+**Reproduction (from the author):** typing **`/ab testchat debug bodyguard`**.
+
+**The two dumps are the same crash**
+
+| Field | Dump #7 | Dump #8 |
+|---|---|---|
+| Exception addr | `0x78A277F1` | `0x78A277D6` (27 bytes earlier, **same function**) |
+| Reported base | `0x02B20000` | `0x02B20000` |
+| SCM Op / LastRendObj | `0x160` / `0` | `0x160` / `0` |
+| `EBP` (context ptr) | `0x051B01C0` | `0x051B01C0` (identical) |
+| `ESI = EDI` | `0x16F2BC08` | `0x16ED9D00` (both a `0x16Exxxxx` heap block) |
+| `+0000` stack | `0xFFFFD8F0` (-10000) | `0xFFFFD8F0` (-10000) |
+| `EAX` / `EDX` | `0x44848BC2` / `0x3F2AAAAB` | `0x00000078` / `0x00000000` |
+
+The `0x78xxxxxx` return-address chain is **byte-for-byte the same** across both
+dumps (`0x78A69325`, `0x78A2280D`, `0x78A35A1A`, `0x78A44360`, `0x78A47AFB`,
+`0x78A6B96F`, `0x78CE9472`, `0x78E59E19`, `0x78EBC510`, …), the module base did
+**not** shift between them (fixed / non-ASLR load), and `EBP` is the *same*
+`0x051B01C0` — a stable render object. This is one deterministic fault.
+
+> **Correction to the earlier single-dump read:** dump #7's `EDX = 2/3` and
+> `EAX ≈ 1060.4` floats were **over-fitted** — dump #8 has `EDX = 0` and
+> `EAX = 0x78` in the same registers, so those were per-call values, not a
+> signature. The stable signature is the **module + call chain + `EBP 0x051B01C0`
+> + the `0xFFFFD8F0` (-10000) parameter**, not specific float constants.
+
+**Why it's still its own family (not #1–5, not #6):**
+
+1. The exception (`0x78A2xxxx`) sits ~`0x76000000` **above** the reported base
+   `0x02B20000`; SA-MP couldn't attribute it, so the fault is in a module the game
+   doesn't track. (#6 faulted *inside* its reported module.)
+2. One large `0x78xxxxxx` module (~5 MB span, `0x78A22xxx`→`0x78EBC510`) owns the
+   whole chain — driver-sized, not gta_sa / samp / lua51 / moonloader. Consistent
+   with a **D3D user-mode display driver** (`nvd3dum`/`nvwgf2um`/`atiumd*`) or
+   `d3d9.dll`.
+3. All registers non-null → **not** the null-`this` `__thiscall` signature of
+   crashes 1–5. No null-id / pool path is involved, so the `safeGetPlayerColor`
+   chokepoint is irrelevant here.
+
+**The trigger path (what `/ab testchat debug bodyguard` actually does):**
+
+`commands.lua:1063` (`testchat`) → `chat.lua` `runChatTest({filter="bodyguard",
+debug=true})` (`chat.lua:2421`). It:
+
+1. Picks the two nearest streamed players (`getReplayPlayers`) and substitutes
+   their real names into the test lines.
+2. Filters the test set to the **"Bodyguard / vest" group** (`chat.lua:1840`,
+   ~11 lines + edge variants).
+3. On a **background coroutine** (`safeThread` + `wait(50ms)` per line), for each
+   line: dispatches it through the real HRP handlers (`testDispatch` — **their
+   side-effects run**) and echoes the result to SA-MP chat via
+   `sampAddChatMessage`. In **`debug` mode it also emits a second diagnostic line
+   per test line** (`formattedAddChatMessage` → `chatMessageTemp` →
+   `sampAddChatMessage`, autobind.lua:1211). So debug mode roughly **doubles** the
+   chat-insertion rate.
+
+Net effect: a burst of ~20+ `sampAddChatMessage` calls at 50 ms spacing from a
+coroutine, each rendered by the game's chat/font path into Direct3D. The fault
+lands in that render/driver module — i.e. **flooding the chat renderer**, not a
+logic bug in a specific bodyguard handler. Dump #7 (no command given) hitting the
+identical fault during normal play fits the same "render-side, reachable under
+load" reading — the testchat replay is just a fast, reliable way to reach it.
+
+**Bisection plan (now that it reproduces — do these in order):**
+
+1. **`/ab testchat replay bodyguard`** (no `debug`). If it does **not** crash, the
+   debug-only extra diagnostic line (≈2× chat volume) is implicated → a
+   chat-flood / render-throughput problem, not any handler. If it still crashes,
+   volume alone is enough.
+2. **Narrow the filter to one line** (e.g. `/ab testchat debug offered`, or use
+   `/ab testchat list` for group/handler names). If every single line is safe but
+   the full group crashes, it's **volume/timing** (render), not a specific line.
+3. **Slow the replay down** (raise `delayMs` from 50 in `runChatTest`, or test
+   with a larger delay). If a slower replay doesn't crash, it's a
+   throughput/re-entrancy issue rendering chat from the coroutine → the fix is to
+   throttle / batch the test output (and possibly gameplay chat bursts too).
+4. **Name the `0x78xxxxxx` module** — module-list crash dump or live address→base
+   map. If it's a GPU driver DLL, also **update the client's graphics driver** and
+   retest; faults in this range often move/resolve on a driver update.
+
+**Severity / exposure:** the reproduction is a **debug/testing command**
+(`testchat`), so normal players don't hit *that* path — but dump #7 shows the
+same fault also occurs in ordinary play under chat load, so this is a real
+render-side fragility, not purely a test-harness artifact. The `testchat` code
+lives in the **uncommitted** `chat.lua` / `commands.lua` changes (large WIP
+diff), so this is new code still under development.

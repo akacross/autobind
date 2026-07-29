@@ -6,11 +6,11 @@
     and wires renderFunctions / settings tabs to menusM.render*.
     Entry-script locals used by the Settings/Confirm tabs are injected via
     M.init(core); SKINS_ATLAS co-moved (only renderSkins/renderNames use it).
-    UI-state globals (topMenuButtons, chargeData, minimapSize, ...) still
-    live in autobind.lua.
+    UI-state globals (topMenuButtons, chargeData, ...) still live in
+    autobind.lua.
 ]]
 
-local M = { _VERSION = '0.2.0' }
+local M = { _VERSION = '0.3.0' }
 
 -- render-path locals: every renderer in this file runs per frame while its
 -- window is open; resolving imgui/imgui_funcs as globals on each of the
@@ -25,6 +25,7 @@ local clientCommands = require('autobind.commands').clientCommands
 -- render sites below read unchanged
 local widgetsM = require('autobind.ui.widgets')
 local styleM = require('autobind.ui.style')
+local scaleM = require('autobind.ui.scale') -- Phase 2 inline sweep: scaleM.f() is a non-allocating scalar, safe on render paths
 local getImGuiFontIcon, createFontMenuElement = widgetsM.getImGuiFontIcon, widgetsM.createFontMenuElement
 local imguiRGBA, pivotTypes = styleM.imguiRGBA, styleM.pivotTypes
 local editColor, comparePivots, findPivotIndex = styleM.editColor, styleM.comparePivots, styleM.findPivotIndex
@@ -73,6 +74,7 @@ local SKINS_ATLAS = {
     padding = 2,
 }
 
+local applyUIScale = false
 local function renderAutoBind()
     imgui.PushFont(fontData.medium.ptr)
 
@@ -109,86 +111,75 @@ local function renderAutoBind()
     createFontMenuElement("AutoFind", "Auto Find", Elements.AutoFind, false)
     imgui.Unindent()
 
+    imgui.Text("Display:")
+    imgui.Indent()
+    imgui.PushItemWidth(scaleM.f(160))
+    -- UI-scale slider (Phase 3/4): a multiplier on top of the automatic
+    -- resolution scaling. Changes are STAGED (applyUIScale) and committed by the
+    -- Apply button, so the constants rebuild once on Apply rather than on every
+    -- drag frame. Persisted via Settings.uiScale (saved on exit).
+    if imgui.SliderFloat("UI Scale", Settings.uiScale, 0.5, 5.0, "%.2fx") then
+        applyUIScale = true
+    end
+    imgui.PopItemWidth()
+    imgui_funcs.CustomTooltip("Multiplier on top of automatic resolution scaling.\n1.00x = auto only, higher = larger. Click Apply to commit (saved on exit).")
+
+    imgui.SameLine()
+    -- Flag the change; the entry commits it on the render thread (before-frame):
+    -- recompute + font-atlas re-bake + style. Must NOT do the mimgui work here.
+    if imgui.Button("Apply UI Scale") then
+        if applyUIScale then
+            uiScaleDirty = true
+            applyUIScale = false
+            formattedAddChatMessage(("UI Scale applied (%.2fx)."):format(Settings.uiScale[0]), clr_GREEN)
+        else
+            formattedAddChatMessage("UI Scale is already applied.", clr_YELLOW)
+        end
+    end
+
+    imgui.SameLine()
+    -- recenter the openable menu windows (overlays keep their user-set HUD
+    -- position); the on-load clamp already prevents a hard off-screen lockout,
+    -- so this is a manual convenience.
+    if imgui.Button("Reset Windows") then
+        for _, data in pairs(menu) do
+            if data.pos and data.overlay and not data.overlay[0] then
+                data.pos.x = screenRes.x / 2
+                data.pos.y = screenRes.y / 2
+            end
+        end
+        clampWindowPositions()
+        formattedAddChatMessage("Menu window positions reset.", clr_GREEN)
+    end
+    imgui_funcs.CustomTooltip("Recenter the autobind menu windows (use if one is stuck off-screen).")
+    imgui.Unindent()
+
     imgui.PopFont()
 end
 
 local function renderGuard()
     local mode = _str(Settings.mode)
-    if mode == "Family" or mode == "Civilian" then
-        imgui.PushFont(fontData.medium.ptr)
+    if mode ~= "Family" and mode ~= "Civilian" and mode ~= "Faction" then
+        imgui.Text("Mode not found.")
+        return
+    end
+    -- Faction mode adds a guarded-colors badge line and a "Use Skins" toggle;
+    -- everything else is identical across modes, so it renders from one path.
+    local isFaction = mode == "Faction"
 
-        imgui.Checkbox(string.format("Guard %s", AutoVest.guardFeatures[0] and "Enabled" or "Disabled"), AutoVest.guardFeatures)
-        imgui_funcs.CustomTooltip("When this is disabled all features related to sending guard requests will be disabled.")
+    imgui.PushFont(fontData.medium.ptr)
+
+    imgui.Checkbox(string.format("Guard %s", AutoVest.guardFeatures[0] and "Enabled" or "Disabled"), AutoVest.guardFeatures)
+    imgui_funcs.CustomTooltip("When this is disabled all features related to sending guard requests will be disabled.")
+    imgui.SameLine()
+    imgui.Checkbox(string.format("Accept %s", AutoVest.acceptFeatures[0] and "Enabled" or "Disabled"), AutoVest.acceptFeatures)
+    imgui_funcs.CustomTooltip("When this is disabled all features related to accepting vest requests will be disabled.")
+
+    imgui.Text(string.format("Current Mode: %s", mode))
+    imgui_funcs.CustomTooltip(string.format("Mode is automatically detected but you can use /%s to switch the current mode.", clientCommands.changemode.cmd))
+
+    if isFaction then
         imgui.SameLine()
-        imgui.Checkbox(string.format("Accept %s", AutoVest.acceptFeatures[0] and "Enabled" or "Disabled"), AutoVest.acceptFeatures)
-        imgui_funcs.CustomTooltip("When this is disabled all features related to accepting vest requests will be disabled.")
-
-        imgui.Text(string.format("Current Mode: %s", mode))
-        imgui_funcs.CustomTooltip(string.format("Mode is automatically detected but you can use /%s to switch the current mode.", clientCommands.changemode.cmd))
-
-        imgui.Indent()
-        if imgui.Button("Skin List") then
-            menu.Skins.window[0] = not menu.Skins.window[0]
-        end
-        imgui.SameLine() 
-        if imgui.Button("Name List") then
-            menu.Names.window[0] = not menu.Names.window[0]
-        end
-        imgui.SameLine()
-        imgui.BeginGroup()
-        imgui.Checkbox("Use Names", AutoVest.useNames)
-        imgui_funcs.CustomTooltip("Checks if the player has the names listed below, otherwise it relies on skins.")
-        imgui.SameLine()
-        imgui.SetCursorPosX(imgui.GetCursorPosX() - 7)
-        imgui.SetCursorPosY(imgui.GetCursorPosY() - 1)
-        imgui.Text("(?)")
-        imgui_funcs.CustomTooltip("Names are prioritized over colors and skins.")
-        imgui.EndGroup()
-        imgui.Checkbox(string.format("Auto Send Guard (/%s)", clientCommands.autoguard.cmd), AutoVest.autoGuard)
-        imgui_funcs.CustomTooltip("Auto Send Guard will automatically send a guard request to the nearest player.")
-
-        imgui.SameLine()
-        
-        imgui.Checkbox(string.format("Auto Accept Vest (/%s)", clientCommands.autovest.cmd), accepter.enable)
-        imgui_funcs.CustomTooltip("Accept Vest will automatically accept vest requests.")
-
-        if imgui.Checkbox(string.format("Diamond Donator (/%s)", clientCommands.ddmode.cmd), AutoVest.donor) then
-            timers.Vest.timer = setDonorGuardTime(AutoVest.donor[0])
-        end
-        imgui_funcs.CustomTooltip("Enable for Diamond Donators. Uses /guardnear does not have armor/paused checks.")
-
-        imgui.SameLine()
-
-        imgui.Checkbox(string.format("Allow Everyone (/%s)", clientCommands.vestall.cmd), AutoVest.everyone)
-        imgui_funcs.CustomTooltip("With this enabled, the vest will be applied to everyone on the server.")
-
-        imgui.Unindent()
-
-        imgui.NewLine()
-
-        imgui.Text("Offered To:")
-        imgui.Indent()
-        createFontMenuElement("OfferedTo", "Vest To", Elements.OfferedTo, false)
-        imgui.Unindent()
-        imgui.Text("Offered From:")
-        imgui.Indent()
-        createFontMenuElement("OfferedFrom", "Vest From", Elements.OfferedFrom, false)
-        imgui.Unindent()
-
-        imgui.PopFont()
-    elseif mode == "Faction" then
-        imgui.PushFont(fontData.medium.ptr)
-
-        imgui.Checkbox(string.format("Guard %s", AutoVest.guardFeatures[0] and "Enabled" or "Disabled"), AutoVest.guardFeatures)
-        imgui_funcs.CustomTooltip("When this is disabled all features related to sending guard requests will be disabled.")
-        imgui.SameLine()
-        imgui.Checkbox(string.format("Accept %s", AutoVest.acceptFeatures[0] and "Enabled" or "Disabled"), AutoVest.acceptFeatures)
-        imgui_funcs.CustomTooltip("When this is disabled all features related to accepting vest requests will be disabled.")
-
-        imgui.Text(string.format("Current Mode: %s", mode))
-        imgui_funcs.CustomTooltip(string.format("Mode is automatically detected but you can use /%s to switch the current mode.", clientCommands.changemode.cmd))
-        imgui.SameLine()
-           
         imgui.BeginGroup()
         local badgeLine = cachedList("factionBadges", 0.5, function()
             local parts = {}
@@ -200,64 +191,61 @@ local function renderGuard()
         imgui_funcs.TextColoredRGB(badgeLine)
         imgui.EndGroup()
         imgui_funcs.CustomTooltip("Colors you are currently guarding [Factions].")
+    end
 
-        imgui.Indent()
+    imgui.Indent()
 
-        if imgui.Button("Skin List") then
-            menu.Skins.window[0] = not menu.Skins.window[0]
-        end
-        imgui.SameLine()
+    if imgui.Button("Skin List") then
+        menu.Skins.window[0] = not menu.Skins.window[0]
+    end
+    imgui.SameLine()
+    if isFaction then
         imgui.Checkbox("Use Skins", AutoVest.useSkins)
         imgui_funcs.CustomTooltip("Checks if the player has the skins listed below, otherwise it relies on color.")
-        imgui.SameLine() 
-        if imgui.Button("Name List") then
-            menu.Names.window[0] = not menu.Names.window[0]
-        end
         imgui.SameLine()
-        imgui.BeginGroup()
-        imgui.Checkbox("Use Names", AutoVest.useNames)
-        imgui_funcs.CustomTooltip("Checks if the player has the names listed below, otherwise it relies on skins.")
-        imgui.SameLine()
-        imgui.SetCursorPosX(imgui.GetCursorPosX() - 7)
-        imgui.SetCursorPosY(imgui.GetCursorPosY() - 1)
-        imgui.Text("(?)")
-        imgui_funcs.CustomTooltip("Names are prioritized over colors and skins.")
-        imgui.EndGroup()
-        imgui.Checkbox(string.format("Auto Send Guard (/%s)", clientCommands.autoguard.cmd), AutoVest.autoGuard)
-        imgui_funcs.CustomTooltip("Auto Send Guard will automatically send a guard request to the nearest player.")
-
-        imgui.SameLine()
-        
-        imgui.Checkbox(string.format("Auto Accept Vest (/%s)", clientCommands.autovest.cmd), accepter.enable)
-        imgui_funcs.CustomTooltip("Accept Vest will automatically accept vest requests.")
-
-        if imgui.Checkbox(string.format("Diamond Donator (/%s)", clientCommands.ddmode.cmd), AutoVest.donor) then
-            timers.Vest.timer = setDonorGuardTime(AutoVest.donor[0])
-        end
-        imgui_funcs.CustomTooltip("Enable for Diamond Donators. Uses /guardnear does not have armor/paused checks.")
-
-        imgui.SameLine()
-
-        imgui.Checkbox(string.format("Allow Everyone (/%s)", clientCommands.vestall.cmd), AutoVest.everyone)
-        imgui_funcs.CustomTooltip("With this enabled, the vest will be applied to everyone on the server.")
-
-        imgui.Unindent()
-
-        imgui.NewLine()
-
-        imgui.Text("Offered To:")
-        imgui.Indent()
-        createFontMenuElement("OfferedTo", "Vest To", Elements.OfferedTo, false)
-        imgui.Unindent()
-        imgui.Text("Offered From:")
-        imgui.Indent()
-        createFontMenuElement("OfferedFrom", "Vest From", Elements.OfferedFrom, false)
-        imgui.Unindent()
-
-        imgui.PopFont()
-    else
-        imgui.Text("Mode not found.")
     end
+    if imgui.Button("Name List") then
+        menu.Names.window[0] = not menu.Names.window[0]
+    end
+    imgui.SameLine()
+    imgui.BeginGroup()
+    imgui.Checkbox("Use Names", AutoVest.useNames)
+    imgui_funcs.CustomTooltip("Checks if the player has the names listed below, otherwise it relies on skins.")
+    imgui.SameLine()
+    imgui.SetCursorPosX(imgui.GetCursorPosX() - scaleM.f(7))
+    imgui.SetCursorPosY(imgui.GetCursorPosY() - scaleM.f(1))
+    imgui.Text("(?)")
+    imgui_funcs.CustomTooltip("Names are prioritized over colors and skins.")
+    imgui.EndGroup()
+
+    imgui.Checkbox(string.format("Auto Send Guard (/%s)", clientCommands.autoguard.cmd), AutoVest.autoGuard)
+    imgui_funcs.CustomTooltip("Auto Send Guard will automatically send a guard request to the nearest player.")
+    imgui.SameLine()
+    imgui.Checkbox(string.format("Auto Accept Vest (/%s)", clientCommands.autovest.cmd), accepter.enable)
+    imgui_funcs.CustomTooltip("Accept Vest will automatically accept vest requests.")
+
+    if imgui.Checkbox(string.format("Diamond Donator (/%s)", clientCommands.ddmode.cmd), AutoVest.donor) then
+        timers.Vest.timer = setDonorGuardTime(AutoVest.donor[0])
+    end
+    imgui_funcs.CustomTooltip("Enable for Diamond Donators. Uses /guardnear does not have armor/paused checks.")
+    imgui.SameLine()
+    imgui.Checkbox(string.format("Allow Everyone (/%s)", clientCommands.vestall.cmd), AutoVest.everyone)
+    imgui_funcs.CustomTooltip("With this enabled, the vest will be applied to everyone on the server.")
+
+    imgui.Unindent()
+
+    imgui.NewLine()
+
+    imgui.Text("Offered To:")
+    imgui.Indent()
+    createFontMenuElement("OfferedTo", "Vest To", Elements.OfferedTo, false)
+    imgui.Unindent()
+    imgui.Text("Offered From:")
+    imgui.Indent()
+    createFontMenuElement("OfferedFrom", "Vest From", Elements.OfferedFrom, false)
+    imgui.Unindent()
+
+    imgui.PopFont()
 end
 
 local function renderGroups(mode)
@@ -277,22 +265,22 @@ local function renderGroups(mode)
         imgui_funcs.CustomTooltip("Automatically types /badge after spawning from the hospital.")
 
         imgui.Checkbox("Show Cades", Faction.showCades)
-        imgui_funcs.CustomTooltip("?")
+        imgui_funcs.CustomTooltip("Show HQ radio messages when any faction member deploys or destroys a barricade.")
         imgui.SameLine()
         imgui.Checkbox("Show Cades Locally", Faction.showCadesLocal)
-        imgui_funcs.CustomTooltip("?")
+        imgui_funcs.CustomTooltip("Only show barricade messages from players near you (~150m). Overrides Show Cades.")
 
         imgui.Checkbox("Show Spikes", Faction.showSpikes)
-        imgui_funcs.CustomTooltip("?")
+        imgui_funcs.CustomTooltip("Show HQ radio messages when any faction member deploys or removes a spike strip.")
         imgui.SameLine()
         imgui.Checkbox("Show Spikes Locally", Faction.showSpikesLocal)
-        imgui_funcs.CustomTooltip("?")
+        imgui_funcs.CustomTooltip("Only show spike messages from players near you (~150m). Overrides Show Spikes.")
 
         imgui.Checkbox("Show Cones", Faction.showCones)
-        imgui_funcs.CustomTooltip("?")
+        imgui_funcs.CustomTooltip("Show HQ radio messages when a faction member deploys traffic cones.")
         imgui.SameLine()
         imgui.Checkbox("Show Flares", Faction.showFlares)
-        imgui_funcs.CustomTooltip("?")
+        imgui_funcs.CustomTooltip("Show HQ radio messages when a faction member deploys flares.")
 
         imgui.Unindent()
 
@@ -347,6 +335,7 @@ local function renderVehicleStorage()
             menu.VehicleStorage.window[0] = false
         end
     end
+    imgui_funcs.CustomTooltip("Enable vehicle storage tracking and its on-screen window.")
     imgui.SameLine()
     if imgui.Button("Reset Defaults") then
         VehicleStorage("reset")
@@ -354,10 +343,12 @@ local function renderVehicleStorage()
         vehicleStorageBgAlpha[0] = VehicleStorage.BackgroundColor.w * 100
         vehicleStorageBorderAlpha[0] = VehicleStorage.BorderColor.w * 100
     end
+    imgui_funcs.CustomTooltip("Reset the window's appearance (colors, size, alignment) to defaults.")
     imgui.SameLine()
     if imgui.Button("Reset Vehicle Storage") then
         resetVehicleStorage()
     end
+    imgui_funcs.CustomTooltip(string.format("Clear and repopulate the stored vehicle list (/%s).", clientCommands.resetvst.cmd))
 
     imgui.Text("Menu Settings")
     imgui.Indent()
@@ -366,24 +357,27 @@ local function renderVehicleStorage()
             menu.VehicleStorage.window[0] = false
         end
     end
+    imgui_funcs.CustomTooltip("Show the on-screen vehicle storage window.")
 
     imgui.SameLine()
     imgui.Checkbox('Chat Open', VehicleStorage.chatInput)
+    imgui_funcs.CustomTooltip("Show the window whenever the chat input box is open.")
     imgui.SameLine()
     imgui.Checkbox('Chat Text', VehicleStorage.chatInputText)
+    imgui_funcs.CustomTooltip("Show the window when your chat text begins with /v.")
     imgui.Unindent()
 
-    imgui.PushItemWidth(20)
+    imgui.PushItemWidth(scaleM.f(20))
     imgui.Text("Appearance")
     imgui.Indent()
     imgui.DragFloat('Border Size##Vstorage', VehicleStorage.BorderSize, 1, 1, 5, "%.f")
     imgui.PopItemWidth()
     imgui.SameLine()
-    imgui.PushItemWidth(20)
+    imgui.PushItemWidth(scaleM.f(20))
     imgui.DragFloat('Rounding##Vstorage', VehicleStorage.Rounding, 1, 0, 10, "%.f")
     imgui.PopItemWidth()
     imgui.SameLine()
-    imgui.PushItemWidth(125)
+    imgui.PushItemWidth(scaleM.f(125))
     if imgui.BeginCombo("Align##Vstorage", findPivotIndex(VehicleStorage.Pivot)) then
         for i = 1, #pivotTypes do
             local pivot = pivotTypes[i]
@@ -407,7 +401,7 @@ local function renderVehicleStorage()
         vehicleStorageBgAlpha[0] = vehicleStorageBgClr[3] * 100
     end
     imgui.SameLine()
-    imgui.PushItemWidth(70)
+    imgui.PushItemWidth(scaleM.f(70))
     if imgui.SliderFloat('##Background Alpha', vehicleStorageBgAlpha, 0, 100, "Alpha: %.0f%%") then
         vehicleStorageBgClr[3] = vehicleStorageBgAlpha[0] / 100
         VehicleStorage.BackgroundColor.w = vehicleStorageBgClr[3]
@@ -421,7 +415,7 @@ local function renderVehicleStorage()
         vehicleStorageBorderAlpha[0] = vehicleStorageBorderClr[3] * 100
     end
     imgui.SameLine()
-    imgui.PushItemWidth(70)
+    imgui.PushItemWidth(scaleM.f(70))
     if imgui.SliderFloat('##Border Alpha', vehicleStorageBorderAlpha, 0, 100, "Alpha: %.0f%%") then
         vehicleStorageBorderClr[3] = vehicleStorageBorderAlpha[0] / 100
         VehicleStorage.BorderColor.w = vehicleStorageBorderClr[3]
@@ -436,26 +430,50 @@ local function renderFastMapSettings()
     imgui.Text("Fast Map")
     imgui.Indent()
     imgui.Checkbox(string.format('Enable %s##FastMap', FastMap.Enable[0] and "On" or "Off"), FastMap.Enable)
+    imgui_funcs.CustomTooltip("Enable the Fast Map: a full-screen world map with zoom, drag and click-to-waypoint (hold M to view).")
     imgui.SameLine()
     imgui.Checkbox(string.format('Auto Waypoint %s##FastMapAutoWaypoint', FastMap.AutoWaypoint[0] and "On" or "Off"), FastMap.AutoWaypoint)
+    imgui_funcs.CustomTooltip("Restore your last placed waypoint automatically when you load into the server.")
     imgui.SameLine()
     imgui.Checkbox(string.format('Use HD Map %s##FastMapUseHD', FastMap.UseHD[0] and "On" or "Off"), FastMap.UseHD)
+    imgui_funcs.CustomTooltip("Use the higher-resolution map texture (sharper, uses more memory).")
     imgui.SameLine()
     imgui.Checkbox(string.format('Mini Map Fixed North %s##FastMapFixedNorth', FastMap.FixedNorth[0] and "On" or "Off"), FastMap.FixedNorth)
+    imgui_funcs.CustomTooltip("Keep the MiniMap fixed with north up instead of rotating with your camera.")
+    -- FastMap fills the screen minus this per-edge padding; recompute live.
+    imgui.Text("Full Map Edge Padding")
+    imgui.PushItemWidth(scaleM.f(200))
+    if imgui.SliderFloat("##FastMapEdgePadding", FastMap.EdgePadding, 0, 200, "%.0f px") then
+        menu.FastMap.size.x = screenRes.x - FastMap.EdgePadding[0] * 2
+        menu.FastMap.size.y = screenRes.y - FastMap.EdgePadding[0] * 2
+    end
+    imgui.PopItemWidth()
+    imgui_funcs.CustomTooltip("Gap between the Fast Map and the screen edges, in pixels.")
     imgui.Unindent()
 
     imgui.Text("Mini Map")
     imgui.Indent()
-    --
-    if imgui.SliderFloat2("##MiniMapSize", minimapSize, 100, 400, "%.f") then
-        menu["MiniMap"].size.x = minimapSize[0]
-        menu["MiniMap"].size.y = minimapSize[1]
+    -- MiniMap base size (design px); rendered size = base x UI factor, applied
+    -- live and persisted. Base range is generous so big UI scales can go large.
+    imgui.PushItemWidth(scaleM.f(200))
+    if imgui.SliderFloat2("##MiniMapSize", FastMap.MiniMapSize, 100, 1000, "%.f") then
+        menu.MiniMap.size.x = scaleM.i(FastMap.MiniMapSize[0])
+        menu.MiniMap.size.y = scaleM.i(FastMap.MiniMapSize[1])
+        scaleM.clampToScreen(menu.MiniMap.size)
     end
+    imgui.PopItemWidth()
+    imgui_funcs.CustomTooltip("MiniMap width and height in pixels (scaled by your UI scale).")
+    imgui.Unindent()
+
+    imgui.Text("Colors")
+    imgui.Indent()
+    editColor('##FastMap Border Color Editor', fastmapBorderClr, FastMap.BorderColor, "Full Map Border", true)
+    editColor('##MiniMap Border Color Editor', minimapBorderClr, FastMap.MiniMapBorderColor, "Mini Map Border", true)
     imgui.Unindent()
 end
 
 local function renderMainSettings()
-    imgui.SetCursorPosY(30)
+    imgui.SetCursorPosY(scaleM.f(30))
     imgui.PushFont(fontData.medium.ptr)
     if imgui.BeginChild("##SideButtons", child_size1, false) then
         for i, button in ipairs(sideMenuButtons) do
@@ -709,7 +727,7 @@ end
 
 local function renderChargeMenu()
     imgui.PushFont(fontData.medium.ptr)
-    imgui.SetCursorPosY(30)
+    imgui.SetCursorPosY(scaleM.f(30))
     if imgui.BeginChild("charges", chargeChildSize, false) then
         if #chargeList.Charges > 0 then
             imgui.Columns(chargeColumns[0], "ChargesColumns", false)
@@ -836,7 +854,7 @@ local function renderSkins()
                 return { list = list }
             end).list
 
-            imgui.SetCursorPosX(8)
+            imgui.SetCursorPosX(scaleM.f(8))
             imgui.PushItemWidth(skinSelectedWidth[0])
             imgui.InputText("##selected_skins", skinSelectedText, sizeof(skinSelectedText), imgui.InputTextFlags.ReadOnly)
             imgui.PopItemWidth()
@@ -849,15 +867,15 @@ local function renderSkins()
             end
             imgui_funcs.CustomTooltip("Copy selected skin IDs to clipboard")
 
-            imgui.SetCursorPosX(8)
-            skinChildSize.y = menu.Skins.size.y - imgui.GetCursorPos().y - 8
+            imgui.SetCursorPosX(scaleM.f(8))
+            skinChildSize.y = menu.Skins.size.y - imgui.GetCursorPos().y - scaleM.f(8)
             if imgui.BeginChild("mainSkinList", skinChildSize, false) then
                 local startPos = imgui.GetCursorPos()
                 for index, skinId in ipairs(skinList) do
                     local column = (index - 1) % skinColumns[0]
                     local row = math.floor((index - 1) / skinColumns[0])
                     local posX = startPos.x + column * (skinImageSize.x + skinSpacing[0])
-                    local posY = startPos.y + row * (skinImageSize.y + (skinSpacing[0] / 4) + 5)
+                    local posY = startPos.y + row * (skinImageSize.y + (skinSpacing[0] / 4) + scaleM.f(5))
                     imgui.SetCursorPosX(posX)
                     imgui.SetCursorPosY(posY)
                     
@@ -880,7 +898,7 @@ local function renderSkins()
             imgui.EndChild()
         else
             imgui.SetCursorPos(cursorMenuPos)
-            skinChildSize.y = menu.Skins.size.y - imgui.GetCursorPos().y - 8
+            skinChildSize.y = menu.Skins.size.y - imgui.GetCursorPos().y - scaleM.f(8)
             if imgui.BeginChild("SkinList", skinChildSize, false) then
                 imgui.SetCursorPosY(imgui.GetScrollY())
                 if imgui.BeginChild("ReturnButton", skinReturnButtonSize, false) then
@@ -897,7 +915,7 @@ local function renderSkins()
                     local column = skinId % skinColumns[0]
                     local row = math.floor(skinId / skinColumns[0])
                     local posX = startPos.x + column * (skinImageSize.x + skinSpacing[0])
-                    local posY = startPos.y + row * (skinImageSize.y + (skinSpacing[0] / 4) + 5)
+                    local posY = startPos.y + row * (skinImageSize.y + (skinSpacing[0] / 4) + scaleM.f(5))
                     imgui.SetCursorPosX(posX)
                     imgui.SetCursorPosY(posY)
 
@@ -951,7 +969,7 @@ local function renderSkins()
                     local column = (index - 1) % skinColumns[0]
                     local row = math.floor((index - 1) / skinColumns[0])
                     local posX = startPos.x + column * (skinImageSize.x + skinSpacing[0])
-                    local posY = startPos.y + row * (skinImageSize.y + (skinSpacing[0] / 4) + 5)
+                    local posY = startPos.y + row * (skinImageSize.y + (skinSpacing[0] / 4) + scaleM.f(5))
                     imgui.SetCursorPosX(posX)
                     imgui.SetCursorPosY(posY)
 
@@ -1006,7 +1024,7 @@ local function renderNames()
         AutoVest.names = {}
     end
 
-    imgui.SetCursorPosX(8)
+    imgui.SetCursorPosX(scaleM.f(8))
     local getCursorPos = imgui.GetCursorPos()
     NameChildSize.y = menu.Names.size.y - getCursorPos.y - 8
     if imgui.BeginChild("##names", NameChildSize, false) then
@@ -1023,7 +1041,7 @@ local function renderNames()
                 end
                 imgui.PopItemWidth()
                 imgui.SameLine()
-                imgui.SetCursorPosX(imgui.GetCursorPosX() - 4)
+                imgui.SetCursorPosX(imgui.GetCursorPosX() - scaleM.f(4))
                 if imgui.Button("x##"..name) then
                     AutoVest.names[name] = nil
                 end
@@ -1044,7 +1062,7 @@ local function renderNames()
             end
             imgui.PopItemWidth()
             imgui.SameLine()
-            imgui.SetCursorPosX(imgui.GetCursorPosX() - 4)
+            imgui.SetCursorPosX(imgui.GetCursorPosX() - scaleM.f(4))
             if imgui.Button("x##"..name) then
                 NewNames[name] = nil
                 AutoVest.names[name] = nil
@@ -1076,8 +1094,8 @@ local function renderVStorageMenu()
 
     VehicleStorage.Vehicles[playerName] = VehicleStorage.Vehicles[playerName] or {}
 
-    imgui.SetCursorPosX(imgui.GetWindowWidth() - 20)
-    imgui.SetCursorPosY(5)
+    imgui.SetCursorPosX(imgui.GetWindowWidth() - scaleM.f(20))
+    imgui.SetCursorPosY(scaleM.f(5))
     imgui.PushFont(fontData.xsmall.ptr)
     local textColor = menu.VehicleStorage.dragging[0] and imguiRGBA["REALGREEN"] or imguiRGBA["REALRED"]
     if imgui_funcs.CustomButton(getImGuiFontIcon("MAP_PIN"), imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], textColor, button_size_small2) then
@@ -1091,36 +1109,54 @@ local function renderVStorageMenu()
         imgui_funcs.CustomTooltip(draggingTooltip)
     end
 
-    imgui.SetCursorPosX(imgui.GetWindowWidth() - 40)
-    imgui.SetCursorPosY(5)
+    imgui.SetCursorPosX(imgui.GetWindowWidth() - scaleM.f(36))
+    imgui.SetCursorPosY(scaleM.f(5))
     imgui.PushFont(fontData.xsmall.ptr)
-    if imgui_funcs.CustomButton(getImGuiFontIcon("LOCK"), imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["REALGREEN"], button_size_small2) then
+    if imgui_funcs.CustomButton(getImGuiFontIcon("LOCK").. "##Lock", imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["REALGREEN"], button_size_small2) then
         sampSendChat("/pvlock")
     end
     imgui.PopFont()
+    imgui_funcs.CustomTooltip("Lock and unlock the vehicle from the storage window.")
+
+    imgui.SetCursorPosX(imgui.GetWindowWidth() - scaleM.f(52))
+    imgui.SetCursorPosY(scaleM.f(5))
+    imgui.PushFont(fontData.xsmall.ptr)
+    if imgui_funcs.CustomButton(getImGuiFontIcon("CAR_SIDE"), imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["REALGREEN"], button_size_small2) then
+        safeThread("thread:entervehicle:1", function()
+            local car, _ = storeClosestEntities(ped)
+            if isCharInAnyCar(ped) then
+                taskLeaveCar(ped, car)
+            else
+                taskEnterCarAsDriver(ped, car, 5000)
+            end
+            return
+        end)
+    end
+    imgui.PopFont()
+    imgui_funcs.CustomTooltip("Enter or exit the vehicle you are near.")
 
     local textSize = imgui_funcs.calcTextSize(menu.VehicleStorage.title())
     imgui.SetCursorPosX(imgui.GetWindowWidth() / 2 - textSize.x / 2)
-    imgui.SetCursorPosY(5)
+    imgui.SetCursorPosY(scaleM.f(5))
     imgui.PushFont(fontData.medium.ptr)
     imgui_funcs.TextColoredRGB(menu.VehicleStorage.title())
 
-    imgui.SetCursorPosX(10)
-    imgui.SetCursorPosY(25)
-    if imgui.BeginChild("##vehicles", imgui.ImVec2(325, 133.5), false) then
+    imgui.SetCursorPosX(scaleM.f(10))
+    imgui.SetCursorPosY(scaleM.f(25))
+    if imgui.BeginChild("##vehicles", scaleM.v2(325, 133.5), false) then
         imgui_funcs.TextColoredRGB("ID")
-        imgui.SameLine(30)
+        imgui.SameLine(scaleM.f(30))
         imgui_funcs.TextColoredRGB("Status")
-        imgui.SameLine(95)
+        imgui.SameLine(scaleM.f(95))
         imgui_funcs.TextColoredRGB("Vehicle")
-        imgui.SameLine(180)
+        imgui.SameLine(scaleM.f(180))
         imgui_funcs.TextColoredRGB("Location")
-        imgui.SetCursorPosY(imgui.GetCursorPosY() - 1)
+        imgui.SetCursorPosY(imgui.GetCursorPosY() - scaleM.f(1))
 
         for index, value in pairs(VehicleStorage.Vehicles[playerName]) do
             imgui_funcs.TextColoredRGB(tostring(index))
 
-            imgui.SameLine(30)
+            imgui.SameLine(scaleM.f(30))
             imgui.PushStyleVarVec2(imgui.StyleVar.FramePadding, imgui.ImVec2(4, 1))
             local vehStatus = removeHexBrackets(value.status)
             local vehColor = statusVehicleColors[value.status] or imguiRGBA["RED"]
@@ -1131,12 +1167,12 @@ local function renderVStorageMenu()
             end
             imgui.PopStyleVar()
 
-            imgui.SameLine(95)
+            imgui.SameLine(scaleM.f(95))
             imgui_funcs.TextColoredRGB(value.vehicle)
 
-            imgui.SameLine(180)
+            imgui.SameLine(scaleM.f(180))
             imgui_funcs.TextColoredRGB(value.location)
-            imgui.SetCursorPosY(imgui.GetCursorPosY() - 2)
+            imgui.SetCursorPosY(imgui.GetCursorPosY() - scaleM.f(2))
         end
     end
 
@@ -1148,7 +1184,7 @@ local renderATMTargetInput -- forward declaration: renderATM calls it, defined b
 
 local function renderATM()
     imgui.PushFont(fontData.large.ptr)
-    if imgui.BeginChild("##atm_content", imgui.ImVec2(menu.ATM.size.x, menu.ATM.size.y - 35), false) then
+    if imgui.BeginChild("##atm_content", imgui.ImVec2(menu.ATM.size.x, menu.ATM.size.y - scaleM.f(35)), false) then
         imgui.SetCursorPos(imgui.ImVec2(0, 0))
 
         local cashText = string.format("{%06x}Cash:{STANDART} ${FFFFFF}%s", clr_REALGREEN, formatNumber(menu.ATM.handBalance[0]))
@@ -1161,23 +1197,23 @@ local function renderATM()
 
         imgui.PopFont()
 
-        imgui.SetCursorPosY(60)
+        imgui.SetCursorPosY(scaleM.f(60))
         imgui.PushFont(fontData.medium.ptr)
 
-        imgui.SetCursorPosX(30)
+        imgui.SetCursorPosX(scaleM.f(30))
         imgui.AlignTextToFramePadding()
         imgui.Text("Amount:")
         imgui.SameLine()
-        imgui.PushItemWidth(160)
+        imgui.PushItemWidth(scaleM.f(160))
         imgui.InputText("##atm_amount", menu.ATM.inputAmount, sizeof(menu.ATM.inputAmount))
         imgui.PopItemWidth()
 
-        imgui.SetCursorPosY(imgui.GetCursorPosY() + 15)
-        imgui.SetCursorPosX(30)
+        imgui.SetCursorPosY(imgui.GetCursorPosY() + scaleM.f(15))
+        imgui.SetCursorPosX(scaleM.f(30))
         renderATMTargetInput()
 
-        imgui.SetCursorPosY(imgui.GetCursorPosY() + 30)
-        imgui.SetCursorPosX((menu.ATM.size.x - 300) / 2)
+        imgui.SetCursorPosY(imgui.GetCursorPosY() + scaleM.f(30))
+        imgui.SetCursorPosX((menu.ATM.size.x - scaleM.f(300)) / 2)
         if imgui_funcs.CustomButton("Deposit", atmDepositColor, atmDepositHoverClr, atmDepositActClr, imguiRGBA["WHITE"], atmBtnSize) then
             local ammount = tonumber(_str(menu.ATM.inputAmount))
             if ammount > 0 then
@@ -1204,7 +1240,7 @@ local function renderATM()
 end
 
 function renderATMTargetInput() -- assigns the forward-declared local above
-    imgui.PushItemWidth(160)
+    imgui.PushItemWidth(scaleM.f(160))
     local input_str = str(menu.ATM.inputTarget)
     if input_str == "" then
         imgui.PushStyleColor(imgui.Col.Text, imgui.ImVec4(0.5, 0.5, 0.5, 1.0))

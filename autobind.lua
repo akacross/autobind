@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b44")
+script_version("1.8.32b45")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -287,8 +287,9 @@ local dependencies = {
             "autobind/vest.lua", 
             "autobind/lockers.lua", 
             "autobind/features.lua", 
-            "autobind/hud.lua", 
-            "autobind/ui/style.lua", 
+            "autobind/hud.lua",
+            "autobind/ui/scale.lua",
+            "autobind/ui/style.lua",
             "autobind/ui/widgets.lua", 
             "autobind/ui/menus.lua"
         }
@@ -684,6 +685,7 @@ local vestM = require('autobind.vest') -- de-globalized: use vestM.* (resetAccep
 local lockersM = require('autobind.lockers') -- NOT `lockers`: that's the entry's runtime state table (shadowing hazard)
 lockersM.init(core)
 local hudM = require('autobind.hud') -- de-globalized: use hudM.* (createFonts/createFont/drawElements/dragElements)
+local scaleM = require('autobind.ui.scale') -- centralized resolution-aware UI scaling (leaf: only requires mimgui). See docs/RESPONSIVE_UI_PLAN.md
 local widgetsM = require('autobind.ui.widgets') -- before ui.style: pivotTypes there uses getImGuiFontIcon at load
 local styleM = require('autobind.ui.style')
 -- de-globalized (widgets + style): the exports are bound by name here so
@@ -940,7 +942,8 @@ Settings = {
     mustTargetToFrisk = new.bool(false),
     mustAimToFrisk = new.bool(true),
     friskOnlyInjured = new.bool(true),
-    blankMessagesAtConnection = new.bool(true)
+    blankMessagesAtConnection = new.bool(true),
+    uiScale = new.float(1.0) -- user UI-scale multiplier (Phase 3 slider); 1.0 = auto resolution scaling only
 }
 
 Family = {
@@ -1069,6 +1072,23 @@ Windows = {
         ATM = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
         MiniMap = imgui.ImVec2(screenRes.x - (screenRes.x * 0.5), screenRes.y - (screenRes.y * 0.5))
     },
+    -- Persisted open/closed state per window. Each menu[name].window bool is a
+    -- SHARED reference to the matching entry here (wired right after the menu
+    -- table), so Windows is the master: this saves to windows.json on exit and
+    -- restores on load — a window left open reappears open. Defaults mirror the
+    -- menu table's originals. Confirm (the transient update prompt) is
+    -- deliberately omitted so it can't auto-reopen on launch.
+    states = {
+        Settings = new.bool(false),
+        Charges = new.bool(false),
+        Names = new.bool(false),
+        Skins = new.bool(false),
+        ATM = new.bool(false),
+        VehicleStorage = new.bool(false),
+        Wanted = new.bool(true),
+        FastMap = new.bool(false),
+        MiniMap = new.bool(true)
+    },
     colors = {
         titleBar = imgui.ImVec4(imguiRGBA.TWPURPLE.x, imguiRGBA.TWPURPLE.y, imguiRGBA.TWPURPLE.z, imguiRGBA.TWPURPLE.w),
         main = imgui.ImVec4(imguiRGBA.TWPURPLEALT.x, imguiRGBA.TWPURPLEALT.y, imguiRGBA.TWPURPLEALT.z, imguiRGBA.TWPURPLEALT.w),
@@ -1165,6 +1185,14 @@ FastMap = {
     AutoWaypoint = new.bool(false),
     WaypointPos = imgui.ImVec2(0, 0),
     IconScale = new.float[1](2.0),
+    -- separate border-frame colors for the two map windows (editable in the
+    -- Fast Map settings tab); default to the theme accent.
+    BorderColor = imgui.ImVec4(imguiRGBA.TWPURPLE.x, imguiRGBA.TWPURPLE.y, imguiRGBA.TWPURPLE.z, 1.0),
+    MiniMapBorderColor = imgui.ImVec4(imguiRGBA.TWPURPLE.x, imguiRGBA.TWPURPLE.y, imguiRGBA.TWPURPLE.z, 1.0),
+    -- FastMap fills the screen minus this padding (px) on each edge.
+    EdgePadding = new.float[1](24.0),
+    -- MiniMap base size (design px at 1.0x UI scale); rendered size = base x factor.
+    MiniMapSize = new.float[2](350.0, 350.0),
     IconSizes = {
         Checkpoint = new.float[1](3.5),
         Icon = new.float[1](2.5),
@@ -1216,6 +1244,16 @@ DefaultKeybinds = deepCopyCdata(Keybinds)
 -- Clear and Load Configs
 core.clearConfigs()
 core.loadAllConfigs()
+
+-- UI scaling (Phase 3): own all scaling ourselves. Disable mimgui's built-in
+-- DPI font/style scaling so it can't double-apply on top of scaleM (guarded for
+-- mimgui builds without the setter). Then seed scaleM with the persisted
+-- UI-scale multiplier BEFORE the scaled constants + font atlas bake below, so
+-- the whole UI is built at the user's scale. No rebuild callbacks are
+-- registered yet, so this just sets the factor. OS DPI is folded in later, at
+-- OnInitialize, once the renderer exists.
+pcall(function() imgui.SetDpiScalingMode(0) end)
+scaleM.recompute(Settings.uiScale[0])
 
 chatMessageTemp = function(message, color, prefixColor)
     if isSampAvailable() then
@@ -1836,7 +1874,7 @@ menu = {
 		window = new.bool(false),
         conditions = function() return FastMap.Enable[0] and menuDefaultConditions() end,
         pos = Windows.positions.FastMap,
-        size = imgui.ImVec2(screenRes.x - 380, screenRes.y - 380),
+        size = imgui.ImVec2(0, 0), -- computed in buildWindowSizes: screen minus FastMap.EdgePadding
         pivot = imgui.ImVec2(0.5, 0.5),
         dragging = new.bool(true),
         titlebarHeight = new.int(-1),
@@ -1852,7 +1890,7 @@ menu = {
 		window = new.bool(true),
         conditions = function() return FastMap.Enable[0] and menuDefaultConditions() and not menu.FastMap.window[0] end,
         pos = Windows.positions.MiniMap,
-        size = imgui.ImVec2(350, 350),
+        size = imgui.ImVec2(0, 0), -- computed in buildWindowSizes: FastMap.MiniMapSize x UI factor
         pivot = imgui.ImVec2(0.5, 0.5),
         dragging = new.bool(true),
         titlebarHeight = new.int(-1),
@@ -1861,6 +1899,114 @@ menu = {
         allowCursor = new.bool(false)
     }
 }
+
+-- Make windows.json the master for each window's open state: point every
+-- menu[name].window at the shared Windows.states[name] bool (loaded from
+-- windows.json before this runs, written back on exit via saveAllConfigs). The
+-- throwaway bool the menu table just created is dropped. Confirm has no states
+-- entry, so it keeps its own transient bool and never auto-reopens.
+for name, stateBool in pairs(Windows.states) do
+    if menu[name] then
+        menu[name].window = stateBool
+    end
+end
+
+-- Resolution-aware window sizing (see docs/RESPONSIVE_UI_PLAN.md): scale the
+-- fixed-pixel default sizes and title-bar heights by the UI factor, then clamp
+-- each to the screen so nothing can render off-screen or overflow. Wanted is
+-- auto-sized (0,0) and left alone. The map overlays are handled specially below
+-- (FastMap fills the screen minus padding; MiniMap = its base size x factor) —
+-- all mutate size IN PLACE so customMapData.childSize (a reference) stays live.
+-- Runs before the derived child-size constants below read these sizes.
+local scaledSizeWindows = {
+    Confirm = true, Settings = true, Charges = true, Names = true,
+    Skins = true, ATM = true, VehicleStorage = true
+}
+-- Wrapped as a rebuild callback (Phase 3): the slider/DPI can re-run this. It
+-- captures each window's ORIGINAL size/titlebar once (data._baseSize etc.) and
+-- always derives from those, so repeated rebuilds never compound.
+local function buildWindowSizes()
+    for name, data in pairs(menu) do
+        if scaledSizeWindows[name] and data.size then
+            data._baseSize = data._baseSize or { x = data.size.x, y = data.size.y }
+            data.size.x = scaleM.i(data._baseSize.x)
+            data.size.y = scaleM.i(data._baseSize.y)
+            scaleM.clampToScreen(data.size)
+        end
+        -- title-bar height feeds both the drag math and the title child region;
+        -- keep it proportional to the (now scaled) title font. Overlays use -1.
+        if data.titlebarHeight and data.titlebarHeight[0] > 0 then
+            data._baseTitlebar = data._baseTitlebar or data.titlebarHeight[0]
+            data.titlebarHeight[0] = scaleM.i(data._baseTitlebar)
+        end
+    end
+    -- FastMap: fill the whole screen minus a configurable edge padding (px).
+    local pad = FastMap.EdgePadding[0]
+    menu.FastMap.size.x = screenRes.x - pad * 2
+    menu.FastMap.size.y = screenRes.y - pad * 2
+    -- MiniMap: user base size (persisted, slider-editable) x UI factor.
+    menu.MiniMap.size.x = scaleM.i(FastMap.MiniMapSize[0])
+    menu.MiniMap.size.y = scaleM.i(FastMap.MiniMapSize[1])
+    scaleM.clampToScreen(menu.MiniMap.size)
+end
+buildWindowSizes()
+scaleM.onRebuild(buildWindowSizes)
+
+-- #1 Keep saved window anchors on-screen. Positions are absolute px persisted
+-- across sessions, so one saved at a larger resolution (or a window scaled up)
+-- can strand a window off-screen with its titlebar unreachable. Clamp each
+-- window's (scaled) rect fully into the screen, reusing the drag-clamp box math
+-- (handleWindowDragging). Registered as a rebuild callback so it re-runs on
+-- every UI-scale / resolution change (fires after buildWindowSizes so sizes are
+-- current), plus once now for the freshly loaded positions.
+function clampWindowPositions()
+    for _, data in pairs(menu) do
+        local pos, size, pivot = data.pos, data.size, data.pivot
+        if pos and size and pivot then
+            local border = (data.borderSize and data.borderSize[0]) or 0
+            local w = size.x > 0 and size.x or 0
+            local h = size.y > 0 and size.y or 0
+            local boxX = pos.x - w * pivot.x
+            local boxY = pos.y - h * pivot.y
+            local maxX = math.max(border / 2, screenRes.x - w - border / 2)
+            local maxY = math.max(border / 2, screenRes.y - h - border / 2)
+            if boxX < border / 2 then boxX = border / 2 elseif boxX > maxX then boxX = maxX end
+            if boxY < border / 2 then boxY = border / 2 elseif boxY > maxY then boxY = maxY end
+            pos.x = boxX + w * pivot.x
+            pos.y = boxY + h * pivot.y
+        end
+    end
+end
+clampWindowPositions()
+scaleM.onRebuild(clampWindowPositions)
+
+-- Apply a UI-scale / resolution change. MUST run on the render thread — it is
+-- invoked only from the OnFrame before-frame hook (uiScaleDirty). rebuildFontAtlas
+-- calls mimgui CreateFontsTexture (D3D device work); doing that off the render
+-- thread — e.g. from a lua_thread — crashes the game. recompute() fires the CPU
+-- rebuilds (window sizes/constants + position reclamp); rebuildFontAtlas re-bakes
+-- fonts crisp at the new factor; apply_custom_style re-applies scaled style.
+uiScaleDirty = false
+function commitUIScale()
+    scaleM.recompute(Settings.uiScale[0])
+    rebuildFontAtlas()
+    apply_custom_style(Windows.colors.main)
+end
+
+-- #2 Live resolution-change DETECTION (lua_thread, between frames): only reads
+-- the screen size and flags a change — the mimgui work happens on the render
+-- thread via uiScaleDirty (never touch the renderer from here).
+lua_thread.create(function()
+    while true do
+        wait(1000)
+        local w, h = getScreenResolution()
+        if w and w > 0 and (w ~= screenRes.x or h ~= screenRes.y) then
+            screenRes.x, screenRes.y = w, h
+            uiScaleDirty = true
+            debugMessage(string.format("Resolution changed to %dx%d", w, h), true, true)
+        end
+    end
+end)
 
 initFunctions = {
     function()
@@ -2603,29 +2749,41 @@ function getTextureRect(a, id)
     return u0, v0, u1, v1
 end
 
+-- Font atlas sizes scale with resolution (scale.font(x) == x at 1080p). The
+-- scaled value becomes the logical size everywhere: it is what gets baked into
+-- the atlas (AddFontFromFileTTF) and what loadFontIcons uses, so icons stay
+-- aligned with text. Positions/layout that read these sizes stay consistent.
+-- `base` = design (1.0x) size; rebuildFontAtlas() re-derives the bake size from
+-- it at the current factor (#4 crisp re-scale, in-game DX9 validation).
 fontData = {
     x2large = {
-        size = new.float(18.0),
+        base = 18.0,
+        size = new.float(scaleM.font(18.0)),
         ptr = nil
     },
     xlarge = {
-        size = new.float(16.0),
+        base = 16.0,
+        size = new.float(scaleM.font(16.0)),
         ptr = nil
     },
     large = {
-        size = new.float(14.0),
+        base = 14.0,
+        size = new.float(scaleM.font(14.0)),
         ptr = nil
     },
     medium = {
-        size = new.float(12.0),
+        base = 12.0,
+        size = new.float(scaleM.font(12.0)),
         ptr = nil
     },
     small = {
-        size = new.float(10.0),
+        base = 10.0,
+        size = new.float(scaleM.font(10.0)),
         ptr = nil
     },
     xsmall = {
-        size = new.float(8.0),
+        base = 8.0,
+        size = new.float(scaleM.font(8.0)),
         ptr = nil
     }
 }
@@ -2781,6 +2939,17 @@ end
 imgui.OnInitialize(function()
     imgui.GetIO().IniFilename = nil
 
+    -- Phase 3 DPI fold. The font atlas is about to bake at the resolution x
+    -- user-scale factor; record that as the baked baseline. Then fold the OS
+    -- DPI into scaleM (fires the rebuild callbacks so layout constants match),
+    -- and apply DPI to fonts via FontGlobalScale instead of re-baking the atlas
+    -- (FontGlobalScale = current / baked = DPI). D==1.0 for ~all setups, so
+    -- this is a no-op there. Guarded for mimgui builds without GetDpiScale.
+    fontBakedFactor = scaleM.get()
+    local okDpi, d = pcall(function() return imgui.GetDpiScale() end)
+    scaleM.setDpi(okDpi and d or 1.0)
+    imgui.GetIO().FontGlobalScale = scaleM.get() / fontBakedFactor
+
     local defaultFont = Files.trebucbd
     assert(doesFileExist(defaultFont), string.format('[%s] Font "%s" doesn\'t exist!', shortName:upper(), defaultFont))
     if doesFileExist(Files.samsungSans) then
@@ -2789,7 +2958,7 @@ imgui.OnInitialize(function()
     else
         debugMessage("Font Samsung Sans not found, using default font.", true, true)
     end
-
+    fontDefaultPath = defaultFont -- reused by rebuildFontAtlas() for the crisp re-bake
     for _, font in pairs(fontData) do
         font.ptr = imgui.GetIO().Fonts:AddFontFromFileTTF(defaultFont, font.size[0])
         if fa then
@@ -2809,6 +2978,47 @@ imgui.OnInitialize(function()
     waitAndLoadTexture("mapIcons")
 end)
 
+-- #4 Crisp fonts at scale: re-bake the atlas at the current factor so scaled
+-- glyphs are sharp instead of FontGlobalScale-upsampled. Called ONLY from
+-- commitUIScale on the render thread — CreateFontsTexture is D3D device work and
+-- crashes off-thread; and the OLD texture MUST be released (InvalidateFontsTexture)
+-- before re-creating, or DX9 faults. All-or-nothing under pcall; on failure it
+-- latches fontRebuildDisabled and falls back to the soft FontGlobalScale delta.
+fontRebuildDisabled = false
+local fontRebuildOrder = { "medium", "x2large", "xlarge", "large", "small", "xsmall" }
+function rebuildFontAtlas()
+    if not fontDefaultPath then return end
+    if fontRebuildDisabled then -- soft fallback: scale via FontGlobalScale delta
+        if fontBakedFactor then imgui.GetIO().FontGlobalScale = scaleM.get() / fontBakedFactor end
+        return
+    end
+    local ok, err = pcall(function()
+        -- Release the current D3D font texture FIRST, so CreateFontsTexture below
+        -- builds from a clean state (mirrors startup, where no texture exists yet).
+        -- Re-creating without releasing crashed the DX9 backend.
+        imgui.InvalidateFontsTexture()
+        local fonts = imgui.GetIO().Fonts
+        fonts:Clear()
+        for _, key in ipairs(fontRebuildOrder) do
+            local font = fontData[key]
+            font.size[0] = scaleM.font(font.base)
+            font.ptr = fonts:AddFontFromFileTTF(fontDefaultPath, font.size[0])
+            if fa then
+                imgui_funcs.loadFontIcons(true, font.size[0], fa.min_range, fa.max_range, Files.fawesome5)
+            end
+        end
+        imgui.CreateFontsTexture()
+    end)
+    if ok then
+        fontBakedFactor = scaleM.get()
+        imgui.GetIO().FontGlobalScale = 1.0 -- baked at the exact factor now: crisp, no delta
+    else
+        fontRebuildDisabled = true
+        if fontBakedFactor then imgui.GetIO().FontGlobalScale = scaleM.get() / fontBakedFactor end
+        print("[uiscale] font atlas rebuild failed, fell back to FontGlobalScale: " .. tostring(err))
+    end
+end
+
 noBackground = imgui.ImVec4(0, 0, 0, 0)
 windowPadding = imgui.ImVec2(0, 0)
 windowMinSize = imgui.ImVec2(0, 0)
@@ -2821,77 +3031,85 @@ hoveredWindowColor = new.float[4](1, 1, 1, 1)
 activeWindowColor = new.float[4](1, 1, 1, 1)
 textWindowColor = new.float[4](1, 1, 1, 1)
 
-button_size_small = imgui.ImVec2(75, 75)
-button_size_large = imgui.ImVec2(165, 75)
-child_size1 = imgui.ImVec2(85, 380)
-child_size2 = imgui.ImVec2(515, 88)
-child_size_pages = imgui.ImVec2(513, 278)
-child_size_bottom = imgui.ImVec2(400, 20)
-button_size_small2 = imgui.ImVec2(15, 15)
-cursorMenuPos = imgui.ImVec2(8, 38)
+button_size_small = scaleM.v2(75, 75)
+button_size_large = scaleM.v2(165, 75)
+child_size1 = scaleM.v2(85, 380)
+child_size2 = scaleM.v2(515, 88)
+child_size_pages = scaleM.v2(513, 278)
+child_size_bottom = scaleM.v2(400, 20)
+button_size_small2 = scaleM.v2(15, 15)
+cursorMenuPos = scaleM.v2(8, 38)
 
 titleMainPos = imgui.ImVec2(0, 0)
-titleTextPos = imgui.ImVec2(10, 9)
-titleCloseBtnSize = imgui.ImVec2(30, 30)
+titleTextPos = scaleM.v2(10, 9)
+titleCloseBtnSize = scaleM.v2(30, 30)
 
-confirmChildSize = imgui.ImVec2(menu.Confirm.size.x - 10, menu.Confirm.size.y - 38)
-confirmGitLinkPos = imgui.ImVec2(195, 0)
-confirmGitLinkSize = imgui.ImVec2(65, 25)
-confirmLinkCopyPos = imgui.ImVec2(250, 3)
-confirmBetaPos = imgui.ImVec2(145, 0)
-confirmBetaSize = imgui.ImVec2(45, 25)
-confirmCopyBtnSize = imgui.ImVec2(18, 18)
-confirmChangesBtnSize = imgui.ImVec2(75, 30)
-confirmBtnSize = imgui.ImVec2(menu.Confirm.size.x / 3 - 6, 30)
+-- menu.Confirm.size is already scaled (window-size pass above); scale the
+-- chrome offsets subtracted from it too, so the child fills it proportionally.
+confirmChildSize = imgui.ImVec2(menu.Confirm.size.x - scaleM.f(10), menu.Confirm.size.y - scaleM.f(38))
+confirmGitLinkPos = scaleM.v2(195, 0)
+confirmGitLinkSize = scaleM.v2(65, 25)
+confirmLinkCopyPos = scaleM.v2(250, 3)
+confirmBetaPos = scaleM.v2(145, 0)
+confirmBetaSize = scaleM.v2(45, 25)
+confirmCopyBtnSize = scaleM.v2(18, 18)
+confirmChangesBtnSize = scaleM.v2(75, 30)
+confirmBtnSize = imgui.ImVec2(menu.Confirm.size.x / 3 - scaleM.f(6), scaleM.f(30))
 
-mainWidthSpacing = new.float(1.0)
-mainHeightSpacing = new.float(1.0)
+-- pixel spacings scale; column/row counts do not. child_size2 is already
+-- scaled, so the derived button size stays scaled once the trailing pixel
+-- offsets (-1, -6.5) are scaled to match.
+mainWidthSpacing = new.float(scaleM.f(1.0))
+mainHeightSpacing = new.float(scaleM.f(1.0))
 mainNumColumns = new.int(4)
 mainNumRows = new.int(2)
-mainButtonWidth = ((child_size2.x - (mainNumColumns[0] - 1) * mainWidthSpacing[0]) / mainNumColumns[0]) - 1
-mainButtonHeight = ((child_size2.y - (mainNumRows[0] - 1) * mainHeightSpacing[0]) / mainNumRows[0]) - 6.5
+mainButtonWidth = ((child_size2.x - (mainNumColumns[0] - 1) * mainWidthSpacing[0]) / mainNumColumns[0]) - scaleM.f(1)
+mainButtonHeight = ((child_size2.y - (mainNumRows[0] - 1) * mainHeightSpacing[0]) / mainNumRows[0]) - scaleM.f(6.5)
 mainButtonSize = imgui.ImVec2(mainButtonWidth, mainButtonHeight)
-mainPagesCursorPos = imgui.ImVec2(76, 30)
-mainPageRendersCursorPos = imgui.ImVec2(75, 105)
-mainBottomCursorPos = imgui.ImVec2(80, 385)
+mainPagesCursorPos = scaleM.v2(76, 30)
+mainPageRendersCursorPos = scaleM.v2(75, 105)
+mainBottomCursorPos = scaleM.v2(80, 385)
 
+-- Phase 2 inline sweep: pixel sizes/spacings scale; column/row counts, char
+-- buffers and icon strings do not. Child sizes derive from the already-scaled
+-- window sizes, with their chrome offsets scaled to match.
 skinColumns = new.int(8)
-skinImageSize = imgui.ImVec2(50, 80)
-skinBlankSize = imgui.ImVec2(58, 86)
-skinSpacing = new.float(10.0)
-skinScrollSize = new.float(8.0)
+skinImageSize = scaleM.v2(50, 80)
+skinBlankSize = scaleM.v2(58, 86)
+skinSpacing = new.float(scaleM.f(10.0))
+skinScrollSize = new.float(scaleM.f(8.0))
 skinSelectedText = new.char[256]()
 skinLinkIcon = getImGuiFontIcon("LINK")
-skinChildSize = imgui.ImVec2(menu.Skins.size.x - 8, menu.Skins.size.y - 8)
+skinChildSize = imgui.ImVec2(menu.Skins.size.x - scaleM.f(8), menu.Skins.size.y - scaleM.f(8))
 skinUrlWidth = new.float(menu.Skins.size.x / 1.5)
-skinSelectedWidth = new.float(menu.Skins.size.x - 43)
+skinSelectedWidth = new.float(menu.Skins.size.x - scaleM.f(43))
 skinReturnIcon = getImGuiFontIcon("ARROW_LEFT")
-skinReturnButtonSize = imgui.ImVec2(20, 20)
+skinReturnButtonSize = scaleM.v2(20, 20)
 
 NameBuffer = new.char[128]("Name")
-NameItemSpacing = imgui.ImVec2(4, 4)
+NameItemSpacing = scaleM.v2(4, 4)
 NameLinkIcon = getImGuiFontIcon("LINK")
-NameAddButtonSize = imgui.ImVec2(154, 18)
-NameChildSize = imgui.ImVec2(menu.Names.size.x - 12, menu.Names.size.y - 8)
+NameAddButtonSize = scaleM.v2(154, 18)
+NameChildSize = imgui.ImVec2(menu.Names.size.x - scaleM.f(12), menu.Names.size.y - scaleM.f(8))
 NameUrlWidth = new.float(menu.Names.size.x / 1.5)
-NameInputWidth = new.float(140.0)
+NameInputWidth = new.float(scaleM.f(140.0))
 NameRowCount = new.int(3)
 
-lockerWinPadding = imgui.ImVec2(8, 4)
-lockerAddBtnSize = imgui.ImVec2(82, 20)
+lockerWinPadding = scaleM.v2(8, 4)
+lockerAddBtnSize = scaleM.v2(82, 20)
 
-keybindSize = imgui.ImVec2(85, 60)
-keybindSpacing = new.float(80.0)
+keybindSize = scaleM.v2(85, 60)
+keybindSpacing = new.float(scaleM.f(80.0))
 keybindColumns = new.int(3)
-keybindItemSpacing = imgui.ImVec2(2, 2)
+keybindItemSpacing = scaleM.v2(2, 2)
 
-keyEditorPadding = imgui.ImVec2(8, 6)
-keyEditorComboWidth = new.float(50.0)
-keyEditorAddBtnSize = imgui.ImVec2(35, 0)
-keyEditorRemoveBtnSize = imgui.ImVec2(14, 18.5)
+keyEditorPadding = scaleM.v2(8, 6)
+keyEditorComboWidth = new.float(scaleM.f(50.0))
+keyEditorAddBtnSize = scaleM.v2(35, 0)
+keyEditorRemoveBtnSize = scaleM.v2(14, 18.5)
 
 -- Charges
-chargeChildSize = imgui.ImVec2(menu.Charges.size.x - 20, menu.Charges.size.y - 30)
+chargeChildSize = imgui.ImVec2(menu.Charges.size.x - scaleM.f(20), menu.Charges.size.y - scaleM.f(30))
 chargeColumns = new.int(2)
 chargeColumnWidth = new.float(chargeChildSize.x / chargeColumns[0])
 chargeFrameBgClr = imgui.ImVec4(0.200, 0.216, 0.259, 1.00)
@@ -2900,7 +3118,7 @@ chargeFrameBgHoverClr = imgui.ImVec4(0.200, 0.216, 0.259, 1.00)
 chargeFrameCheckMarkClr = imgui.ImVec4(0.200, 0.216, 0.259, 1.00)
 chargeFrameTextClr = imgui.ImVec4(0.200, 0.216, 0.259, 1.00)
 chargeDisabledCheckBox = new.bool(false)
-chargeWinPadding = imgui.ImVec2(8, 4)
+chargeWinPadding = scaleM.v2(8, 4)
 
 -- Vehicle Storage
 vehicleStorageBgClr = new.float[4](VehicleStorage.BackgroundColor.x, VehicleStorage.BackgroundColor.y, VehicleStorage.BackgroundColor.z, VehicleStorage.BackgroundColor.w)
@@ -2924,12 +3142,16 @@ wantedBgAlpha = new.float[1](wantedBgClr[3] * 100)
 wantedBorderClr = new.float[4](Wanted.BorderColor.x, Wanted.BorderColor.y, Wanted.BorderColor.z, Wanted.BorderColor.w)
 wantedBorderAlpha = new.float[1](wantedBorderClr[3] * 100)
 
+-- editColor buffers for the FastMap / MiniMap border colors (Fast Map tab)
+fastmapBorderClr = new.float[4](FastMap.BorderColor.x, FastMap.BorderColor.y, FastMap.BorderColor.z, FastMap.BorderColor.w)
+minimapBorderClr = new.float[4](FastMap.MiniMapBorderColor.x, FastMap.MiniMapBorderColor.y, FastMap.MiniMapBorderColor.z, FastMap.MiniMapBorderColor.w)
+
 mostWantedClrs = colors.convertColor(Wanted.MostWantedColor, true, false)
 mostWantedClr = new.float[3](mostWantedClrs.r, mostWantedClrs.g, mostWantedClrs.b)
 
-wantedPreviewPos = imgui.ImVec2((child_size_pages.x / 2) + 20, (child_size_pages.y / 2) + 45)
-wantedPreviewSize = imgui.ImVec2(225, 90)
-wantedPreviewPadding = imgui.ImVec2(4, 4)
+wantedPreviewPos = imgui.ImVec2((child_size_pages.x / 2) + scaleM.f(20), (child_size_pages.y / 2) + scaleM.f(38))
+wantedPreviewSize = scaleM.v2(225, 98)
+wantedPreviewPadding = scaleM.v2(4, 4)
 
 displayWanted = {}
 for _, state in ipairs({
@@ -3038,8 +3260,8 @@ lastMouseY = new.float(0)
 baseSize = new.int(256)
 fastmapOceanOffsets = imgui.ImVec4(0.5833333333333334, 0.9166666666666666, 0.6666666666666666, 1.0)
 
-atmBtnSize = imgui.ImVec2(90, 34)
-atmBtnSpacing = new.float(15)
+atmBtnSize = scaleM.v2(90, 34)
+atmBtnSpacing = new.float(scaleM.f(15))
 atmDepositColor = imgui.ImVec4(0.18, 0.7, 0.38, 1)
 atmDepositHoverClr = imgui.ImVec4(0.22, 0.8, 0.42, 1)
 atmDepositActClr = imgui.ImVec4(0.14, 0.6, 0.32, 1)
@@ -3053,16 +3275,16 @@ atmTransferHoverClr = imgui.ImVec4(0.8, 0.62, 0.22, 1)
 atmTransferActClr = imgui.ImVec4(0.6, 0.48, 0.14, 1)
 
 -- Font Menu
-fontMenuPadding = imgui.ImVec2(8, 4)
-fontMenuItemSpacing = imgui.ImVec2(8, 2)
+fontMenuPadding = scaleM.v2(8, 4)
+fontMenuItemSpacing = scaleM.v2(8, 2)
 fontMenuColumnWidths = {
-    toggle = new.float(40),
-    alignment = new.float(78),
-    flags = new.float(78),
-    fontName = new.float(85),
-    fontSize = new.float(50),
-    textColor = new.float(60),
-    valueColor = new.float(60)
+    toggle = new.float(scaleM.f(40)),
+    alignment = new.float(scaleM.f(78)),
+    flags = new.float(scaleM.f(78)),
+    fontName = new.float(scaleM.f(85)),
+    fontSize = new.float(scaleM.f(50)),
+    textColor = new.float(scaleM.f(60)),
+    valueColor = new.float(scaleM.f(60))
 }
 
 commonSizes = {}
@@ -3186,12 +3408,11 @@ sideMenuButtons = {
 
 cursor_positions_y_buttons1 = {}
 for i, _ in ipairs(sideMenuButtons) do
-    cursor_positions_y_buttons1[i] = (i - 1) * 76
+    cursor_positions_y_buttons1[i] = (i - 1) * scaleM.f(76) -- side-button pitch scales with the button size
 end
 
 currentLockerType = new.int(1)
-minimapSize = new.float[2](menu["MiniMap"].size.x, menu["MiniMap"].size.y)
-topMenuButtonsPadding = imgui.ImVec2(10, 10)
+topMenuButtonsPadding = scaleM.v2(10, 10)
 topMenuButtons = {
     {
         id = 1,
@@ -3251,6 +3472,94 @@ topMenuButtons = {
     },
 }
 
+-- Phase 3 live rebuild: re-derive every scaled layout constant from its base
+-- literals at the current factor. Registered with scaleM so the UI-scale slider
+-- and the init-time DPI fold re-run it. Window sizes are handled by the
+-- separately-registered buildWindowSizes() (fires first); this runs after, so
+-- the child sizes derived from those window sizes are correct. State cdata
+-- (NameBuffer, chargeDisabledCheckBox, ...) is deliberately NOT touched here.
+-- IMPORTANT: this mirrors the inline definitions above — keep the two in sync;
+-- topMenuButtonsPadding is MUTATED in place because topMenuButtons[].padding
+-- holds the reference.
+function rebuildScaledConstants()
+    -- main menu / Settings pages / Confirm window
+    button_size_small = scaleM.v2(75, 75)
+    button_size_large = scaleM.v2(165, 75)
+    child_size1 = scaleM.v2(85, 380)
+    child_size2 = scaleM.v2(515, 88)
+    child_size_pages = scaleM.v2(513, 278)
+    child_size_bottom = scaleM.v2(400, 20)
+    button_size_small2 = scaleM.v2(15, 15)
+    cursorMenuPos = scaleM.v2(8, 38)
+    titleTextPos = scaleM.v2(10, 9)
+    titleCloseBtnSize = scaleM.v2(30, 30)
+    confirmChildSize = imgui.ImVec2(menu.Confirm.size.x - scaleM.f(10), menu.Confirm.size.y - scaleM.f(38))
+    confirmGitLinkPos = scaleM.v2(195, 0)
+    confirmGitLinkSize = scaleM.v2(65, 25)
+    confirmLinkCopyPos = scaleM.v2(250, 3)
+    confirmBetaPos = scaleM.v2(145, 0)
+    confirmBetaSize = scaleM.v2(45, 25)
+    confirmCopyBtnSize = scaleM.v2(18, 18)
+    confirmChangesBtnSize = scaleM.v2(75, 30)
+    confirmBtnSize = imgui.ImVec2(menu.Confirm.size.x / 3 - scaleM.f(6), scaleM.f(30))
+    mainWidthSpacing = new.float(scaleM.f(1.0))
+    mainHeightSpacing = new.float(scaleM.f(1.0))
+    mainButtonWidth = ((child_size2.x - (mainNumColumns[0] - 1) * mainWidthSpacing[0]) / mainNumColumns[0]) - scaleM.f(1)
+    mainButtonHeight = ((child_size2.y - (mainNumRows[0] - 1) * mainHeightSpacing[0]) / mainNumRows[0]) - scaleM.f(6.5)
+    mainButtonSize = imgui.ImVec2(mainButtonWidth, mainButtonHeight)
+    mainPagesCursorPos = scaleM.v2(76, 30)
+    mainPageRendersCursorPos = scaleM.v2(75, 105)
+    mainBottomCursorPos = scaleM.v2(80, 385)
+    -- Skins / Names / Lockers / Keybinds / Charges inner panels
+    skinImageSize = scaleM.v2(50, 80)
+    skinBlankSize = scaleM.v2(58, 86)
+    skinSpacing = new.float(scaleM.f(10.0))
+    skinScrollSize = new.float(scaleM.f(8.0))
+    skinChildSize = imgui.ImVec2(menu.Skins.size.x - scaleM.f(8), menu.Skins.size.y - scaleM.f(8))
+    skinUrlWidth = new.float(menu.Skins.size.x / 1.5)
+    skinSelectedWidth = new.float(menu.Skins.size.x - scaleM.f(43))
+    skinReturnButtonSize = scaleM.v2(20, 20)
+    NameItemSpacing = scaleM.v2(4, 4)
+    NameAddButtonSize = scaleM.v2(154, 18)
+    NameChildSize = imgui.ImVec2(menu.Names.size.x - scaleM.f(12), menu.Names.size.y - scaleM.f(8))
+    NameUrlWidth = new.float(menu.Names.size.x / 1.5)
+    NameInputWidth = new.float(scaleM.f(140.0))
+    lockerWinPadding = scaleM.v2(8, 4)
+    lockerAddBtnSize = scaleM.v2(82, 20)
+    keybindSize = scaleM.v2(85, 60)
+    keybindSpacing = new.float(scaleM.f(80.0))
+    keybindItemSpacing = scaleM.v2(2, 2)
+    keyEditorPadding = scaleM.v2(8, 6)
+    keyEditorComboWidth = new.float(scaleM.f(50.0))
+    keyEditorAddBtnSize = scaleM.v2(35, 0)
+    keyEditorRemoveBtnSize = scaleM.v2(14, 18.5)
+    chargeChildSize = imgui.ImVec2(menu.Charges.size.x - scaleM.f(20), menu.Charges.size.y - scaleM.f(30))
+    chargeColumnWidth = new.float(chargeChildSize.x / chargeColumns[0])
+    chargeWinPadding = scaleM.v2(8, 4)
+    -- leaf constants (Wanted preview / ATM / font menu / side buttons / pages)
+    wantedPreviewPos = imgui.ImVec2((child_size_pages.x / 2) + scaleM.f(20), (child_size_pages.y / 2) + scaleM.f(38))
+    wantedPreviewSize = scaleM.v2(225, 98)
+    wantedPreviewPadding = scaleM.v2(4, 4)
+    atmBtnSize = scaleM.v2(90, 34)
+    atmBtnSpacing = new.float(scaleM.f(15))
+    fontMenuPadding = scaleM.v2(8, 4)
+    fontMenuItemSpacing = scaleM.v2(8, 2)
+    fontMenuColumnWidths.toggle[0]     = scaleM.f(40)
+    fontMenuColumnWidths.alignment[0]  = scaleM.f(78)
+    fontMenuColumnWidths.flags[0]      = scaleM.f(78)
+    fontMenuColumnWidths.fontName[0]   = scaleM.f(85)
+    fontMenuColumnWidths.fontSize[0]   = scaleM.f(50)
+    fontMenuColumnWidths.textColor[0]  = scaleM.f(60)
+    fontMenuColumnWidths.valueColor[0] = scaleM.f(60)
+    for i = 1, #cursor_positions_y_buttons1 do
+        cursor_positions_y_buttons1[i] = (i - 1) * scaleM.f(76)
+    end
+    -- mutate in place: topMenuButtons[].padding holds this reference
+    topMenuButtonsPadding.x = scaleM.f(10)
+    topMenuButtonsPadding.y = scaleM.f(10)
+end
+scaleM.onRebuild(rebuildScaledConstants)
+
 chargeData = {
     count = 0,
     fine = 0,
@@ -3309,6 +3618,15 @@ end
 
 sampCursorActive = new.bool(false)
 imgui.OnFrame(function() return true end,
+function()
+    -- before-frame hook (runs on the render thread, BEFORE NewFrame): the only
+    -- safe place to re-bake the font atlas. Slider Apply / resolution change set
+    -- uiScaleDirty; the mimgui work is done here, never from a lua_thread.
+    if uiScaleDirty then
+        uiScaleDirty = false
+        commitUIScale()
+    end
+end,
 function(self)
     if not isSampLoaded() or not isSampAvailable() or not isSampfuncsLoaded() then return end
 
@@ -3411,7 +3729,7 @@ function(self)
 
     if colorEditor[0] then
         imgui.SetNextWindowPos(imgui.ImVec2(10, 610), imgui.Cond.FirstUseEver)
-        imgui.SetNextWindowSize(imgui.ImVec2(600, 800), imgui.Cond.FirstUseEver)
+        imgui.SetNextWindowSize(imgui.ImVec2(400, 300), imgui.Cond.FirstUseEver)
         if imgui.Begin("Color Editor", colorEditor, imgui.WindowFlags.NoResize) then
             imgui.PushFont(fontData.medium.ptr)
 
@@ -3440,8 +3758,6 @@ function(self)
             if imgui.Button("Re-Apply Style") then
                 apply_custom_style(Windows.colors.main)
             end
-
-            imgui.ShowStyleEditor()
 
             imgui.PopFont()
         end
@@ -3493,8 +3809,12 @@ function(self)
                     menu.Wanted.size.y = lerp(menu.Wanted.size.y, wantedOverlayCache.sizeY, 0.5)
                 end
             else
-                if name == "FastMap" or name == "MiniMap" then
+                if name == "FastMap" then
                     imgui.PushStyleColor(imgui.Col.WindowBg, noBackground)
+                    imgui.PushStyleColor(imgui.Col.Border, FastMap.BorderColor)
+                elseif name == "MiniMap" then
+                    imgui.PushStyleColor(imgui.Col.WindowBg, noBackground)
+                    imgui.PushStyleColor(imgui.Col.Border, FastMap.MiniMapBorderColor)
                 end
                 imgui.PushStyleVarFloat(imgui.StyleVar.WindowBorderSize, menu[name].borderSize[0])
             end
@@ -3526,7 +3846,7 @@ function(self)
             else
                 imgui.PopStyleVar(2)
                 if name == "FastMap" or name == "MiniMap" then
-                    imgui.PopStyleColor()
+                    imgui.PopStyleColor(2) -- WindowBg + Border
                 end
             end
         end

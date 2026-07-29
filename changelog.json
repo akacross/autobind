@@ -1,6 +1,17 @@
 {
     "entries": [
         {
+            "version": "1.8.32b45",
+            "date": "07/24/26",
+            "changes": [
+                "The entire UI now scales to your screen resolution and DPI - no more tiny menus at 4K or oversized ones at low resolutions. Added a 'UI Scale' slider under Settings > AutoBind (with an Apply button) and a 'Reset Windows' button.",
+                "Fast Map: adjustable screen-edge padding, a resizable Mini Map, and separate border colors for the full map and the mini map.",
+                "Redesigned the keybind editor - each bind is now a card with clickable keycaps, per-key Hold/Tap toggles, and add/remove slots.",
+                "Redesigned the locker menu to match the new style.",
+                "Windows now remember whether they were open when you last closed the game and reopen in place."
+            ]
+        },
+        {
             "version": "1.8.32b44",
             "date": "07/22/26",
             "changes": [
