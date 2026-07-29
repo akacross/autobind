@@ -11,7 +11,7 @@
 
 local ffi = require('ffi')
 
-local M = { _VERSION = '0.2.5' }
+local M = { _VERSION = '0.2.6' }
 
 -- autobind.capture loads after this module in the entry sequence, so it
 -- can't be top-required here; resolved on first use (a cache hit — the
@@ -34,15 +34,6 @@ ffi.cdef[[
     typedef struct { uint8_t r, g, b, a; } CRGBA;
     typedef uint32_t eBlipColour;
     typedef int8_t   eRadarSprite;
-    typedef uint16_t e3dMarkerType;
-
-    typedef struct {
-        float rightX, rightY, rightZ;
-        float upX,    upY,    upZ;
-        float atX,    atY,    atZ;
-        float posX,   posY,   posZ;
-        float _pad[6];
-    } CMatrix;
 
     struct tRadarTrace {
         eBlipColour m_nColour; 
@@ -72,32 +63,6 @@ ffi.cdef[[
 		int iIsListed[1024];
 	};
 
-    struct st3dMarker {
-        CMatrix     m_Mat;
-        void*       m_Atomic;
-        void*       m_Material;
-        e3dMarkerType m_Type;
-        bool        m_IsInUse;
-        bool        m_IsActive;
-        uint32_t    m_ID;
-        CRGBA       m_Color;
-        uint16_t    m_PulsePeriod;
-        int16_t     m_RotateRate;
-        uint32_t    m_StartTime;
-        float       m_PulseFraction;
-        float       m_StdSize;
-        float       m_Size;
-        float       m_Brightness;
-        float       m_DistToCam2D;
-        CVector     m_Normal;
-        uint16_t    m_LastMapReadX;
-        uint16_t    m_LastMapReadY;
-        float       m_LastMapReadResultZ;
-        float       m_RoofHeight;
-        CVector     m_LastPosition;
-        uint32_t    m_OnScreenTestTime;
-    };
-
     struct stCheckpoint {
         uint16_t    m_Type;
         bool        m_IsUsed;
@@ -114,13 +79,6 @@ ffi.cdef[[
         float       m_MultiSize;
     };
 ]]
-
-local markersBase = ffi.cast("struct st3dMarker*", 0xC7DD58)
-local function get3dMarker(index) 
-    if index >= 0 and index < 32 then 
-        return markersBase[index] 
-    end 
-end
 
 local checkpointsBase = ffi.cast("struct stCheckpoint*", 0xC7F158)
 local function getCheckpoint(index) 
@@ -237,9 +195,13 @@ local function convertGameCoordsToImGuiMapCoords(gameX, gameY, centerX, centerY,
     return mapX, mapY
 end
 
-local function convertImGuiMapCoordsToGameCoords(x, y, scrollX, scrollY, windowPos, zoom)
+local function convertImGuiMapCoordsToGameCoords(x, y, scrollX, scrollY, windowPos, zoom, contentOffset)
     local mapX = x + scrollX - windowPos.x
     local mapY = y + scrollY - windowPos.y
+    if contentOffset then
+        mapX = mapX - contentOffset.x
+        mapY = mapY - contentOffset.y
+    end
 
     local tileGridSize = baseSize[0] * 12 * zoom
     local margin = tileGridSize * (mapOuterMarginSizeInTiles / 12)
@@ -308,46 +270,43 @@ local function fastmapZoomAndDrag(name)
         local wheel = imgui.GetIO().MouseWheel
         if wheel ~= 0 then
             local windowPos = imgui.GetWindowPos()
-            local scrollX = imgui.GetScrollX()
-            local scrollY = imgui.GetScrollY()
-      
-            local cursorPosX = mousePos.x - windowPos.x + scrollX
-            local cursorPosY = mousePos.y - windowPos.y + scrollY
-      
-            local tileGridSize = baseSize[0] * 12 * mapData.zoom[0]
-            local contentSize = (baseSize[0] * mapData.zoom[0]) * (12 + 2 * mapOuterMarginSizeInTiles)
-            mapData.zoomAnchorCursorX = mousePos.x - windowPos.x
-            mapData.zoomAnchorCursorY = mousePos.y - windowPos.y
-            mapData.zooming[0] = true
-      
-            local factor = math.pow(1.15, wheel)
-            local target = mapData.targetZoom[0] * factor
-            if target < mapData.minZoom[0] then target = mapData.minZoom[0] end
-            if target > mapData.maxZoom[0] then target = mapData.maxZoom[0] end
-            mapData.targetZoom[0] = target
-        end
-  
-        if mapData.zooming[0] then
-            local io = imgui.GetIO()
-            local dt = io.DeltaTime
-            local smooth = 1 - math.exp(-12 * (dt > 0 and dt or 0.016))
-
-            local oldZoom = mapData.zoom[0]
-            local newZoom = lerp(oldZoom, mapData.targetZoom[0], smooth)
-            mapData.zoom[0] = newZoom
-
-            local oldContentWidth = (baseSize[0] * oldZoom) * (12 + 2 * mapOuterMarginSizeInTiles)
             local curScrollX = imgui.GetScrollX()
             local curScrollY = imgui.GetScrollY()
-            local uX = (curScrollX + mapData.zoomAnchorCursorX) / oldContentWidth
-            local uY = (curScrollY + mapData.zoomAnchorCursorY) / oldContentWidth
+            local contentOffset = imgui.GetCursorPos()
+            local anchorX = mousePos.x - windowPos.x - contentOffset.x
+            local anchorY = mousePos.y - windowPos.y - contentOffset.y
 
-            local newContentWidth = (baseSize[0] * newZoom) * (12 + 2 * mapOuterMarginSizeInTiles)
-            local newScrollX = (uX * newContentWidth) - mapData.zoomAnchorCursorX
-            local newScrollY = (uY * newContentWidth) - mapData.zoomAnchorCursorY
+            mapData.zoomAnchorCursorX = anchorX
+            mapData.zoomAnchorCursorY = anchorY
+            mapData.zoomAnchorWorldX, mapData.zoomAnchorWorldY = convertImGuiMapCoordsToGameCoords(
+                mousePos.x, mousePos.y,
+                curScrollX, curScrollY,
+                windowPos,
+                mapData.zoom[0],
+                contentOffset
+            )
+
+            local wheelStep = wheel > 0 and 1 or -1
+            local factor = math.pow(1.12, wheelStep)
+            local target = mapData.zoom[0] * factor
+            if target < mapData.minZoom[0] then target = mapData.minZoom[0] end
+            if target > mapData.maxZoom[0] then target = mapData.maxZoom[0] end
+
+            -- Apply zoom immediately and preserve the map point under cursor
+            mapData.zoom[0] = target
+            local anchorContentX, anchorContentY = convertGameCoordsToImGuiMapCoords(
+                mapData.zoomAnchorWorldX,
+                mapData.zoomAnchorWorldY,
+                nil, nil,
+                mapData.zoom[0]
+            )
+            local newScrollX = anchorContentX - mapData.zoomAnchorCursorX
+            local newScrollY = anchorContentY - mapData.zoomAnchorCursorY
 
             local winW = imgui.GetWindowWidth()
             local winH = imgui.GetWindowHeight()
+            local totalTiles = 12 + 2 * mapOuterMarginSizeInTiles
+            local newContentWidth = (baseSize[0] * mapData.zoom[0]) * totalTiles
             local maxScrollX = math.max(0, newContentWidth - winW)
             local maxScrollY = math.max(0, newContentWidth - winH)
             if newScrollX < 0 then newScrollX = 0 elseif newScrollX > maxScrollX then newScrollX = maxScrollX end
@@ -355,11 +314,6 @@ local function fastmapZoomAndDrag(name)
 
             imgui.SetScrollX(newScrollX)
             imgui.SetScrollY(newScrollY)
-
-            if math.abs(mapData.zoom[0] - mapData.targetZoom[0]) < 0.0005 then
-                mapData.zoom[0] = mapData.targetZoom[0]
-                mapData.zooming[0] = false
-            end
             fastmapIconSizesUpdate(name)
         end
   
@@ -424,7 +378,8 @@ local function setWayPointOnMap(scrollX, scrollY, windowPos, name)
     if imgui.IsMouseClicked(1, false) then
         FastMap.Waypoint[0] = not FastMap.Waypoint[0]
         if FastMap.Waypoint[0] then
-            local x, y = convertImGuiMapCoordsToGameCoords(mousePos.x, mousePos.y, scrollX, scrollY, windowPos, mapData.zoom[0])
+            local contentOffset = imgui.GetCursorPos()
+            local x, y = convertImGuiMapCoordsToGameCoords(mousePos.x, mousePos.y, scrollX, scrollY, windowPos, mapData.zoom[0], contentOffset)
             FastMap.WaypointPos.x = x
             FastMap.WaypointPos.y = y
             placeWaypoint(x, y, 0)
@@ -649,19 +604,188 @@ local function fastmapGangzones(drawList, scrollX, scrollY, windowPos, name)
     end
 end
 
+-- GTA SA radar-blip flag bytes (tRadarTrace.m_Flags1 / m_Flags2). Byte 1 holds
+-- single-bit flags plus a 2-bit coord-appearance field; byte 2 packs three
+-- fields (display / type / appearance).
+local RADAR_FLAGS1 = {
+    BRIGHT = 0x01, TRACKING = 0x02, SHORT_RANGE = 0x04, FRIENDLY = 0x08,
+    BLIP_REMAIN = 0x10, BLIP_FADE = 0x20, COORD_APPEARANCE_MASK = 0xC0
+}
+local RADAR_FLAGS2 = {
+    DISPLAY_MASK = 0x03, TYPE_MASK = 0x3C, TYPE_SHIFT = 2,
+    APPEARANCE_MASK = 0xC0, APPEARANCE_SHIFT = 6
+}
+local RADAR_FLAG1_BITS = {"BRIGHT", "TRACKING", "SHORT_RANGE", "FRIENDLY", "BLIP_REMAIN", "BLIP_FADE"}
+
+-- CRadar::MAX_RADAR_TRACES. ms_RadarTrace is exactly 175 entries of 0x28 bytes:
+-- 0xBA86F0 + 175*0x28 == 0xBAA248, which is where vec2DRadarOrigin starts.
+local MAX_RADAR_TRACES = 175
+
+-- Decode a radar blip's two flag bytes — pass icon.m_Flags1, icon.m_Flags2.
+-- Returns: list of set byte-1 flags, the 2-bit coord-appearance, and byte-2's
+-- display / type / appearance. Single bits are tested with band (a byte can have
+-- several set at once); the packed fields are masked then shifted down. Uses the
+-- PASSED bytes, not a global — the caller supplies the current icon's flags.
+local function calculateRadarFlags(flags1, flags2)
+    local flagsSet = {}
+    for _, flagName in ipairs(RADAR_FLAG1_BITS) do
+        if bit.band(flags1, RADAR_FLAGS1[flagName]) ~= 0 then
+            flagsSet[#flagsSet + 1] = flagName
+        end
+    end
+    local coordAppearance = bit.rshift(bit.band(flags1, RADAR_FLAGS1.COORD_APPEARANCE_MASK), 6)
+
+    local display    = bit.band(flags2, RADAR_FLAGS2.DISPLAY_MASK)
+    local blipType   = bit.rshift(bit.band(flags2, RADAR_FLAGS2.TYPE_MASK), RADAR_FLAGS2.TYPE_SHIFT)
+    local appearance = bit.rshift(bit.band(flags2, RADAR_FLAGS2.APPEARANCE_MASK), RADAR_FLAGS2.APPEARANCE_SHIFT)
+
+    return flagsSet, coordAppearance, display, blipType, appearance
+end
+
+-- eBlipDisplay. CRadar::DrawCoordBlip bails unless the flag is BLIPONLY or
+-- BOTH — MARKERONLY means "world marker, no radar blip", so those must not be
+-- drawn on the map even though they are live, tracking blips.
+local BLIP_DISPLAY_MARKERONLY, BLIP_DISPLAY_BLIPONLY, BLIP_DISPLAY_BOTH = 1, 2, 3
+local function blipShowsOnRadar(display)
+    return display == BLIP_DISPLAY_BLIPONLY or display == BLIP_DISPLAY_BOTH
+end
+
+-- CHudColours::m_aColours, read live rather than hardcoded so anything that
+-- repaints the HUD table is picked up. 15 CRGBA entries; indices are eHudColours.
+local hudColours = ffi.cast("CRGBA*", 0xBAB22C)
+local HUD_RED, HUD_GREEN, HUD_LIGHT_BLUE, HUD_LIGHT_GRAY = 0, 1, 3, 4
+local HUD_GOLD, HUD_DARK_GRAY, HUD_DARK_RED             = 6, 8, 9
+local HUD_DARK_GREEN, HUD_CREAM, HUD_BLUE               = 10, 11, 13
+
+local function hudRGBA(index)
+    local c = hudColours[index]
+    return { r = c.r, g = c.g, b = c.b, a = c.a }
+end
+
+-- Port of CRadar::GetRadarTraceColour. eBlipColour is an enum only for 0..8;
+-- the original's `default:` returns the field verbatim, so any higher value is
+-- a literal 0xRRGGBBAA that a script (or SA-MP, for player markers) wrote in.
+local function getRadarTraceColour(colour, bright, friendly)
+    if colour == 0 or colour == 5 then                      -- RED / REDCOPY
+        return hudRGBA(bright and HUD_RED or HUD_DARK_RED)
+    elseif colour == 1 then                                 -- GREEN
+        return hudRGBA(bright and HUD_GREEN or HUD_DARK_GREEN)
+    elseif colour == 2 or colour == 6 then                  -- BLUE / BLUECOPY
+        return hudRGBA(bright and HUD_LIGHT_BLUE or HUD_BLUE)
+    elseif colour == 3 then                                 -- WHITE
+        return hudRGBA(bright and HUD_LIGHT_GRAY or HUD_DARK_GRAY)
+    elseif colour == 4 then                                 -- YELLOW
+        return hudRGBA(bright and HUD_CREAM or HUD_GOLD)
+    elseif colour == 7 then                                 -- THREAT
+        return hudRGBA(friendly and HUD_BLUE or HUD_RED)
+    elseif colour == 8 then                                 -- DESTINATION
+        return hudRGBA(HUD_CREAM)
+    end
+    -- Literals are packed ABGR (0xAABBGGRR), NOT the RGBA that gta-reversed's
+    -- CRGBA(uint32) ctor assumes. That ctor pairs with CRGBA::ToInt, which the
+    -- game uses for its own colours -- but SA-MP writes these values, and it
+    -- uses the byte order you get from reinterpreting {r,g,b,a} on a
+    -- little-endian machine (the same layout as CRGBA::ToIntABGR, the one
+    -- marked "[For ImGui]"). Observed: a red checkpoint stores 0x000003ED,
+    -- which is only red read this way -> (0xED, 0x03, 0x00) with alpha 0.
+    return {
+        r = bit.band(colour, 0xFF),
+        g = bit.band(bit.rshift(colour,  8), 0xFF),
+        b = bit.band(bit.rshift(colour, 16), 0xFF),
+        a = bit.band(bit.rshift(colour, 24), 0xFF),
+    }
+end
+
+-- Port of tRadarTrace::GetStaticColour. Appearance overrides the colour field
+-- outright for THREAT/UNK; only FRIEND consults m_nColour. Note the original
+-- hardcodes friendly=false here, so BLIP_COLOUR_THREAT resolves to red on this
+-- path regardless of the trace's own m_bFriendly bit — kept as-is deliberately.
+local function getTraceStaticColour(icon, appearance)
+    if appearance == 1 then     -- BLIP_FLAG_THREAT
+        return hudRGBA(HUD_BLUE)
+    elseif appearance == 2 then -- BLIP_FLAG_UNK
+        return hudRGBA(HUD_RED)
+    end
+    local bright = bit.band(icon.m_Flags1, RADAR_FLAGS1.BRIGHT) ~= 0
+    local c = getRadarTraceColour(icon.m_nColour, bright, false)
+
+    -- The colour's own alpha only counts when BLIP_FADE is set: DrawCoordBlip
+    -- passes `m_bBlipFade ? color.a : CalculateBlipAlpha(realDist)`, so with the
+    -- flag clear the game throws the alpha away and fades by distance instead.
+    -- That matters here because SA-MP ships these with alpha 0 -- honouring it
+    -- would draw a fully transparent square. Distance fade is meaningless on a
+    -- zoomed-out map, so substitute opaque.
+    if bit.band(icon.m_Flags1, RADAR_FLAGS1.BLIP_FADE) == 0 then
+        c.a = 255
+    end
+    return c
+end
+
+-- Forward-declared: fastmapIcons (below) calls renderCheckpoint for sprite-0
+-- (destination) blips, but renderCheckpoint is defined further down. Declaring
+-- it here makes that call resolve to THIS upvalue — a bare `local` at the
+-- definition would create a fresh shadow and leave this reference a nil global,
+-- and the nil-call unwinds past EndChild/PopClipRect/PopStyleVar in renderMap
+-- and corrupts the whole map layout (blank map, icons stuck in the corner).
+local renderCheckpoint
+
+-- CRadar::SetCoordBlip hardcodes m_nBlipSize = 1 and only ChangeBlipScale ever
+-- moves it, so every blip the *game* creates is size 1. SA-MP's player markers
+-- come through the same array at size 2 (off-stream, BLIP_COORD with no entity)
+-- and size 3 (streamed, BLIP_CHAR). Size is what separates a real checkpoint
+-- from a player — colour can't, because SA-MP writes non-colour values there.
+local GAME_BLIP_SIZE = 1
+
+-- Tells an SA-MP player marker apart from a real coord blip. Size alone cannot
+-- do it: CRadar::SetCoordBlip hardcodes size 1, so size 1 rules a trace IN as a
+-- game blip, but SA-MP uses several sizes and a checkpoint has been seen at
+-- size 3 -- so size can never rule one OUT. The deciding test is m_nColour:
+-- SA-MP stores the player id there (verified against sampGetPlayerIdByCharHandle),
+-- so a value resolving to a *connected* player is a marker, while anything else
+-- is a packed colour. The checkpoint that exposed this held 1005, past
+-- MAX_PLAYERS, and used to be misfiled as a player -- which then rendered white,
+-- because safeGetPlayerColor falls back to white for an id it cannot resolve.
+local function traceIsPlayerMarker(icon)
+    return icon.m_nBlipSize ~= GAME_BLIP_SIZE and isValidPlayerId(icon.m_nColour)
+end
+
 local function fastmapIcons(drawList, scrollX, scrollY, windowPos, name)
     local mapData = customMapData[name]
     local borderSize = menu[name].borderSize[0]
     local size = mapData.sizes.Icon[0]
     if radarTrace ~= nil then
+
         local waypointFound = false
-        for i = 0, 165 do
+        for i = 0, MAX_RADAR_TRACES - 1 do
             local icon = radarTrace[i]
 
-            --[[if icon.m_nBlipSprite == 0 and icon.m_vPosition.x ~= 0 and icon.m_vPosition.y ~= 0 and icon.m_vPosition.z ~= 0 and icon.m_nEntityHandle then
-                print(icon.m_vPosition.x, icon.m_vPosition.y, icon.m_vPosition.z, icon.m_nBlipSprite, icon.m_nEntityHandle, icon.m_nBlipType)
-                renderCheckpoint(drawList, scrollX, scrollY, windowPos, name, true, icon.m_vPosition.x, icon.m_vPosition.y, icon.m_vPosition.z, icon.m_nBlipSprite, {r = 255, g = 255, b = 255, a = 255})
-            end]]
+            -- TRACKING is the game's own "this slot is live" bit (CRadar::DrawBlips
+            -- skips every trace without it, and ClearActualBlip clears it). Slots
+            -- that fail it still hold stale position/colour data from whatever blip
+            -- used them last, so gate on it before reading anything else.
+            if bit.band(icon.m_Flags1, RADAR_FLAGS1.TRACKING) == 0 then
+                goto continue
+            end
+
+            if icon.m_nBlipSprite == 0 then
+
+                local _, _, display, blipType, appearance = calculateRadarFlags(icon.m_Flags1, icon.m_Flags2)
+
+                -- BLIP_CHAR/BLIP_CAR traces are already covered by fastmapPlayers
+                -- and fastmapVehicles (via the SA-MP APIs, which give us ids and
+                -- names), and their m_vPosition is never written by the game
+                -- anyway — SetEntityBlip leaves it at whatever the slot held, so
+                -- those rows read 0,0,0. Only BLIP_COORD carries a usable position.
+                -- Size != 1 means SA-MP put it there: an off-stream player marker.
+                -- Those belong to fastmapPlayers, which claims them below and
+                -- resolves m_nColour as the player id — drawing them here too
+                -- would put a checkpoint square on top of every distant player.
+                if blipShowsOnRadar(display) and blipType == 4 and not traceIsPlayerMarker(icon) then
+                    renderCheckpoint(drawList, scrollX, scrollY, windowPos, name,
+                        icon.m_vPosition.x, icon.m_vPosition.y, icon.m_vPosition.z,
+                        0, getTraceStaticColour(icon, appearance))
+                end
+            end
 
             if icon.m_nBlipSprite >= 2 and icon.m_nBlipSprite <= 63 and icon.m_nBlipSprite ~= 3 then
                 for _, ignoreIcon in ipairs(ignoreMapIcons) do
@@ -673,32 +797,6 @@ local function fastmapIcons(drawList, scrollX, scrollY, windowPos, name)
                 if icon.m_nBlipSprite == 41 then
                     waypointFound = true
                 end
-
-                --[[local RADAR_FLAGS1 = {
-                    BRIGHT = 0x01, TRACKING = 0x02, SHORT_RANGE = 0x04, FRIENDLY = 0x08,
-                    BLIP_REMAIN = 0x10, BLIP_FADE = 0x20, COORD_APPEARANCE_MASK = 0xC0
-                }
-                local RADAR_FLAGS2 = {
-                    DISPLAY_MASK = 0x03, TYPE_MASK = 0x3C, TYPE_SHIFT = 2,
-                    APPEARANCE_MASK = 0xC0, APPEARANCE_SHIFT = 6
-                }
-
-                local m_Flags1 = icon.m_Flags1
-                local m_Flags2 = icon.m_Flags2
-
-                print(m_Flags1, m_Flags2)
-
-                for k, v in pairs(RADAR_FLAGS1) do
-                    if m_Flags1 == v then
-                        print(k)
-                    end
-                end
-
-                for k, v in pairs(RADAR_FLAGS2) do
-                    if m_Flags2 == v then
-                        print(k)
-                    end
-                end]]
 
                 local iconX, iconY = convertGameCoordsToImGuiMapCoords(icon.m_vPosition.x, icon.m_vPosition.y, nil, nil, mapData.zoom[0])
                 local iconScreenX = iconX - scrollX + windowPos.x
@@ -728,7 +826,7 @@ local function fastmapIcons(drawList, scrollX, scrollY, windowPos, name)
     end
 end
 
-local renderCheckpoint = function(drawList, scrollX, scrollY, windowPos, name, cpX, cpY, cpZ, cpType, cpColor)
+renderCheckpoint = function(drawList, scrollX, scrollY, windowPos, name, cpX, cpY, cpZ, cpType, cpColor)
     local mapData = customMapData[name]
     local size = mapData.sizes.Checkpoint[0]
     local borderSize = mapData.borderSizes.Checkpoint[0]
@@ -738,14 +836,17 @@ local renderCheckpoint = function(drawList, scrollX, scrollY, windowPos, name, c
     local checkpointScreenY = checkpointY - scrollY + windowPos.y
     local half = size / 2
     checkpointScreenX, checkpointScreenY = calculateEdgeOfScreen(windowPos, half, checkpointScreenX, checkpointScreenY)
-    local checkpointColor = colors.convertColor(clr_FIND_COLOR, true, false)
     local _, _, playerZ = getCharCoordinates(PLAYER_PED)
     local dz = cpZ - playerZ
-    local thrDownNeg = cpType == 1 and 0.85 or 0.5
-    local thrUpPos = cpType == 1 and 5.12 or 5.5
+    -- CRadar::DrawCoordBlip's GetHeight: above the player by more than 2m is an
+    -- up-pointing triangle (RADAR_TRACE_LOW), below by more than 4m is a
+    -- down-pointing one (RADAR_TRACE_HIGH), anything between is a box. The
+    -- window is deliberately lopsided in the original. Applied to markers and
+    -- checkpoints too so every shape on the map reads the same way.
+    local ABOVE_THRESHOLD, BELOW_THRESHOLD = 2.0, -4.0
     local cx, cy = checkpointScreenX + half, checkpointScreenY + half
     local fillCol = imgui.GetColorU32Vec4(imgui.ImVec4(cpColor.r / 255, cpColor.g / 255, cpColor.b / 255, cpColor.a / 255))
-    if dz >= -thrUpPos and dz <= thrDownNeg then --middle
+    if dz <= ABOVE_THRESHOLD and dz >= BELOW_THRESHOLD then --middle
         drawList:AddRectFilled(
             imgui.ImVec2(checkpointScreenX, checkpointScreenY),
             imgui.ImVec2(checkpointScreenX + size, checkpointScreenY + size),
@@ -759,13 +860,13 @@ local renderCheckpoint = function(drawList, scrollX, scrollY, windowPos, name, c
             0,
             borderSize
         )
-    elseif dz < -thrUpPos then --up
+    elseif dz < BELOW_THRESHOLD then -- below the player: down-pointing (RADAR_TRACE_HIGH)
         local p1 = imgui.ImVec2(cx, cy + half + 1.5)
         local p2 = imgui.ImVec2(cx - half - 1.5, cy - half)
         local p3 = imgui.ImVec2(cx + half + 1.5, cy - half)
         drawList:AddTriangleFilled(p1, p2, p3, fillCol)
         drawList:AddTriangle(p1, p2, p3, imgui.GetColorU32Vec4(imgui.ImVec4(0, 0, 0, cpColor.a / 255)), borderSize * 2)
-    elseif dz > -thrDownNeg then --down
+    else -- above the player: up-pointing (RADAR_TRACE_LOW)
         local p1 = imgui.ImVec2(cx, cy - half - 1.5)
         local p2 = imgui.ImVec2(cx - half - 1.5, cy + half)
         local p3 = imgui.ImVec2(cx + half + 1.5, cy + half)
@@ -834,6 +935,12 @@ local renderPlayer = function(drawList, scrollX, scrollY, windowPos, name, pX, p
     local half = size * 0.55
     playerScreenX, playerScreenY = calculateEdgeOfScreen(windowPos, half, playerScreenX, playerScreenY)
     if playerScreenX == nil or playerScreenY == nil then return end
+    -- Alpha is the SERVER's visibility control, and it lives in the top byte of
+    -- sampGetPlayerColor (0xAARRGGBB). On an RP server it sits at 00 for ordinary
+    -- players and is only raised for ones the server wants on the map — most
+    -- wanted, hunted, turf participants — so the `a > 0` test below is exactly
+    -- what keeps everyone else off it. Never force this opaque: that takes
+    -- visibility away from the server and hands it to us.
     local playerColor = colors.convertColor(color, true, true)
     if showAllPlayers then -- only if its true
         playerColor.a = 0.8
@@ -878,21 +985,26 @@ local renderPlayer = function(drawList, scrollX, scrollY, windowPos, name, pX, p
     end
 end
 
+-- CCheckpoints only. C3dMarkers is deliberately NOT drawn here: those entries
+-- are the physical cylinders/tubes in the world, not radar content, and the
+-- game's radar shows blips and nothing else. Everything that owns a marker also
+-- owns a BLIP_COORD trace (SA-MP creates both for one checkpoint, at the same
+-- position), so fastmapIcons already puts it on the map -- rendering the marker
+-- as well just stacked a second square on top in a slightly different red.
+--
+-- Consequence to be aware of: a 3d marker placed WITHOUT an accompanying blip
+-- will not appear on the map at all. The C3dMarkers plumbing (st3dMarker cdef,
+-- the 0xC7DD58 base, CMatrix) has been removed along with it -- note if you ever
+-- bring it back that a live marker CANNOT be found via m_IsInUse: that flag is a
+-- one-frame token which Render3dMarkers clears before any script gets to run.
+-- m_Atomic ~= nil (plus m_Type ~= 257) is the durable test.
 local function fastmapCheckpoints(drawList, scrollX, scrollY, windowPos, name)
     for i = 0, 31 do
-        local markerData = get3dMarker(i)
-        local checkpointData = getCheckpoint(i)
-
-        local mkX, mkY, mkZ = markerData.m_Mat._pad[0], markerData.m_Mat._pad[1], markerData.m_Mat._pad[2]
-        local cpX, cpY, cpZ = checkpointData.m_Pos.x, checkpointData.m_Pos.y, checkpointData.m_Pos.z
-        if not markerData.m_IsInUse and (mkX == nil or mkY == nil or mkZ == nil or (mkX == 0 or mkY == 0 or mkZ == 0)) or 
-           not checkpointData.m_IsUsed and (cpX == nil or cpY == nil or cpZ == nil or (cpX == 0 or cpY == 0 or cpZ == 0)) then
-            goto continue
+        local cp = getCheckpoint(i)
+        if cp.m_IsUsed then
+            local p = cp.m_Pos
+            renderCheckpoint(drawList, scrollX, scrollY, windowPos, name, p.x, p.y, p.z, cp.m_Type, cp.m_Colour)
         end
-
-        renderCheckpoint(drawList, scrollX, scrollY, windowPos, name, mkX, mkY, mkZ, markerData.m_Type, markerData.m_Color)
-        renderCheckpoint(drawList, scrollX, scrollY, windowPos, name, cpX, cpY, cpZ, checkpointData.m_Type, checkpointData.m_Colour)
-        ::continue::
     end
 end
 
@@ -912,13 +1024,33 @@ local function fastmapPlayers(drawList, scrollX, scrollY, windowPos, name)
         capturedIds[data.playerId] = true
     end
 
-    for id, data in pairs(playerMarkers) do
-        if capturedIds[id] or not data.active then
-            goto continue
+    -- Off-stream players, read straight out of CRadar::ms_RadarTrace: SA-MP
+    -- parks a BLIP_COORD on every player outside stream range and keeps the
+    -- SA-MP player id in m_nColour (verified against sampGetPlayerIdByCharHandle
+    -- on the BLIP_CHAR rows, which use the same convention). m_nBlipSize is what
+    -- identifies a trace as SA-MP's rather than the game's, since
+    -- CRadar::SetCoordBlip hardcodes size 1 and only ChangeBlipScale moves it.
+    --
+    -- Replaces the old playerMarkers/onMarkersSync path, so nothing here needs a
+    -- SA-MP event handler to have fired. Visibility still comes from the colour
+    -- alpha in renderPlayer, exactly as it does for the streamed players above —
+    -- the trace only supplies the id and the position.
+    if radarTrace == nil then
+        return
+    end
+    for i = 0, MAX_RADAR_TRACES - 1 do
+        local icon = radarTrace[i]
+        if bit.band(icon.m_Flags1, RADAR_FLAGS1.TRACKING) ~= 0 and icon.m_nBlipSprite == 0 then
+            local _, _, display, blipType = calculateRadarFlags(icon.m_Flags1, icon.m_Flags2)
+            local id = icon.m_nColour
+            if blipShowsOnRadar(display) and blipType == 4
+               and traceIsPlayerMarker(icon) and not capturedIds[id] then
+                capturedIds[id] = true
+                renderPlayer(drawList, scrollX, scrollY, windowPos, name,
+                    icon.m_vPosition.x, icon.m_vPosition.y, icon.m_vPosition.z,
+                    safeGetPlayerColor(id))
+            end
         end
-        local playerColor = safeGetPlayerColor(id)
-        renderPlayer(drawList, scrollX, scrollY, windowPos, name, data.x, data.y, data.z, playerColor)
-        ::continue::
     end
 end
 
@@ -1058,7 +1190,6 @@ end
 M.ICONS_ATLAS = ICONS_ATLAS
 M.fastmapIconSizesUpdate = fastmapIconSizesUpdate
 M.renderMap = renderMap
-M.get3dMarker = get3dMarker
 M.getCheckpoint = getCheckpoint
 
 return M

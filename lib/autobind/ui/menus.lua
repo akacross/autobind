@@ -10,7 +10,7 @@
     autobind.lua.
 ]]
 
-local M = { _VERSION = '0.3.0' }
+local M = { _VERSION = '0.3.1' }
 
 -- render-path locals: every renderer in this file runs per frame while its
 -- window is open; resolving imgui/imgui_funcs as globals on each of the
@@ -1123,11 +1123,16 @@ local function renderVStorageMenu()
     imgui.PushFont(fontData.xsmall.ptr)
     if imgui_funcs.CustomButton(getImGuiFontIcon("CAR_SIDE"), imguiRGBA["DARKGREY"], imguiRGBA["ALTRED"], imguiRGBA["RED"], imguiRGBA["REALGREEN"], button_size_small2) then
         safeThread("thread:entervehicle:1", function()
-            local car, _ = storeClosestEntities(ped)
-            if isCharInAnyCar(ped) then
-                taskLeaveCar(ped, car)
+            wait(100)
+            if not isCharInAnyCar(ped) then
+                setGameKeyState(gkeys.player.ENTERVEHICLE, 255)
+                wait(0)
+                setGameKeyState(gkeys.player.ENTERVEHICLE, 0)
+
             else
-                taskEnterCarAsDriver(ped, car, 5000)
+                setGameKeyState(gkeys.vehicle.EXITVEHICLE, 255)
+                wait(0)
+                setGameKeyState(gkeys.vehicle.EXITVEHICLE, 0)
             end
             return
         end)

@@ -1,6 +1,17 @@
 {
     "entries": [
         {
+            "version": "1.8.32b46",
+            "date": "07/26/26",
+            "changes": [
+                "Fast Map overhaul: it now reads GTA's radar directly from memory, so it shows destination/target blips (the red square) and uses the game's real blip colors, instead of relying on marker sync.",
+                "Removed an internal map layer that was double-drawing every checkpoint.",
+                "Vehicle Storage 'enter vehicle' now uses key presses instead of task commands, for more reliable entering and exiting.",
+                "Keybind editor now shows shortened key names (e.g. LShift, PgUp, LButton) so long names fit the keycaps.",
+                "Fast-map/radar bug fixes and hardening."
+            ]
+        },
+        {
             "version": "1.8.32b45",
             "date": "07/24/26",
             "changes": [

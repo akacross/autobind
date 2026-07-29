@@ -21,7 +21,7 @@
 
 local lockersM = require('autobind.lockers')
 
-local M = { _VERSION = '0.3.0' }
+local M = { _VERSION = '0.3.1' }
 
 local scaleM = require('autobind.ui.scale') -- leaf module: safe to top-require regardless of entry load order
 
@@ -238,7 +238,7 @@ local function getKeybindKeys(bind)
 
     local keys = {}
     for _, key in ipairs(keybind.Keys) do
-        local keyName = vk.id_to_name(key)
+        local keyName = shortenKeyName(vk.id_to_name(key))
         if keyName then
             table.insert(keys, keyName)
         else
@@ -446,7 +446,7 @@ local function renderKeySlot(index, i, keyBinds)
     local key = keyBinds.Keys[i]
     local rebinding = changeKey[index] == i
     local capText = rebinding and (getImGuiFontIcon("KEYBOARD") .. " ..")
-        or (key ~= 0 and vk.id_to_name(key) or getImGuiFontIcon("KEYBOARD"))
+        or (key ~= 0 and shortenKeyName(vk.id_to_name(key)) or getImGuiFontIcon("KEYBOARD"))
     -- keycap grows to fit long names (e.g. "Left Button") so the text never clips
     kbKeycapScratch = kbKeycapScratch or imgui.ImVec2(0, 0)
     kbKeycapScratch.x = math.max(kbKeycapSize.x, imgui_funcs.calcTextSize(capText).x + kbKeycapPadX)

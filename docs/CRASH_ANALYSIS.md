@@ -6,10 +6,14 @@ Analysis of three SA-MP 0.3.7 client crash reports (`crash.txt`, `crash 2.txt`,
 > **Two further, unrelated crash families are tracked at the bottom of this
 > file** — "## Crash #6" (render-time fault, module `0x03F20000`) and
 > "## Crash #7 + #8" (render/D3D fault in a large `0x78xxxxxx` module,
-> **reproducible via `/ab testchat debug bodyguard`**). Neither is part of the
-> HQ-dispatch family below; each is a distinct signature and failure mode. See
-> each section for status: **#6 is now LIKELY RESOLVED** (2026-07-24, HUD/font
-> rendering reworked); **#7 + #8 remain OPEN**.
+> first seen via `/ab testchat debug bodyguard`, and now on a plain **`/q`
+> quit** — dump #9, 2026-07-29, which reframes it as a fault **inside DXVK's
+> `d3d9.dll`** (D3D9→Vulkan, under Wine/Linux), not a testchat artifact). Neither
+> is part of the HQ-dispatch family
+> below; each is a distinct signature and failure mode. See each section for
+> status: **#6 is now LIKELY RESOLVED** (2026-07-24, HUD/font rendering
+> reworked); **#7 + #8 + #9 remain OPEN** (now pinned to DXVK's `d3d9.dll`; likely
+> a `dxvk.conf` memory-defrag/async race — see the dump #9 update).
 
 ## b30 hardening — a real latent bug, but attribution now IN DOUBT
 
@@ -390,3 +394,111 @@ same fault also occurs in ordinary play under chat load, so this is a real
 render-side fragility, not purely a test-harness artifact. The `testchat` code
 lives in the **uncommitted** `chat.lua` / `commands.lua` changes (large WIP
 diff), so this is new code still under development.
+
+### Dump #9 (2026-07-29) — same fault on a plain `/q` quit; now looks GPU-driver-side, not testchat-specific
+
+A third dump in this family, pasted 2026-07-29. Trigger this time was **typing
+`/q` to quit** — *not* `testchat`, *not* any chat replay. It is the **same fault
+as dumps #7/#8**, and the caller chain (which the earlier dumps didn't capture)
+reframes the whole theory.
+
+**Byte-for-byte the same fault as #7:**
+
+| Marker | Dump #9 | Dump #7 |
+|---|---|---|
+| Exception addr | `0x78A277F1` | `0x78A277F1` (identical, no ASLR shift) |
+| `EBP` (render ctx) | `0x051B01C0` | `0x051B01C0` (identical) |
+| `+0000` param | `0xFFFFD8F0` (-10000) | `0xFFFFD8F0` (-10000) |
+| Call chain | `0x78A69325 / 0x78A2280D / 0x78A44360 / 0x78A47AFB / 0x78A61952 / 0x78A692F0 …` | same |
+| `ESI = EDI` | `0x0B796178` (a `0x0B79xxxx` heap block) | `0x16F2BC08` (per-moment) |
+| SCM Op / LastRendObj | `0x215` / `984` | `0x160` / `0` (per-moment) |
+
+Same instruction, same fixed non-ASLR base, same render context, same `-10000`
+parameter — three separate crashes now land on the identical address, so this is
+one machine hitting one deterministic driver fault.
+
+**NEW — the caller chain (dumps #7/#8 didn't show it):**
+
+- `+0224 → 0x0053EB17` — **gta_sa.exe CFont / 2D-text** region.
+- `+0228 / +022C → 0x44700000, 0x44070000` — floats **960.0, 540.0** = **dead
+  center of a 1920×1080 screen**.
+- `+01F0 → 0x02BD3A4D` — **samp.dll + 0xB3A4D** (SA-MP's own textdraw/chat
+  rendering; `Base 0x02B20000` is samp.dll).
+
+So the real path is **samp.dll → game CFont → DXVK `d3d9.dll` (D3D9→Vulkan) →
+fault**, rasterizing text at screen center. On a `/q` that is almost certainly the
+**server's centered "logging out / quit" textdraw**. This is the same
+**CFont-at-screen-center** signature as **Crash #6** (which faulted in CFont at
+683×384) — so #6 and #7/#8/#9 are plausibly one underlying issue: *2D text handed
+to the display driver, driver faults.*
+
+**CONFIRMED (2026-07-29) — the faulting module is DXVK's `d3d9.dll`.** The first
+read of this dump ("~10.8 MB span rules out d3d9.dll → vendor GPU driver") was
+**wrong**: it assumed Microsoft's ~2 MB `d3d9.dll`. This machine runs
+**GTA SA / SA-MP under Wine on Linux (CachyOS)** with **DXVK `v3.0-gplasync`** as
+its `d3d9.dll` (D3D9→Vulkan translation). That file is **7,790,606 bytes
+(7.79 MB)**; its loaded image maps directly onto the measured
+`0x78519000…0x78FA0000` (~10.8 MB) stack span, and its exported symbols
+(`dxvk::D3D9DeviceEx`, `DxvkContext`, `DxvkCsTypedCmd…`) confirm it. So the crash
+PC `0x78A277F1` executes **inside DXVK**, on the D3D9→Vulkan path for SA-MP's
+centered textdraw. GPU is an **NVIDIA RTX 3070**, driver **610.43.03** (a
+beta-branch Vulkan driver) — but the fault PC is in DXVK, not the NVIDIA ICD, so
+DXVK is mishandling/mistranslating something rather than the driver faulting
+directly. (`ECX = 0xF5F5F5F6` / `EAX = 0xC7FFFFFE` at the fault read like a
+dereference through freed/relocated memory, not a valid object.)
+
+**Leading suspects — the user's `dxvk.conf` enables three experimental features
+at once**, each doing background work that can race the render or the `/q` device
+teardown:
+
+- `dxvk.enableMemoryDefrag = true` — relocates GPU allocations in the background.
+  A glyph atlas / vertex buffer moved mid-draw is the cleanest explanation for a
+  pointer fault on the text path (and fits the poisoned `ECX`). **Top suspect.**
+- `dxvk.enableAsync = true` (with `numCompilerThreads = 0` = all cores) —
+  gplasync's async pipeline compilation, a known crash source, at max concurrency.
+- `dxvk.allowFse = true` — fullscreen-exclusive; releasing FSE during `/q`
+  teardown is a quit-specific race, fitting "crashes on `/q`."
+
+**GTA SA is a 2001 game with a tiny, fixed shader/pipeline set and trivial VRAM
+use**, so async/gplasync (stutter hiding) and memory-defrag (VRAM-pressure relief)
+buy it essentially nothing here while adding exactly the background concurrency
+this fault needs — turning them off is close to pure upside for this title.
+
+**autobind is exonerated by the log.** `moonloader.log` for this quit shows a
+**clean unload** immediately before the dump: `Textures released` →
+`Downloads uninitialized` → `Commands Unregistered` → `Configs saved` →
+`Script terminated. (02358DEC)`. That logged script pointer `02358DEC` is the
+same value sitting at `+0140`/`+0164` on the crash stack, tying the log to this
+dump. `onScriptTerminate` (autobind.lua:2228) ran to completion — autobind's Lua
+did not fault. autobind's own text uses `renderFontDrawText` (hud.lua:182) via
+**moonloader.asi's** font layer, which would leave moonloader frames on the
+stack, not gta_sa CFont + samp.dll. (The `02358DEC` on the stack is residual
+teardown data, not a live autobind call frame.)
+
+**What this changes:**
+
+- The earlier **"chat-flood from the `testchat` coroutine"** reading is
+  **over-fit**. A `/q` quit involves no replay and no burst, yet hits the exact
+  same fault. The stable common factor is **SA-MP/game text rasterized into a
+  flaky GPU driver**, reachable on an ordinary quit — not the testchat harness.
+- Severity is higher than "debug command only": a normal player quitting can hit
+  this.
+
+**Next steps (revised for the DXVK/Linux reality, in order):**
+
+1. **Edit `dxvk.conf`:** set `dxvk.enableMemoryDefrag = false` and
+   `dxvk.enableAsync = false`, then hammer `/q` quit **and** normal play (dump #7
+   hit mid-game, not just on quit). Both are all-downside for GTA SA; if the crash
+   stops, re-enable them one at a time to identify which one it was.
+2. **If it persists:** `dxvk.allowFse = false` (borderless/windowed) to remove the
+   fullscreen-exclusive teardown race on `/q`.
+3. **Get DXVK's own log** — there is currently no `d3d9.log` (DXVK file logging is
+   off). Run with `DXVK_LOG_LEVEL=info` (or `debug`) / set `DXVK_LOG_PATH`; the log
+   names the last Vulkan operations and usually the failing call — the
+   highest-signal lead, and what a DXVK/gplasync bug report needs.
+4. **Swap the build:** test **stock upstream DXVK** (not gplasync). If the crash
+   vanishes, it's the fork's async/GPL code; if it persists, it's core DXVK or the
+   driver/Wine layer.
+5. **Driver/Wine:** `610.43.03` is a beta branch — a stable NVIDIA driver (and/or
+   a different Proton/Wine build) is worth a try, but lower priority since the
+   fault PC is in DXVK, not the NVIDIA ICD.

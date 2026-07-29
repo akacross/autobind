@@ -23,7 +23,7 @@ local wantedM = require('autobind.wanted') -- cached (entry loads it earlier); c
 local vestM = require('autobind.vest') -- cached (entry loads it earlier); vest send/accept loop bodies
 local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); createKeybinds loop body
 
-local M = { _VERSION = '0.2.0' }
+local M = { _VERSION = '0.2.1' }
 
 local dialogIds = {
     abCommand = {
@@ -589,7 +589,7 @@ end
 end]]
 
 function sampev.onSendCommand(command)
-    print("onSendCommand: " .. command)
+    debugMessage("onSendCommand: " .. command, false, true)
     if checkTimer(timers.Muted) then
         debugMessage(string.format("Muted, skipping command: %s", command), true, true)
         return false

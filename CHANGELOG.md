@@ -4,6 +4,56 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b46] — 2026-07-26 — fast-map radar-memory overhaul + fixes
+
+Beta-prep (NOT yet released). The fast map now reads GTA SA's radar state
+directly out of process memory via FFI (blips, colours, checkpoints) instead of
+the SA-MP marker-sync layer — see the new **docs/RADAR_MEMORY.md** for the
+struct/address/trap notes.
+
+### Added
+- `docs/RADAR_MEMORY.md` — authoritative reference for the radar/checkpoint
+  memory layout, addresses (incl. the 175-blip hard cap), how SA-MP populates
+  them, and the traps. Read it before touching fastmap's `ffi.cdef` or any
+  blip/checkpoint logic.
+- `fastmap.lua` radar helpers: `calculateRadarFlags` (decode `m_Flags1`/
+  `m_Flags2`), `blipShowsOnRadar`, `hudRGBA` (live `CHudColours`),
+  `getRadarTraceColour`, `getTraceStaticColour`, `traceIsPlayerMarker`.
+  Destination (sprite-0) blips now render (the red target square), gated on the
+  blip's display flag.
+- `printOnce` / `printOnceReset` — a de-duplicating `print` for per-frame debug.
+
+### Changed
+- `fastmap.lua` (`_VERSION` 0.2.6, **entry pin bumped 0.2.5 → 0.2.6**): reads
+  blip colours from `CHudColours` and player markers from the radar traces
+  directly.
+- `ui/menus.lua` (`_VERSION` 0.3.1): Vehicle Storage "enter vehicle" uses
+  `setGameKeyState(ENTERVEHICLE/EXITVEHICLE)` presses instead of
+  `taskEnterCarAsDriver` / `taskLeaveCar`.
+- `utils.lua` (`_VERSION` 0.2.1, **pin bumped 0.2.0 → 0.2.1**) + `keybinds.lua`
+  (`_VERSION` 0.3.1): keybind cards show shortened key names (`shortenKeyName` —
+  LShift, PgUp, LButton, …) so long names fit the keycaps. `features.lua`
+  (`_VERSION` 0.2.1): a stray `onSendCommand` `print` routed through
+  `debugMessage`.
+- Entry: removed `playerMarkers` + `sampev.onMarkersSync` — players now come
+  from the radar traces (`traceIsPlayerMarker`).
+
+### Removed
+- `get3dMarker` / the `C3dMarkers` layer: markers are world geometry, not radar
+  content, and were double-drawing every checkpoint.
+
+### Fixed (bugs in the newly re-enabled sprite-0 path — never shipped)
+- `renderCheckpoint` was a module-local defined below `fastmapIcons` but called
+  above it with no forward declaration → a nil-global call that unwound past
+  `EndChild`/`PopClipRect`/`PopStyleVar` and corrupted the whole map (blank map,
+  icons stuck in the corner). Forward-declared it.
+- `calculateRadarFlags` read a global `icon` instead of its parameters (same
+  nil-index crash); it now uses the passed flag bytes, and the flag decode uses
+  bitwise `band`/`rshift`, not equality.
+
+### Verified
+- `luajit` parse on all touched files; fastmap GSET audit = zero global leaks.
+
 ## [1.8.32b45] — 2026-07-24 — resolution-aware UI + keybind/locker redesign + window-state persistence
 
 First build past the b44 de-globalization baseline: a UI batch. **Beta-prep —
