@@ -6,10 +6,14 @@ project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 
 ## [1.8.32b46] — 2026-07-26 — fast-map radar-memory overhaul + fixes
 
-Beta-prep (NOT yet released). The fast map now reads GTA SA's radar state
-directly out of process memory via FFI (blips, colours, checkpoints) instead of
-the SA-MP marker-sync layer — see the new **docs/RADAR_MEMORY.md** for the
-struct/address/trap notes.
+The fast map now reads GTA SA's radar state directly out of process memory via
+FFI (blips, colours, checkpoints) instead of the SA-MP marker-sync layer — see
+the new **docs/RADAR_MEMORY.md** for the struct/address/trap notes.
+
+> **SAMP compatibility libraries are unsupported.** RakLua / SF.lua / sampapi
+> are NOT managed or supported by autobind — they have too many compatibility
+> issues. Users must install them themselves, or run with `SAMPFUNCS.asi` +
+> `CLEO.asi`.
 
 ### Added
 - `docs/RADAR_MEMORY.md` — authoritative reference for the radar/checkpoint

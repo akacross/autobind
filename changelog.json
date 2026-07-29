@@ -8,7 +8,8 @@
                 "Removed an internal map layer that was double-drawing every checkpoint.",
                 "Vehicle Storage 'enter vehicle' now uses key presses instead of task commands, for more reliable entering and exiting.",
                 "Keybind editor now shows shortened key names (e.g. LShift, PgUp, LButton) so long names fit the keycaps.",
-                "Fast-map/radar bug fixes and hardening."
+                "Fast-map/radar bug fixes and hardening.",
+                "RakLua / SF.lua / sampapi are NOT managed or supported by autobind - they have too many compatibility issues. Install them yourself, or run with SAMPFUNCS.asi + CLEO.asi."
             ]
         },
         {
