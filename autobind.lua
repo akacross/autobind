@@ -1,7 +1,26 @@
 script_name("autobind")
-script_version("1.8.32b46")
+script_version("1.8.32b47")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
+
+-- autobind - a MoonLoader/SA-MP script for Horizon Roleplay.
+-- Copyright (C) 2026 akacross
+--
+-- This program is free software: you can redistribute it and/or modify it
+-- under the terms of the GNU General Public License as published by the Free
+-- Software Foundation, either version 3 of the License, or (at your option)
+-- any later version.
+--
+-- This program is distributed in the hope that it will be useful, but WITHOUT
+-- ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+-- FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+-- more details. You should have received a copy of the GNU General Public
+-- License along with this program. If not, see <https://www.gnu.org/licenses/>.
+--
+-- The GPL covers autobind's own code (autobind.lua, lib/autobind/*,
+-- lib/akacross/*). Third-party components shipped or required alongside it
+-- (mimgui, inicfg, lanes, carbJsonConfig, RakLua/SF.lua/sampapi, ...) remain
+-- under their own terms and are not relicensed here.
 
 -- RakLua/SF.lua/sampapi are not managed by autobind and are not supported
 -- by me. They have too many compatibility issues, so users must install
@@ -74,7 +93,7 @@ local Files = {
 
 local configFilesNames = {
     "settings", "family", "faction", "autovest", "elements", "currentplayerinfo", "windows", "lockers", "vehiclestorage", 
-    "timeandweather", "wanted", "charges", "fastmap", "keybinds"
+    "timeandweather", "wanted", "charges", "fastmap", "keybinds", "camera"
 }
 for _, configName in ipairs(configFilesNames) do
     Files[configName] = Paths.settings .. configName .. ".json"
@@ -267,7 +286,8 @@ local dependencies = {
     {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.1.1"},
     {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.5"},
     {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.2.0"},
-    {required = true, name = "akacross.functions", var = "extra_funcs", localFile = "akacross/functions.lua", version = "0.0.2"}, -- was missing from this manifest: fresh installs had nothing to download it and died at require()
+    {required = true, name = "akacross.functions", var = "extra_funcs", localFile = "akacross/functions.lua", version = "0.0.3"}, -- was missing from this manifest: fresh installs had nothing to download it and died at require()
+    {required = true, name = "akacross.cursor", var = "cursorM", localFile = "akacross/cursor.lua", version = "0.2.2"}, -- refcounted cursor/input/player-lock owner; shared with autologin
     {required = false, name = "autobind.modules", 
         localFiles = {
             "autobind/core.lua",
@@ -283,6 +303,7 @@ local dependencies = {
             "autobind/lockers.lua", 
             "autobind/features.lua", 
             "autobind/hud.lua",
+            "autobind/camera.lua",
             "autobind/ui/scale.lua",
             "autobind/ui/style.lua",
             "autobind/ui/widgets.lua", 
@@ -396,11 +417,11 @@ local function downloadFiles(fileTable, onCompleteCallback)
     local function onAllDownloadsDone()
         -- Validate OUTSIDE the download callbacks: MoonLoader fires status
         -- 6 before the downloader flushes/closes the file, so reading it
-        -- in-callback can see 0 bytes (the "first file is empty" bug —
+        -- in-callback can see 0 bytes (the "first file is empty" bug -
         -- and the earlier os.remove on that open handle failed silently,
         -- which is why a manual reload used to "fix" it: the bytes had
         -- flushed by then). errors.lua is NOT loaded on this pre-module
-        -- path — raw lua_thread.create must stay.
+        -- path - raw lua_thread.create must stay.
         lua_thread.create(function()
             wait(250) -- settle: let the downloader flush and close handles
             local invalidFiles = {}
@@ -420,7 +441,7 @@ local function downloadFiles(fileTable, onCompleteCallback)
                     if os.remove(file.path) then
                         startupStage(("discarded invalid download %s (%s)"):format(file.path, tostring(why)))
                     else
-                        startupStage(("invalid download %s (%s) could not be deleted — possibly still mid-write; it will be re-checked next launch"):format(file.path, tostring(why)))
+                        startupStage(("invalid download %s (%s) could not be deleted - possibly still mid-write; it will be re-checked next launch"):format(file.path, tostring(why)))
                     end
                     table.insert(invalidFiles, {url = file.url, path = file.path, reason = why})
                 end
@@ -496,7 +517,7 @@ local function checkAndDownloadDependencies(callback)
 
     -- Deferred init: downloads run async and validate in a background
     -- thread; the bootstrap main() coroutine picks up the result via the
-    -- startup barrier and runs the init callback itself — no reload.
+    -- startup barrier and runs the init callback itself - no reload.
     startup.initCallback = callback
     downloadFiles(missingFiles, function(downloadResult, invalidFiles)
         startup.downloadResult = { ok = downloadResult, invalid = invalidFiles or {} }
@@ -504,7 +525,7 @@ local function checkAndDownloadDependencies(callback)
 end
 
 -- Bootstrap main: SAMP-FREE. Runs at game load and drives only the
--- dependency phase — scan, download (native progress window, no chat),
+-- dependency phase - scan, download (native progress window, no chat),
 -- validate, then in-place init once ready. NO SAMP calls here: SAMPFUNCS/
 -- CLEO and the SAMP API need not exist yet; the SAMP gate lives in
 -- startup.runMain (the real init). Reload stays only as the fallback if
@@ -515,7 +536,7 @@ function main()
 
     if #missingFiles > 0 then
         startup.progress.status = "downloading"
-        startupStage(("%d dependency file(s) missing — downloading"):format(#missingFiles))
+        startupStage(("%d dependency file(s) missing - downloading"):format(#missingFiles))
     end
 
     local lastHeartbeat = os.clock()
@@ -541,11 +562,11 @@ function main()
             startup.downloadResult = nil
             if result.ok and startup.initCallback then
                 startup.progress.status = "initializing"
-                startupStage("downloads validated — initializing in place (no reload)")
+                startupStage("downloads validated - initializing in place (no reload)")
                 local okInit, initErr = pcall(startup.initCallback)
                 if not okInit or not startup.ready then
                     -- fallback: the old full-reload path, kept as safety net
-                    startupStage("in-place init failed" .. (initErr and (": " .. tostring(initErr)) or "") .. " — reloading script as fallback")
+                    startupStage("in-place init failed" .. (initErr and (": " .. tostring(initErr)) or "") .. " - reloading script as fallback")
                     wait(500)
                     thisScript():reload()
                     wait(-1)
@@ -566,12 +587,12 @@ function main()
     startup.runMain()
 end
 
--- Native progress window for the dependency phase — MoonLoader core render
+-- Native progress window for the dependency phase - MoonLoader core render
 -- API only (no SAMP, no downloaded lib like mimgui, which may itself be
 -- downloading). Draws a small centred panel while there is work to show;
 -- the real onD3DPresent (defined in the init callback) overwrites this
 -- global once init completes, so the window vanishes on its own. Every draw
--- is pcall-guarded — a render hiccup must never break the bootstrap.
+-- is pcall-guarded - a render hiccup must never break the bootstrap.
 local bootstrapFont = nil
 local function drawBootstrapWindow()
     local p = startup.progress
@@ -628,19 +649,19 @@ end
 
 local okScript, resultScript = pcall(checkAndDownloadDependencies, function()
 statusMessages = {success = {}, failed = {}}
-startupStage("dependencies present — initializing")
+startupStage("dependencies present - initializing")
 
--- (SAMP-API compat — RakLua/SF.lua, or SAMPFUNCS — was loaded at the very
+-- (SAMP-API compat - RakLua/SF.lua, or SAMPFUNCS - was loaded at the very
 -- top of the script; the download phase stays SAMP-call-free regardless.)
 
 -- Modules split out of this file live in lib/autobind/ and load into this
 -- same Lua state (most functions stay global transitionally; fastmap is
--- fully module-scoped — use fastmap.*). utils must load before the
+-- fully module-scoped - use fastmap.*). utils must load before the
 -- dependency loop below: it provides compareVersions and
 -- removeScriptPath, which the loop's version checks and error paths use.
 -- Self-owned code that ships with every release (autobind modules +
 -- akacross libs). updateScript re-downloads this whole set together with
--- the entry so a new entry can never run against stale modules — the
+-- the entry so a new entry can never run against stale modules - the
 -- script version acts as the master version of the set. The release
 -- manifest (update.json `files`) overrides this list when present, which
 -- also covers files a NEW version adds that this entry doesn't know about.
@@ -668,7 +689,7 @@ utils.init(core)
 local errors = require('autobind.errors') -- provides safeCall/captureError globals; logs to logs/autobind/errors-*.log and optionally reports to a Sentry-compatible API (config/autobind/errors.json)
 errors.init(core)
 local fastmap = require('autobind.fastmap') -- de-globalized: all access via fastmap.* (renderMap, fastmapIconSizesUpdate)
-local wantedM = require('autobind.wanted') -- de-globalized: use wantedM.*; NOT `wanted` — that's the entry's runtime state table (shadowing hazard)
+local wantedM = require('autobind.wanted') -- de-globalized: use wantedM.*; NOT `wanted` - that's the entry's runtime state table (shadowing hazard)
 local keybindsM = require('autobind.keybinds') -- de-globalized: use keybindsM.* (locker-key setup/reset, decodeKeyLParam, renderKeybinds)
 local commandsM = require('autobind.commands') -- de-globalized: use commandsM.* (registrars, clientCommands table)
 commandsM.init(core)
@@ -677,6 +698,7 @@ local vestM = require('autobind.vest') -- de-globalized: use vestM.* (resetAccep
 local lockersM = require('autobind.lockers') -- NOT `lockers`: that's the entry's runtime state table (shadowing hazard)
 lockersM.init(core)
 local hudM = require('autobind.hud') -- de-globalized: use hudM.* (createFonts/createFont/drawElements/dragElements)
+local cameraM = require('autobind.camera') -- sticky camera; leaf, only requires memory. Entry owns the terminate unpatch.
 local scaleM = require('autobind.ui.scale') -- centralized resolution-aware UI scaling (leaf: only requires mimgui). See docs/RESPONSIVE_UI_PLAN.md
 local widgetsM = require('autobind.ui.widgets') -- before ui.style: pivotTypes there uses getImGuiFontIcon at load
 local styleM = require('autobind.ui.style')
@@ -685,7 +707,7 @@ local styleM = require('autobind.ui.style')
 local getImGuiFontIcon, createFontMenuElement = widgetsM.getImGuiFontIcon, widgetsM.createFontMenuElement
 local imguiRGBA, pivotTypes = styleM.imguiRGBA, styleM.pivotTypes
 local apply_custom_style, editColor, undoColor = styleM.apply_custom_style, styleM.editColor, styleM.undoColor
-local needCursor, setupWindowDraggingAndSize = styleM.needCursor, styleM.setupWindowDraggingAndSize
+local setupWindowDraggingAndSize = styleM.setupWindowDraggingAndSize -- needCursor is gone: akacross.cursor owns the cursor decision now
 local customTitleBar, updateButtonColor = styleM.customTitleBar, styleM.updateButtonColor
 local menusM = require('autobind.ui.menus') -- de-globalized: use menusM.* (settings-tab and top-menu renderers)
 menusM.init(core)
@@ -754,11 +776,19 @@ startupStage("dependency loop done")
 for _, pin in ipairs({
     -- 0.2.1 pins deliberately step past the 0.2.0 depsync markers left by
     -- the b25 in-callback-rename bug, so affected installs retry
-    {name = "core",    mod = core,    file = "autobind/core.lua",    required = "0.3.0"},
-    {name = "fastmap", mod = fastmap, file = "autobind/fastmap.lua", required = "0.2.6"},
+    {name = "core",    mod = core,    file = "autobind/core.lua",    required = "0.3.1"},
+    {name = "fastmap", mod = fastmap, file = "autobind/fastmap.lua", required = "0.3.0"},
     -- pinned for the b30 crash fix: guarantees the safe player-id helpers
     -- reach installs even if only the entry updated (see CRASH_ANALYSIS.md)
     {name = "utils",   mod = utils,   file = "autobind/utils.lua",   required = "0.2.1"},
+    -- b47 cursor refactor. style 0.2.1 DROPPED the exported needCursor(); an
+    -- install left on 0.2.0 keeps a predicate that ignores the game-state
+    -- guards, and any caller of it would be reading a stale answer. commands
+    -- 0.3.4 carries `/ab cursor`, the only way to see which guard is
+    -- suppressing the pointer - it has to reach installs or the diagnostic
+    -- advice in the changelog points at a command they do not have.
+    {name = "ui.style", mod = styleM,   file = "autobind/ui/style.lua", required = "0.2.1"},
+    {name = "commands", mod = commandsM, file = "autobind/commands.lua", required = "0.4.0"},
 }) do
     local installedVersion = (pin.mod and pin.mod._VERSION) or "0.0.0"
     if compareVersions(installedVersion, pin.required) == -1 then
@@ -769,8 +799,8 @@ for _, pin in ipairs({
 end
 
 -- Version-pin enforcement (the depends contract): a required lib older than
--- its pin in `dependencies` is redownloaded — staged to .new, validated,
--- installed — and the script reloads ONCE to pick it up. depsync.json
+-- its pin in `dependencies` is redownloaded - staged to .new, validated,
+-- installed - and the script reloads ONCE to pick it up. depsync.json
 -- records the required version last attempted per file, so a repo that
 -- still serves the old lib cannot cause a download/reload loop; the record
 -- clears itself once the pin is satisfied.
@@ -804,7 +834,7 @@ do
     local toFetch = {}
     for _, lib in ipairs(staleLibs) do
         if depsync[lib.file] == lib.required then
-            print(("Lib %s is still %s (need %s) after a previous redownload — the repo may not carry it yet, skipping."):format(lib.name, lib.installed, lib.required))
+            print(("Lib %s is still %s (need %s) after a previous redownload - the repo may not carry it yet, skipping."):format(lib.name, lib.installed, lib.required))
         else
             table.insert(toFetch, lib)
         end
@@ -821,7 +851,7 @@ do
             -- install OUTSIDE the download callbacks: when status 6 fires
             -- the downloader can still hold the .new handle, which makes
             -- os.rename fail under Wine/Windows (bit fastmap.lua on
-            -- 2026-07-16 — the bigger file lost the race, core.lua won it)
+            -- 2026-07-16 - the bigger file lost the race, core.lua won it)
             safeThread("thread:entry:depsync", function()
                 wait(500)
                 local installedCount = 0
@@ -836,17 +866,17 @@ do
                         else
                             -- deliberately NO marker: an install failure
                             -- should retry next launch, not get stuck
-                            print(("Could not install the %s update (%s) — will retry next launch."):format(res.lib.name, tostring(installErr)))
+                            print(("Could not install the %s update (%s) - will retry next launch."):format(res.lib.name, tostring(installErr)))
                         end
                     else
                         os.remove(res.staging)
                         depsync[res.lib.file] = res.lib.required -- repo serves garbage; skip until the pin moves
-                        print(("Downloaded %s update failed validation (%s) — keeping the current version."):format(res.lib.name, res.why))
+                        print(("Downloaded %s update failed validation (%s) - keeping the current version."):format(res.lib.name, res.why))
                     end
                 end
                 writeDepsync(depsync)
                 if installedCount > 0 then
-                    print(("Updated %d outdated librar%s — reloading to apply."):format(installedCount, installedCount == 1 and "y" or "ies"))
+                    print(("Updated %d outdated librar%s - reloading to apply."):format(installedCount, installedCount == 1 and "y" or "ies"))
                     wait(500)
                     thisScript():reload()
                 end
@@ -1067,7 +1097,7 @@ Windows = {
     -- Persisted open/closed state per window. Each menu[name].window bool is a
     -- SHARED reference to the matching entry here (wired right after the menu
     -- table), so Windows is the master: this saves to windows.json on exit and
-    -- restores on load — a window left open reappears open. Defaults mirror the
+    -- restores on load - a window left open reappears open. Defaults mirror the
     -- menu table's originals. Confirm (the transient update prompt) is
     -- deliberately omitted so it can't auto-reopen on launch.
     states = {
@@ -1195,6 +1225,15 @@ FastMap = {
     }
 }
 
+-- Sticky camera (autobind.camera). `locked` blocks the Change Camera key and
+-- pins the views below; while unlocked the module tracks whatever the player
+-- is looking through, so locking freezes the live view.
+Camera = {
+    locked = new.bool(false),
+    car = new.int(2), -- 0=bumper 1=near 2=mid 3=far 5=cinematic
+    ped = new.int(2)  -- 1=near 2=mid 3=far
+}
+
 Keybinds = {
     Accept = {Toggle = new.bool(true), Keys = {VK_MENU, VK_V}, Types = {'KeyDown', 'KeyPressed'}},
     Offer = {Toggle = new.bool(true), Keys = {VK_MENU, VK_O}, Types = {'KeyDown', 'KeyPressed'}},
@@ -1232,6 +1271,7 @@ DefaultWanted = deepCopyCdata(Wanted)
 DefaultCharges = deepCopyCdata(Charges)
 DefaultFastMap = deepCopyCdata(FastMap)
 DefaultKeybinds = deepCopyCdata(Keybinds)
+DefaultCamera = deepCopyCdata(Camera)
 
 -- Clear and Load Configs
 core.clearConfigs()
@@ -1907,7 +1947,7 @@ end
 -- fixed-pixel default sizes and title-bar heights by the UI factor, then clamp
 -- each to the screen so nothing can render off-screen or overflow. Wanted is
 -- auto-sized (0,0) and left alone. The map overlays are handled specially below
--- (FastMap fills the screen minus padding; MiniMap = its base size x factor) —
+-- (FastMap fills the screen minus padding; MiniMap = its base size x factor) -
 -- all mutate size IN PLACE so customMapData.childSize (a reference) stays live.
 -- Runs before the derived child-size constants below read these sizes.
 local scaledSizeWindows = {
@@ -1972,10 +2012,10 @@ end
 clampWindowPositions()
 scaleM.onRebuild(clampWindowPositions)
 
--- Apply a UI-scale / resolution change. MUST run on the render thread — it is
+-- Apply a UI-scale / resolution change. MUST run on the render thread - it is
 -- invoked only from the OnFrame before-frame hook (uiScaleDirty). rebuildFontAtlas
 -- calls mimgui CreateFontsTexture (D3D device work); doing that off the render
--- thread — e.g. from a lua_thread — crashes the game. recompute() fires the CPU
+-- thread - e.g. from a lua_thread - crashes the game. recompute() fires the CPU
 -- rebuilds (window sizes/constants + position reclamp); rebuildFontAtlas re-bakes
 -- fonts crisp at the new factor; apply_custom_style re-applies scaled style.
 uiScaleDirty = false
@@ -1986,7 +2026,7 @@ function commitUIScale()
 end
 
 -- #2 Live resolution-change DETECTION (lua_thread, between frames): only reads
--- the screen size and flags a change — the mimgui work happens on the render
+-- the screen size and flags a change - the mimgui work happens on the render
 -- thread via uiScaleDirty (never touch the renderer from here).
 lua_thread.create(function()
     while true do
@@ -2038,6 +2078,12 @@ initFunctions = {
 
         toggleSun(TimeAndWeather.enableSun[0])
         debugMessage("Weather/Time/Sun initialized", true, true)
+    end,
+    function()
+        -- match the game to the saved camera config (patches the Change Camera
+        -- readers only while locked; onScriptTerminate reverts them)
+        cameraM.applyState()
+        debugMessage("Camera initialized", true, true)
     end,
     function()
         keybindsM.setupLockerKeyFunctions()
@@ -2213,6 +2259,14 @@ function onScriptTerminate(scr, quitGame)
                 end
             end
             print("Commands Unregistered.")
+        end)
+
+        -- MUST run: the sticky-camera lock patches the Change Camera readers to
+        -- `xor eax,eax / ret`. Leaving those bytes in place would keep the key
+        -- dead for the rest of the game session, long after autobind is gone.
+        safeCall("terminate:camera", function()
+            cameraM.shutdown()
+            print("Camera patches reverted.")
         end)
 
         safeCall("terminate:configs", function()
@@ -2431,15 +2485,10 @@ function sampev.onPlayerQuit(playerId, reason)
     end
 end
 
-function reconnectMessage(type)
-    if Settings.autoReconnect[0] then
-        formattedAddChatMessage("Connection " .. type .. ", attempting to reconnect...")
-        reconnectToServer()
-        return false
-    end
-end
-
-local sampEvents = {
+-- Connection events feed the reconnect system in akacross.functions. The key
+-- picks the delay profile there: banned/kicked back off far harder than a
+-- plain connection loss, which is what made the old instant retry useless.
+local connectionEvents = {
     {
         key = 'closed',
         title = 'Server closed the connection',
@@ -2457,20 +2506,50 @@ local sampEvents = {
     },
     {
         key = 'rejected',
-        title = 'Unacceptable NickName',
+        title = 'Connection rejected',
         listener = 'onConnectionRejected'
     },
     {
         key = 'banned',
         title = 'You are banned from this server',
         listener = 'onConnectionBanned'
+    },
+    {
+        key = 'failed',
+        title = 'Connection attempt failed',
+        listener = 'onConnectionAttemptFailed'
+    },
+    {
+        key = 'noslot',
+        title = 'Server is full',
+        listener = 'onConnectionNoFreeSlot'
     }
 }
 
-for _, v in ipairs(sampEvents) do
-    sampev[v.listener] = function()
-        reconnectMessage(v.key)
+function reconnectMessage(key, title)
+    if not Settings.autoReconnect[0] then
+        -- still say what happened, just don't dial back
+        formattedAddChatMessage(title .. ". (auto reconnect is off, use /recon)")
+        return
     end
+
+    reconnectToServer(key, {label = title})
+end
+
+for _, v in ipairs(connectionEvents) do
+    sampev[v.listener] = function(reason)
+        local title = v.title
+        -- onConnectionRejected is the only one carrying a payload
+        if v.key == 'rejected' and tonumber(reason) then
+            title = ("%s (reason %d)"):format(title, reason)
+        end
+        reconnectMessage(v.key, title)
+    end
+end
+
+-- confirms a run without waiting for the gamestate poll to catch up
+function sampev.onConnectionRequestAccepted(ip, port, playerId, challenge)
+    reconnectSucceeded()
 end
 
 function sampev.onSetPlayerTime(hour, minute)
@@ -2777,7 +2856,7 @@ local function textureLoaderStartRead(name, path)
     if textureLoader.laneGen == nil then
         local ok, err = pcall(function()
             -- the dep loop only injects required=true deps into _G and lanes
-            -- is required=false — require it directly (cached instance,
+            -- is required=false - require it directly (cached instance,
             -- already configured by akacross.downloads at dependency time)
             local lanesMod = require('lanes')
             if lanesMod.configure then pcall(lanesMod.configure) end
@@ -2930,7 +3009,7 @@ end)
 
 -- #4 Crisp fonts at scale: re-bake the atlas at the current factor so scaled
 -- glyphs are sharp instead of FontGlobalScale-upsampled. Called ONLY from
--- commitUIScale on the render thread — CreateFontsTexture is D3D device work and
+-- commitUIScale on the render thread - CreateFontsTexture is D3D device work and
 -- crashes off-thread; and the OLD texture MUST be released (InvalidateFontsTexture)
 -- before re-creating, or DX9 faults. All-or-nothing under pcall; on failure it
 -- latches fontRebuildDisabled and falls back to the soft FontGlobalScale delta.
@@ -3429,7 +3508,7 @@ topMenuButtons = {
 -- separately-registered buildWindowSizes() (fires first); this runs after, so
 -- the child sizes derived from those window sizes are correct. State cdata
 -- (NameBuffer, chargeDisabledCheckBox, ...) is deliberately NOT touched here.
--- IMPORTANT: this mirrors the inline definitions above — keep the two in sync;
+-- IMPORTANT: this mirrors the inline definitions above - keep the two in sync;
 -- topMenuButtonsPadding is MUTATED in place because topMenuButtons[].padding
 -- holds the reference.
 function rebuildScaledConstants()
@@ -3567,8 +3646,7 @@ local function renderPerfOverlay()
     imgui.End()
 end
 
-sampCursorActive = new.bool(false)
-imgui.OnFrame(function() return true end,
+local mainFrame = imgui.OnFrame(function() return true end,
 function()
     -- before-frame hook (runs on the render thread, BEFORE NewFrame): the only
     -- safe place to re-bake the font atlas. Slider Apply / resolution change set
@@ -3596,6 +3674,14 @@ function(self)
         perfStats.lastFrame = perfT0
     end
 
+    -- Cursor / input / player-lock is owned entirely by akacross.cursor (see
+    -- the registration block after this subscription). Nothing here touches
+    -- self.HideCursor, showCursor or lockPlayerControl any more: the manager
+    -- re-derives the state from the live set of open windows every frame, so
+    -- closing one window can no longer steal the cursor from another and a
+    -- missed edge (Escape, a window closed by its own conditions, an error
+    -- mid-frame) cannot leave it stranded. What is left below is the per-window
+    -- open/close bookkeeping, unchanged.
     if escapePressed[0] then
         for key, state in pairs(menuData.states) do
             if not menu[key].overlay[0] then
@@ -3603,7 +3689,7 @@ function(self)
                     state[0] = false
 
                     if key == "Settings" then
-                        
+
                     end
 
                     if key == "VehicleStorage" then
@@ -3618,26 +3704,14 @@ function(self)
             end
         end
 
-        self.HideCursor = not needCursor()
-        print(string.format("Hide Cursor: %s [Escape]", self.HideCursor))
-        
+        -- recompute now instead of waiting for the manager's next tick, so the
+        -- cursor drops on the same frame the windows close
+        cursorM.update()
+
         escapePressed[0] = false
     else
-        if (sampIsCursorActive() and sampIsChatInputActive()) ~= sampCursorActive[0] and not isSampfuncsConsoleActive() and not sampIsScoreboardOpen() then
-            sampCursorActive[0] = sampIsCursorActive()
-            if not self.HideCursor then
-                print("sampCursorActive:",sampCursorActive[0])
-                self.HideCursor = sampCursorActive[0]
-            end
-        end
-
         for key, state in pairs(menuData.states) do
             if not menuData.previous[key][0] and state[0] and menu[key].allowCursor[0] then
-                if not sampCursorActive[0] then
-                    self.HideCursor = not needCursor()
-                end
-                print(string.format("Hide Cursor: %s [Open]", self.HideCursor))
-
                 if key == "Settings" then
                     paddingWanted[0] = Wanted.Padding.x
                     paddingWanted[1] = Wanted.Padding.y
@@ -3653,11 +3727,6 @@ function(self)
             end
 
             if menuData.previous[key][0] and not state[0] and menu[key].allowCursor[0] then
-                if not sampCursorActive[0] then
-                    self.HideCursor = not needCursor()
-                end
-                print(string.format("Hide Cursor: %s [Close]", self.HideCursor))
-
                 if key == "Settings" then
 
                 end
@@ -3807,13 +3876,64 @@ function(self)
         perfStats.lastMem = collectgarbage("count")
         renderPerfOverlay()
     end
-end).HideCursor = true
+end)
+
+-- ---------------------------------------------------------------------------
+-- Cursor / input / player-lock ownership (akacross.cursor)
+-- ---------------------------------------------------------------------------
+-- Hand mimgui's only subscription in this script to the manager: from here on
+-- it owns mainFrame.HideCursor / .LockPlayer, and mimgui stays the single
+-- actuator of showCursor/lockPlayerControl. Every window then registers as a
+-- consumer, and the manager keeps a per-frame reference count of who still
+-- needs what. Two windows open + one closed still leaves the cursor up; the
+-- last one closing drops it. Registration order does not matter, and nothing
+-- has to be unregistered on close.
+-- `spawned` is deliberately off: the menus are opened at the login/class-
+-- selection screen too, and gating the cursor on sampIsLocalPlayerSpawned()
+-- there just makes an open window unusable. The `playing` guard still covers
+-- the case the spec actually cares about (game loading / cutscene, where there
+-- is no world to point at), and every window's own conditions() decide whether
+-- it renders at all.
+--
+-- The SAMPFUNCS console / SA-MP dialog / scoreboard / SA-MP-cursor guards are
+-- cursor-only by design (see the module): they drop OUR pointer so there are
+-- never two on screen, while the menus keep rendering and keep taking clicks.
+cursorM.setup({
+    guards = { spawned = false },
+    debug = false,
+    -- print, not debugMessage: debugMessage is gated behind
+    -- Settings.enableDebugMessages, and the "cursor was requested but a guard
+    -- blocked it" notice has to reach moonloader.log unconditionally. It only
+    -- fires when the reason changes, so it costs a line, not a stream. The chat
+    -- copy still respects the debug setting.
+    log = function(msg)
+        print(msg)
+        debugMessage(msg, true, false)
+    end
+})
+cursorM.attach(mainFrame)
+
+for name, data in pairs(menu) do
+    cursorM.register("autobind:" .. name, {
+        -- exactly the predicate that decides whether the window renders, so a
+        -- window can never hold the cursor while it is invisible
+        condition = function() return data.window[0] and data.conditions() end,
+        -- allowCursor is a live per-window setting, hence the closure
+        cursor = function() return data.allowCursor[0] end,
+        -- every window (overlays included) wants ImGui to keep receiving input:
+        -- imgui_funcs.handleWindowDragging drags overlays via imgui.IsMouseClicked
+        input = true,
+        -- no autobind window locks the player today (mimgui's LockPlayer was
+        -- never set either). Flip this to true per window if one ever should.
+        lock = false
+    })
+end
 
 -- Every sampev handler (entry + modules) is now assigned; wrap them all so
 -- a handler error is captured/reported instead of killing the script.
 errors.wrapSampEvents()
 
-startupStage("initialization complete — ready")
+startupStage("initialization complete - ready")
 startup.ready = true
 
 end) -- End of checkAndDownloadDependencies

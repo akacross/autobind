@@ -1,5 +1,5 @@
 --[[
-    autobind.capture — turf/point capture helpers split out of autobind.lua.
+    autobind.capture - turf/point capture helpers split out of autobind.lua.
     Loaded with require() into the same Lua state as the main script.
 
     De-globalized: all functions are module-local and exported on M

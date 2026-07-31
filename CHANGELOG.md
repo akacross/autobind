@@ -4,19 +4,169 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
-## [1.8.32b46] — 2026-07-26 — fast-map radar-memory overhaul + fixes
+## [1.8.32b47] - 2026-07-30 - refcounted cursor/input ownership
+
+Cursor, ImGui input capture and the player lock are no longer poked per-window
+on open/close edges. A new shared module, `lib/akacross/cursor.lua`, owns all
+three and re-derives them every frame from the live set of windows that still
+want them - so the state cannot desync, leak, or be clobbered by whichever
+window closed last. autologin uses the same file.
+
+### Added
+- **Sticky camera** (`lib/autobind/camera.lua`, 0.1.0). `/camlock` holds the current
+  camera view and blocks the Change Camera key; `/cam 0-5` and `/camped 1-3`
+  pick the vehicle / on-foot view, and there is a **Camera** section in
+  Settings > AutoBind. Settings persist in `config/autobind/camera.json`.
+  While unlocked it follows whatever view you switch to, so locking freezes
+  what you are looking at.
+  Implementation notes: the lock patches the three "Change Camera" control
+  readers (`0x5404A0/0x5404F0/0x540530`) to `xor eax,eax / ret`, and the
+  per-tick `StickyCamera` loop re-asserts `m_nCarZoom`/`m_nPedZoom` because
+  `CCamera::CamControl` re-derives the mode from them every frame (that is
+  also what undoes a server script or cutscene changing the view). The entry's
+  `onScriptTerminate` calls `cameraM.shutdown()` to restore the original bytes
+  - without that the camera key would stay dead for the rest of the session.
+  All memory access is gated on `MOONDEV` (the headless runtime zero-fills
+  those addresses).
+- `akacross/cursor.lua` (0.1.0) - reference-counted cursor / input-capture /
+  player-lock manager. Windows `register()` once with a `condition`; the module
+  counts granted consumers each frame and writes the result to mimgui's
+  `HideCursor`/`LockPlayer` (mimgui stays the single actuator of `showCursor` /
+  `lockPlayerControl`, which is what makes two scripts safe to run together).
+  Three capabilities are counted independently (`cursor`, `input`, `lock`), so a
+  window can request any subset.
+- Game-state guards that suppress the cursor *and* input capture without hiding
+  the window: `chatInput`, `dialog`, `scoreboard`, `sampCursor`, `console`,
+  `pause`, `playing`, `spawned`, `focus`. Guards are relaxable per consumer
+  (autologin turns off `spawned`/`playing` so its account manager works at the
+  login screen).
+- `cursorM.snapshot()` for debugging: refcounts, which guard is blocking what,
+  and per-consumer state - surfaced in-game as **`/ab cursor`**.
+- "cursor was requested but a guard blocked it" is printed to `moonloader.log`
+  unconditionally (once per distinct reason, not per frame). That failure mode is
+  invisible from the outside, so it must not depend on debug messages being on.
+
+- `ImGuiConfigFlags_NoMouseCursorChange` is set while a cursor is wanted, which
+  takes ImGui out of the fight over the OS cursor. Its win32 backend only got to
+  set the cursor shape when mimgui consumed `WM_SETCURSOR` - which it does only
+  while `io.WantCaptureMouse` is true - so over the game world GTA's WndProc won
+  every other frame and the pointer was invisible or flickering even though
+  clicks landed. MoonLoader's own pointer now stands alone and stays put.
+  `setup({ softwareCursor = true })` makes ImGui draw one instead, for a
+  MoonLoader that does not.
+- Guards are scoped per capability. Anything that means "something else already
+  owns a pointer" - SA-MP chat input, a SA-MP dialog, the scoreboard, the
+  SAMPFUNCS console, SA-MP's own cursor - suppresses **only our cursor**. The
+  windows keep rendering and keep taking clicks, so the menus stay usable
+  underneath them and there are never two pointers to flicker between. Only the
+  states where the game itself is not interactive (pause menu, alt-tabbed, no
+  world / not spawned) take input away as well.
+
+### Housekeeping
+- Module pins added for `ui/style.lua` (0.2.1) and `commands.lua` (0.3.4).
+  autobind's own modules are not version-gated by the dependency loop, so the
+  pin block is the only thing that heals an install whose entry updated but
+  whose modules did not. style 0.2.1 REMOVES the exported `needCursor()`, and
+  commands 0.3.4 carries `/ab cursor` - both need to actually reach installs.
+- Repo-wide ASCII pass: em dash, en dash, curly quotes, ellipsis, arrows, math
+  symbols and box-drawing characters replaced across every doc and
+  project-owned source (1194 characters, 18 files). SA-MP's font has no glyph
+  for them, so anything that reaches chat or a dialog rendered as garbage.
+  Diagram alignment is preserved (the box-drawing map is 1 char -> 1 char).
+- `docs/API.md` documents `akacross.cursor` in full (capabilities, guard table
+  and scopes, the `sampCursor` self-reference trap, who draws the pointer) and
+  drops the removed `needCursor()` row. `docs/ARCHITECTURE.md` gains the shared
+  `akacross/` lib table; `docs/STARTUP.md` lists the real pin set.
+- `HANDOFF.md`: the `ui/scale.lua` deploy-blocker is marked resolved - it is
+  registered in `autobind.modules` and has been for some time.
+
+### Deliberately not done
+- Cursor position is **not** saved or restored across hide/show. Wherever the
+  game, the SAMPFUNCS console, chat input or the scoreboard leaves the pointer is
+  where it belongs; an earlier revision restored a remembered position and just
+  fought with them for it.
+
+### Notes on guard defaults
+- `sampCursor` attributes ownership instead of reading the flag directly. On
+  MoonLoader 026 with SA-MP loaded, `showCursor()` routes through SA-MP's cursor,
+  so `sampIsCursorActive()` reads true *because our own cursor is up*; used
+  naively the guard suppresses the cursor it is observing, which kills the
+  pointer outright. It now only counts as somebody else's cursor if it is up
+  while ours is not - stable in both directions, no oscillation.
+- autobind relaxes `spawned`: its menus are opened at the login/class-selection
+  screen, and gating the cursor on `sampIsLocalPlayerSpawned()` there just makes
+  an open window unusable. `playing` still covers game load / cutscenes.
+- The `focus` latch self-heals on any key-down / button-down, so an unpaired
+  `WM_KILLFOCUS` cannot suppress the cursor for the rest of the session.
+
+### Changed
+- `autobind.lua`: the `imgui.OnFrame` body no longer touches `self.HideCursor`;
+  every entry in `menu` is registered as a cursor consumer instead. The
+  `sampCursorActive` global and the edge-driven `Hide Cursor: ... [Open/Close/
+  Escape]` logic (and its per-frame `print` spam) are gone.
+- `autologin.lua` (0.2.8): wired to the shared module, with a graceful fallback
+  to the old always-on cursor if `akacross.cursor` is not installed.
+- `autobind/ui/style.lua` (0.2.1): `needCursor()` removed - the cursor decision
+  lives in the manager now, and that predicate ignored the game-state guards.
+
+### Fixed
+- Closing one window while another was still open stole the cursor from it.
+- Cursor or player control could stay stuck after a window closed, after a
+  reload, or after an unhandled error.
+- The cursor appeared on top of SA-MP's own while chat input, a dialog, the
+  scoreboard or the SAMPFUNCS console was up. Only ours is dropped now; the
+  windows stay clickable with the pointer SA-MP already provides.
+- Cursor-less overlays (VehicleStorage and friends, `allowCursor = false`) stay
+  interactive whenever any pointer is on screen. An interim revision suppressed
+  input alongside the cursor for chat input, which silently killed VehicleStorage's
+  lock/unlock, spawn/unspawn and enter/exit buttons the moment chat opened.
+- Two scripts using mimgui could leave the cursor stuck visible or stuck hidden
+  ("last writer wins"); releases are now only ever issued by the state that
+  took it, and re-asserted by anyone who still wants it.
+
+### Fixed - fastmap (`_VERSION` 0.3.0, pin bumped)
+
+The blip pass is now a port of `CRadar::DrawBlips` (sprite/priority order,
+`DisplayThisBlip` short-range + interior tests, coord vs entity blips) and the
+MiniMap gained the game's aircraft chrome (altimeter + roll ring, from
+`CHud::DrawRadar`). Layouts and traps are in
+[docs/RADAR_MEMORY.md](docs/RADAR_MEMORY.md). Along the way:
+
+- **Every blip was offset by half its own size**, down and to the right of its
+  real position, so a checkpoint never lined up with its icon. Everything
+  `CRadar` draws is centred on the blip position, not corner-anchored.
+- **Zooming threw the map into the ocean (out) or across the state (in) for one
+  frame per wheel step.** `SetScrollX` only *requests* a scroll that ImGui
+  applies at the next `BeginChild`, so `GetScrollX()` still returns the outgoing
+  value for the rest of the frame and the new zoom was drawn against it. The
+  pass now draws from the requested scroll.
+- **MiniMap icons froze at whatever was in range at login**; a new area showed
+  none of its icons, and toggling FastMap off/on appeared to fix it (that let
+  the real radar draw again for one position). The two radar statics are only
+  refreshed by `DrawMap`, which never runs while the game radar is off - which
+  is exactly what FastMap does. Both are recomputed from live state now.
+- **Car / ped / object blips drew at 0,0,0.** `SetEntityBlip` never writes
+  `m_vPosition` (`SetCoordBlip` is its only writer), so those rows carry
+  whatever the slot last held; their live position comes from `m_nEntityHandle`.
+  Traces are also gated on the `TRACKING` bit - the game's own "slot is live"
+  flag - so dead slots stop contributing stale positions and colours.
+- Compass box no longer scales with map zoom (it is a fixed screen label and
+  used to shrink past the glyph it contains), and always-visible blips are drawn
+  once per frame instead of once per priority pass.
+
+## [1.8.32b46] - 2026-07-26 - fast-map radar-memory overhaul + fixes
 
 The fast map now reads GTA SA's radar state directly out of process memory via
-FFI (blips, colours, checkpoints) instead of the SA-MP marker-sync layer — see
+FFI (blips, colours, checkpoints) instead of the SA-MP marker-sync layer - see
 the new **docs/RADAR_MEMORY.md** for the struct/address/trap notes.
 
 > **SAMP compatibility libraries are unsupported.** RakLua / SF.lua / sampapi
-> are NOT managed or supported by autobind — they have too many compatibility
+> are NOT managed or supported by autobind - they have too many compatibility
 > issues. Users must install them themselves, or run with `SAMPFUNCS.asi` +
 > `CLEO.asi`.
 
 ### Added
-- `docs/RADAR_MEMORY.md` — authoritative reference for the radar/checkpoint
+- `docs/RADAR_MEMORY.md` - authoritative reference for the radar/checkpoint
   memory layout, addresses (incl. the 175-blip hard cap), how SA-MP populates
   them, and the traps. Read it before touching fastmap's `ffi.cdef` or any
   blip/checkpoint logic.
@@ -25,30 +175,30 @@ the new **docs/RADAR_MEMORY.md** for the struct/address/trap notes.
   `getRadarTraceColour`, `getTraceStaticColour`, `traceIsPlayerMarker`.
   Destination (sprite-0) blips now render (the red target square), gated on the
   blip's display flag.
-- `printOnce` / `printOnceReset` — a de-duplicating `print` for per-frame debug.
+- `printOnce` / `printOnceReset` - a de-duplicating `print` for per-frame debug.
 
 ### Changed
-- `fastmap.lua` (`_VERSION` 0.2.6, **entry pin bumped 0.2.5 → 0.2.6**): reads
+- `fastmap.lua` (`_VERSION` 0.2.6, **entry pin bumped 0.2.5 -> 0.2.6**): reads
   blip colours from `CHudColours` and player markers from the radar traces
   directly.
 - `ui/menus.lua` (`_VERSION` 0.3.1): Vehicle Storage "enter vehicle" uses
   `setGameKeyState(ENTERVEHICLE/EXITVEHICLE)` presses instead of
   `taskEnterCarAsDriver` / `taskLeaveCar`.
-- `utils.lua` (`_VERSION` 0.2.1, **pin bumped 0.2.0 → 0.2.1**) + `keybinds.lua`
-  (`_VERSION` 0.3.1): keybind cards show shortened key names (`shortenKeyName` —
-  LShift, PgUp, LButton, …) so long names fit the keycaps. `features.lua`
+- `utils.lua` (`_VERSION` 0.2.1, **pin bumped 0.2.0 -> 0.2.1**) + `keybinds.lua`
+  (`_VERSION` 0.3.1): keybind cards show shortened key names (`shortenKeyName` -
+  LShift, PgUp, LButton, ...) so long names fit the keycaps. `features.lua`
   (`_VERSION` 0.2.1): a stray `onSendCommand` `print` routed through
   `debugMessage`.
-- Entry: removed `playerMarkers` + `sampev.onMarkersSync` — players now come
+- Entry: removed `playerMarkers` + `sampev.onMarkersSync` - players now come
   from the radar traces (`traceIsPlayerMarker`).
 
 ### Removed
 - `get3dMarker` / the `C3dMarkers` layer: markers are world geometry, not radar
   content, and were double-drawing every checkpoint.
 
-### Fixed (bugs in the newly re-enabled sprite-0 path — never shipped)
+### Fixed (bugs in the newly re-enabled sprite-0 path - never shipped)
 - `renderCheckpoint` was a module-local defined below `fastmapIcons` but called
-  above it with no forward declaration → a nil-global call that unwound past
+  above it with no forward declaration -> a nil-global call that unwound past
   `EndChild`/`PopClipRect`/`PopStyleVar` and corrupted the whole map (blank map,
   icons stuck in the corner). Forward-declared it.
 - `calculateRadarFlags` read a global `icon` instead of its parameters (same
@@ -58,30 +208,30 @@ the new **docs/RADAR_MEMORY.md** for the struct/address/trap notes.
 ### Verified
 - `luajit` parse on all touched files; fastmap GSET audit = zero global leaks.
 
-## [1.8.32b45] — 2026-07-24 — resolution-aware UI + keybind/locker redesign + window-state persistence
+## [1.8.32b45] - 2026-07-24 - resolution-aware UI + keybind/locker redesign + window-state persistence
 
-First build past the b44 de-globalization baseline: a UI batch. **Beta-prep —
+First build past the b44 de-globalization baseline: a UI batch. **Beta-prep -
 NOT yet deployed.** Before it ships, `ui/scale.lua` must be registered in the
 entry's module/download list AND update.json's `files` manifest (fresh-install
 blocker), and the responsive UI still needs its in-game resolution matrix.
 
 ### Added
 - **Resolution-/DPI-aware UI** (`lib/autobind/ui/scale.lua`, `_VERSION` 0.1.0):
-  one grow-only "uniform zoom" factor anchored at 1920×1080 = 1.0,
-  `clamp(auto · userMult · dpi, 0.5, 5.0)`, `min` of both axes so ultrawide
+  one grow-only "uniform zoom" factor anchored at 1920x1080 = 1.0,
+  `clamp(auto - userMult - dpi, 0.5, 5.0)`, `min` of both axes so ultrawide
   doesn't over-widen. Fonts, window/child sizes, padding/spacing, and widget
-  widths scale through it; positions stay relative. **Settings → AutoBind "UI
+  widths scale through it; positions stay relative. **Settings -> AutoBind "UI
   Scale" slider** (persisted, Apply-committed), **Reset Windows** button, a 1 Hz
   live resolution-change poll, and a crisp render-thread font-atlas re-bake.
 - **Window open-state persistence**: each `menu[name].window` bool is now a
-  shared reference into a persisted `Windows.states` table — saved to
+  shared reference into a persisted `Windows.states` table - saved to
   `windows.json` on exit, restored on load, so a window left open reappears
   open. Confirm (the update dialog) is excluded.
 - **Fast Map**: editable screen-edge padding, resizable Mini Map, and separate
   full-map / mini-map border colors.
 
 ### Changed
-- **Keybind editor redesigned** (`keybinds.lua`): per-bind "cards" — ON/OFF
+- **Keybind editor redesigned** (`keybinds.lua`): per-bind "cards" - ON/OFF
   pill, clickable keycaps (grow to fit long names), per-key Hold/Tap toggles,
   add/remove + faint "ghost" slots, in a width-filling responsive grid. The
   `keyEditor` widget is now shared vertical/horizontal via `opts = {width,
@@ -91,14 +241,14 @@ blocker), and the responsive UI still needs its in-game resolution matrix.
   all scaleM-aware.
 
 ### Pending (before deploy)
-- Register `ui/scale.lua` (module list + update.json `files`) — fresh-install
+- Register `ui/scale.lua` (module list + update.json `files`) - fresh-install
   blocker.
-- In-game matrix: 1024×768 → 4K, ultrawide, true high-DPI, map overlays at
+- In-game matrix: 1024x768 -> 4K, ultrawide, true high-DPI, map overlays at
   1440p/4K.
 - Bump `keybinds.lua` / `lockers.lua` `_VERSION` (+ pins if the entry relies on
   the new behavior) when the redesign is committed.
 
-## [1.8.32b44] — 2026-07-22 — de-globalization 13 & 14: keybinds + vest (pass complete)
+## [1.8.32b44] - 2026-07-22 - de-globalization 13 & 14: keybinds + vest (pass complete)
 
 Final slice of the de-globalization pass (fastmap=b24, lockers=b29,
 chat+hud=b35, menus=b37, features=b38, capture=b39, commands=b40,
@@ -110,7 +260,7 @@ shared-state tables remain global (by design).
 - `vest.lua` (`_VERSION` 0.2.0): all functions module-local, 4 exported on
   M (checkAnimationCondition/vestModeConditions/modeTypes internal-only).
   `resetAccepterAndBodyguard` still REASSIGNS the entry's `accepter`/
-  `bodyguard` state tables — that is its job (the entry owns those); it is
+  `bodyguard` state tables - that is its job (the entry owns those); it is
   a write to shared entry state, not a module global.
 - `keybinds.lua` (`_VERSION` 0.2.0): all functions module-local, 7 exported
   (`setLockerKeyFunctions` forward-declared for setupLockerKeyFunctions;
@@ -122,7 +272,7 @@ shared-state tables remain global (by design).
   keyFunctions load BEFORE vest, so they resolve it lazily via a `vest()`
   helper; **lockers** binds keybinds' `keyEditor` in its existing lazy
   `bindUiLibs()` (keybinds top-requires lockers, so lockers must not
-  require back — Lua 5.1 has no require-cycle detection). The entry binds
+  require back - Lua 5.1 has no require-cycle detection). The entry binds
   `vestM`/`keybindsM` for its 8 call sites.
 
 ### Verified
@@ -131,9 +281,9 @@ shared-state tables remain global (by design).
   references to any of the 18 converted names. All 8 touched files
   compile. Plain-luajit smoke: both load with zero global leaks, full M
   surfaces, internals absent, setDonorGuardTime logic intact, and the full
-  consumer chain (commands→vest, lockers↔keybinds lazy edges) loads clean.
+  consumer chain (commands->vest, lockers<->keybinds lazy edges) loads clean.
 
-## [1.8.32b43] — 2026-07-22 — de-globalization 11 & 12: ui/widgets + ui/style
+## [1.8.32b43] - 2026-07-22 - de-globalization 11 & 12: ui/widgets + ui/style
 
 Slices 11 and 12 of the de-globalization pass (fastmap=b24, lockers=b29,
 chat+hud=b35, menus=b37, features=b38, capture=b39, commands=b40,
@@ -143,7 +293,7 @@ five modules plus the entry.
 ### Changed
 - `ui/widgets.lua` (`_VERSION` 0.2.0): getImGuiFontIcon/
   createFontMenuElement module-local + exported on M (with `M.fa`). The
-  `fa = fa or require(...)` global write is gone — widgets requires
+  `fa = fa or require(...)` global write is gone - widgets requires
   fAwesome5 locally; the entry's font loader keeps reading the `_G.fa` its
   own dependency loop injects.
 - `ui/style.lua` (`_VERSION` 0.2.0): imguiRGBA/pivotTypes and all 9
@@ -164,22 +314,22 @@ five modules plus the entry.
   global leaks, full M surfaces, imguiRGBA populated, all 9 pivotTypes
   icons resolved at load through the module-local require chain.
 
-## [1.8.32b42] — 2026-07-22 — de-globalization 10: core
+## [1.8.32b42] - 2026-07-22 - de-globalization 10: core
 
 Slice 10 of the de-globalization pass (fastmap=b24, lockers=b29,
 chat+hud=b35, menus=b37, features=b38, capture=b39, commands=b40,
 wanted=b41).
 
 ### Changed
-- `lib/autobind/core.lua` (`_VERSION` 0.3.0; **entry pin bumped with it** —
+- `lib/autobind/core.lua` (`_VERSION` 0.3.0; **entry pin bumped with it** -
   core is a pinned module) defines no globals: all 11 config/update
   functions are module-local, 10 exported on M (`downloadFilesFromURL` is
   internal-only). The update-check state (`updateStatus`/`currentContent`,
   with the entry's init defaults co-moved in) is module-owned and read via
-  `M.getUpdateStatus()`/`M.getCurrentContent()` — accessors, not bindings,
+  `M.getUpdateStatus()`/`M.getCurrentContent()` - accessors, not bindings,
   because core REASSIGNS both on every check.
 - **commands** and **ui/menus** keep the core table their existing
-  `M.init(core)` already receives (new `coreM` upvalue — no new requires);
+  `M.init(core)` already receives (new `coreM` upvalue - no new requires);
   menus' renderConfirm fetches the update state per frame through the
   accessors. The entry uses its existing `core` binding for the 12
   config/update call sites and drops its `updateStatus`/`currentContent`
@@ -192,7 +342,7 @@ wanted=b41).
   global leaks, full M surface incl. accessors returning the co-moved
   defaults, internal helper absent.
 
-## [1.8.32b41] — 2026-07-22 — de-globalization 9: wanted
+## [1.8.32b41] - 2026-07-22 - de-globalization 9: wanted
 
 Slice 9 of the de-globalization pass (fastmap=b24, lockers=b29,
 chat+hud=b35, menus=b37, features=b38, capture=b39, commands=b40).
@@ -200,14 +350,14 @@ chat+hud=b35, menus=b37, features=b38, capture=b39, commands=b40).
 ### Changed
 - `lib/autobind/wanted.lua` (`_VERSION` 0.2.0) defines no globals: all 12
   functions are module-local (`getEntryRemovalTitle`/`getEntryExpiryTime`
-  forward-declared — formatWantedString calls them before their
+  forward-declared - formatWantedString calls them before their
   definitions), the 7 entry-facing ones exported on M. The three `*Clrs`
   scratch writes in the reset path are plain locals now (each was
   written-then-immediately-read; the identically named entry globals at
   init are the entry's own and never cross files).
 - Consumers all load after wanted and top-require it: **chat** (9
   wanted-list call sites), **commands** (formatWantedString), **features**
-  (createWantedCommand loop body). The entry binds `wantedM` — comment
+  (createWantedCommand loop body). The entry binds `wantedM` - comment
   preserved that the lowercase `wanted` runtime state table must not be
   shadowed.
 
@@ -219,7 +369,7 @@ chat+hud=b35, menus=b37, features=b38, capture=b39, commands=b40).
   forward-declared helpers live, and updateWantedList/clearWantedList
   round-trip works against stubbed state.
 
-## [1.8.32b40] — 2026-07-22 — de-globalization 8: commands
+## [1.8.32b40] - 2026-07-22 - de-globalization 8: commands
 
 Slice 8 of the de-globalization pass (fastmap=b24, lockers=b29,
 chat+hud=b35, menus=b37, features=b38, capture=b39).
@@ -241,9 +391,9 @@ chat+hud=b35, menus=b37, features=b38, capture=b39).
   commands loads with zero global leaks, full M surface, and the menus
   binding shares the same clientCommands table object. (The `clr_*`
   globals seen in chain smokes are the akacross.colors LIBRARY's
-  deliberate `_G` injection — its public API — not module leaks.)
+  deliberate `_G` injection - its public API - not module leaks.)
 
-## [1.8.32b39] — 2026-07-22 — de-globalization 7: capture
+## [1.8.32b39] - 2026-07-22 - de-globalization 7: capture
 
 Slice 7 of the de-globalization pass (fastmap=b24, lockers=b29,
 chat+hud=b35, menus=b37, features=b38).
@@ -251,7 +401,7 @@ chat+hud=b35, menus=b37, features=b38).
 ### Changed
 - `lib/autobind/capture.lua` (`_VERSION` 0.2.0) defines no globals: all 5
   functions are module-local + exported on M, and the gangzone pool cache
-  (`gangZoneData`/`gangZonePoolPtr`) is module-owned —
+  (`gangZoneData`/`gangZonePoolPtr`) is module-owned -
   `refreshGangZonePool()` now returns `(gangZoneData, gangZonePoolPtr)` so
   readers never touch raw state. The entry's duplicate pool-fetch block in
   the startup thread and its two `gangZoneData`/`gangZonePoolPtr` nil-inits
@@ -271,7 +421,7 @@ chat+hud=b35, menus=b37, features=b38).
   GGET forward audit clean. Plain-luajit smoke: capture loads with zero
   global leaks, full M surface; offline refreshGangZonePool returns nils.
 
-## [1.8.32b38] — 2026-07-22 — de-globalization 6: features
+## [1.8.32b38] - 2026-07-22 - de-globalization 6: features
 
 Slice 6 of the de-globalization pass (fastmap=b24, lockers=b29,
 chat+hud=b35, menus=b37). First slice with cross-module consumers.
@@ -285,10 +435,10 @@ chat+hud=b35, menus=b37). First slice with cross-module consumers.
   as `hasDialogRespond` at load; nothing else read the global shim).
 - Cross-module wiring for `dialogIds`/`markDialogForResponse`: **chat**
   (`_VERSION` 0.4.0) top-requires features (it loads later in the entry
-  sequence — same pattern as features requiring lockers);
+  sequence - same pattern as features requiring lockers);
   **commands** (`_VERSION` 0.3.0) and **lockers** (`_VERSION` 0.3.0) load
   BEFORE features, so they resolve it lazily on first use via a
-  `features()` helper (a `package.loaded` cache hit — all call sites run
+  `features()` helper (a `package.loaded` cache hit - all call sites run
   long after load). The entry binds `featuresM` for its three call sites
   (listenToFunctions / DialogVehicleStorage / handleLocalDialogResponse).
 - chat/commands version bumps also cover the in-flight b36+ content changes
@@ -303,7 +453,7 @@ chat+hud=b35, menus=b37). First slice with cross-module consumers.
   lockers chain loads with the new wiring and features stays cached for
   the lazy consumers.
 
-## [1.8.32b37] — 2026-07-22 — de-globalization 5: ui/menus
+## [1.8.32b37] - 2026-07-22 - de-globalization 5: ui/menus
 
 Slice 5 of the de-globalization pass (fastmap=b24, lockers=b29,
 chat+hud=b35).
@@ -316,7 +466,7 @@ chat+hud=b35).
   `menusM.render*`. `isChargeConflicting` and `renderATMTargetInput` are
   internal-only and no longer exported on M.
 - `NewNames` (renderNames' pending-rename set) co-moved from the entry into
-  menus as a module-local — renderNames was its only consumer.
+  menus as a module-local - renderNames was its only consumer.
 
 ### Verified
 - GSET audit = zero globals written by menus; codebase-wide bytecode scan =
@@ -325,7 +475,7 @@ chat+hud=b35).
   globals + stdlib). Plain-luajit load smoke with mimgui/imgui_funcs stubs:
   full M surface present, internal fns absent, zero global leaks.
 
-## [1.8.32b36] — 2026-07-21 — fast-map player dots + DDS map icons
+## [1.8.32b36] - 2026-07-21 - fast-map player dots + DDS map icons
 
 ### Added
 - **Player dots on the fast map** (`fastmap.lua` `_VERSION` 0.2.4):
@@ -340,31 +490,31 @@ chat+hud=b35).
   already prefers `<name>Dds`; wired `Files`/`Urls.mapIconsDds`, and
   `core.lua` `imageSets` + download list (DDS-preferred, PNG fallback) to
   match the other three.
-- The icon atlas is padded **4094×68 → 4096×128** (both power-of-two);
+- The icon atlas is padded **4094x68 -> 4096x128** (both power-of-two);
   `ICONS_ATLAS.atlas_sizes` is `{4096,128}` to match. A mipmapped D3D9
   texture whose dimensions aren't power-of-two is decompressed and rescaled
-  at load — that rescale is why an un-padded 4096×68 DDS measured a **73 ms
-  create** (vs ~4 ms for the POT 4096² maps). The `.png` fallback is padded
-  to 4096×128 too so its UV denominators (`x/W`, `y/H`) stay correct.
+  at load - that rescale is why an un-padded 4096x68 DDS measured a **73 ms
+  create** (vs ~4 ms for the POT 4096^2 maps). The `.png` fallback is padded
+  to 4096x128 too so its UV denominators (`x/W`, `y/H`) stay correct.
 - `fastmap.lua` pin bumped to 0.2.4 in the entry so existing installs
-  redownload the module — an old 4094×68 atlas paired with the new 4096×128
+  redownload the module - an old 4094x68 atlas paired with the new 4096x128
   DDS would missample every icon.
 
 ### Verified
 - `luajit -b` parses clean on autobind.lua, core.lua, fastmap.lua.
-- DDS validated by round-trip decode: 4096×128, both dims power-of-two,
+- DDS validated by round-trip decode: 4096x128, both dims power-of-two,
   DXT5, header structurally byte-identical to sa_skins.dds; mean RGB error
   1.29/255 over opaque icon pixels; pad rows/cols fully transparent.
 - Create-time win (expect ~4 ms, like the maps) still needs the user's
-  next-session `[assets] mapIcons` timing to confirm — the 73 ms figure was
-  measured on the pre-POT 4096×68 build.
+  next-session `[assets] mapIcons` timing to confirm - the 73 ms figure was
+  measured on the pre-POT 4096x68 build.
 
 ### Distribution
 - `sa_map_icons.dds` and the re-padded `sa_map_icons.png` must be uploaded
   to gitlab.com/akacross/assets (main), like the other DDS assets (that repo
   is not reachable from the dev environment).
 
-## [1.8.32b35] — 2026-07-18 — de-globalization 3 & 4: chat + hud
+## [1.8.32b35] - 2026-07-18 - de-globalization 3 & 4: chat + hud
 
 Slices 3 and 4 of the de-globalization pass (fastmap=b24, lockers=b29).
 
@@ -385,38 +535,38 @@ Slices 3 and 4 of the de-globalization pass (fastmap=b24, lockers=b29).
   bare references to the converted names; forward audits clean; full-chain
   smoke extended with chat + hud surface and no-leak assertions.
 
-## [1.8.32b34] — 2026-07-18 — dispatch crash: guard the name-resolution loop (leading theory)
+## [1.8.32b34] - 2026-07-18 - dispatch crash: guard the name-resolution loop (leading theory)
 
 A client on **b31** (which already has every b30/b31 guard) still hit the
-HQ-dispatch client crash — which means the b30 `sampGetPlayerColor(-1)`
+HQ-dispatch client crash - which means the b30 `sampGetPlayerColor(-1)`
 theory was NOT the reported crash (b31's autobind-side guards already cover
 that path without a native call). The leading remaining candidate is the
 one native chain b31 didn't guard: `sampGetPlayerIdByNickname` scans the
-**whole player pool** calling `sampGetPlayerNickname(i)` — which runs
+**whole player pool** calling `sampGetPlayerNickname(i)` - which runs
 unguarded `__thiscall`s (`RefNetGame():UpdatePlayers`, `pool:GetName`) and a
 raw `ffi.string` on the returned pointer. Autobind runs this for every
 faction/HQ dispatch line, and on an unstreamed name the loop runs to
 completion. See docs/CRASH_ANALYSIS.md.
 
-### Added (defensive — SF.lua, 5th autobind patch)
+### Added (defensive - SF.lua, 5th autobind patch)
 - `sampGetPlayerNickname` null-guards each `__thiscall` receiver
   (`RefNetGame`, player pool) and the `GetName` pointer before `ffi.string`,
   returning `''` instead of dereferencing null.
 - `sampIsPlayerConnected` (called for every id in that same scan) null-guards
   the `RefNetGame`/pool receivers in addition to the b30 id-bounds check.
 - `SFlua/player.lua` is in the update `files` manifest (since b32), so these
-  reach existing installs — not just fresh ones.
+  reach existing installs - not just fresh ones.
 
 **NOT confirmed as the fix.** Per the b30 mis-attribution lesson, the
 definitive step is the isolation test (disable autobind's
-`onServerMessage`; if HQ lines still crash, it's another plugin — note the
+`onServerMessage`; if HQ lines still crash, it's another plugin - note the
 `SCM Op: 0x685` CLEO context in the dumps). These guards are cheap
 belt-and-suspenders that can't hurt and might close it.
 
-## [1.8.32b33] — 2026-07-18 — SAMP-API layer: end-user installed + auto-skip under SAMPFUNCS
+## [1.8.32b33] - 2026-07-18 - SAMP-API layer: end-user installed + auto-skip under SAMPFUNCS
 
 Refines b32. The SAMP-API compat trio (RakLua / SF.lua / sampapi) is a
-base-install prerequisite the end user provides — not something autobind
+base-install prerequisite the end user provides - not something autobind
 should download. b32 had added all 209 of those files to the dependency
 table; that's removed. Fewer libs to pull, less to keep in sync.
 
@@ -427,7 +577,7 @@ table; that's removed. Fewer libs to pull, less to keep in sync.
 - **SAMP-API requires moved back to the top of the script** (out of the
   post-download `loadSampCompat`, which is deleted), now behind an
   automatic check: **if `SAMPFUNCS.asi` is loaded (`isSampfuncsLoaded()`),
-  the RakLua/SF.lua trio is skipped entirely** — SAMPFUNCS (+ CLEO) already
+  the RakLua/SF.lua trio is skipped entirely** - SAMPFUNCS (+ CLEO) already
   provide the SAMP API. Otherwise RakLua + SF.lua load (the no-SAMPFUNCS
   path). A missing/broken trio prints a clear "install these or run with
   SAMPFUNCS + CLEO" message and stops, instead of a cryptic require error.
@@ -446,10 +596,10 @@ table; that's removed. Fewer libs to pull, less to keep in sync.
   `loadSampCompat`, no `*_compat` dependency entries; `moonloader.lua` +
   `sampfuncs.lua` still present; bootstrap `main()` still has no `samp*`.
 
-## [1.8.32b32] — 2026-07-18 — SAMP-free bootstrap + native progress window + SAMP-lib self-heal
+## [1.8.32b32] - 2026-07-18 - SAMP-free bootstrap + native progress window + SAMP-lib self-heal
 
 The dependency/download phase now runs at game load with **zero SAMP
-dependency** — no waiting on SAMPFUNCS/CLEO, no chat spam — and shows a
+dependency** - no waiting on SAMPFUNCS/CLEO, no chat spam - and shows a
 native-rendered progress window instead. The SAMP-API compat libs are now
 part of the managed dependency set, so a missing/partial install self-heals
 instead of dying at load.
@@ -457,7 +607,7 @@ instead of dying at load.
 ### Changed
 - **SAMP-API requires relocated**: `RakLua` / `SF.lua` no longer load at the
   top of the script. They load in `loadSampCompat()` **after** the
-  dependency phase (past the download gate), pcall-guarded — a failure
+  dependency phase (past the download gate), pcall-guarded - a failure
   surfaces in the progress window instead of a hard crash. The SAMPFUNCS/
   CLEO toggle is preserved (comment the two lines in `loadSampCompat`).
 - **Bootstrap `main()` is SAMP-free**: the `isSampLoaded`/`isSampfuncsLoaded`/
@@ -465,7 +615,7 @@ instead of dying at load.
   from the download phase. The SAMP gate stays in `runMain` (the real init),
   so downloads/upgrades happen at game load without SAMP present.
 - **Native progress window**: a bootstrap `onD3DPresent` (MoonLoader core
-  `render*` API only — no chat, no mimgui) draws a small centred panel with
+  `render*` API only - no chat, no mimgui) draws a small centred panel with
   the download counter and current file while dependencies are fetched;
   the real `onD3DPresent` takes over once init completes, so it disappears
   on its own. Nothing draws on a clean boot with nothing to download.
@@ -474,9 +624,9 @@ instead of dying at load.
 - **SAMP-lib self-heal**: RakLua (2 files), SF.lua (21), and sampapi (186)
   are now in the `dependencies` table (`required=false`), so a missing or
   zero-byte file is auto-downloaded and validated like any other dependency
-  — no more instant death at `require`. Deliberately **not** in the
+  - no more instant death at `require`. Deliberately **not** in the
   updateScript `files` manifest (186 sampapi files would bloat every atomic
-  update; they rarely change) — download-if-missing only.
+  update; they rarely change) - download-if-missing only.
 - **#1 (deploy-time)**: the two patched SF.lua files (`SFlua/player.lua`,
   `SFlua/raknet.lua`) go into update.json's `files` manifest so the b30/b31
   crash guards reach existing installs, not just fresh ones. Standing rule:
@@ -490,23 +640,23 @@ instead of dying at load.
   `sflua` requires live only in `loadSampCompat` past the download gate.
 - All 209 generated vendored paths verified present on disk.
 
-## [1.8.32b31] — 2026-07-18 — fix: dialog-response handler crash (nil listitem/input)
+## [1.8.32b31] - 2026-07-18 - fix: dialog-response handler crash (nil listitem/input)
 
 The error tracker caught a recurring crash on the VehicleStorage dialog
 (`sampSendDialogResponse` at raknet.lua:603/604): autobind called it with
 `nil` for `listitem` and/or `input`. SF.lua writes `listitem` as an Int16
 (nil fails sol overload resolution) and takes `#input` (nil errors), so the
-whole dialog handler died — the earlier 07-16 report was the same root
+whole dialog handler died - the earlier 07-16 report was the same root
 cause on the `#input` line, this one on the Int16 line.
 
 ### Fixed
 - All four autobind `sampSendDialogResponse` call sites
-  (features.lua ×2, lockers.lua ×2) pass the SA-MP defaults `listitem = -1`
+  (features.lua x2, lockers.lua x2) pass the SA-MP defaults `listitem = -1`
   and `input = ""` for non-list / no-text responses instead of `nil`;
   `locker.currentKey` is guarded (`or -1`).
-- **SF.lua raknet.lua** (defensive keystone) — `sampSendDialogResponse`
+- **SF.lua raknet.lua** (defensive keystone) - `sampSendDialogResponse`
   now defaults `listitem or -1` / `input or ""`, making the call
-  crash-proof for any caller. (4th autobind SF.lua patch — clobbered by an
+  crash-proof for any caller. (4th autobind SF.lua patch - clobbered by an
   SF update, reapply; the others: player.lua RefInputBox +
   sampIsPlayerConnected bounds guard, input.lua RefInputBox.)
 
@@ -514,40 +664,40 @@ cause on the `#input` line, this one on the Int16 line.
 - Parse + full-chain smoke; static scan shows no `sampSendDialogResponse`
   call passing `nil`.
 
-## [1.8.32b30] — 2026-07-16 — fix: HQ/dispatch client crash (invalid player id → SAMP pool OOB)
+## [1.8.32b30] - 2026-07-16 - fix: HQ/dispatch client crash (invalid player id -> SAMP pool OOB)
 
 Root-caused and fixed the deterministic client crash on faction/HQ
-dispatch broadcasts ("… requesting immediate backup at …", "HQ: Suspect:
-…") documented in docs/CRASH_ANALYSIS.md.
+dispatch broadcasts ("... requesting immediate backup at ...", "HQ: Suspect:
+...") documented in docs/CRASH_ANALYSIS.md.
 
 ### Root cause
-`sampGetPlayerIdByNickname` returns `-1` for a player who isn't streamed —
+`sampGetPlayerIdByNickname` returns `-1` for a player who isn't streamed -
 and dispatch/HQ lines name exactly those players. `-1` is truthy in Lua,
 so `if playerId then` guards passed it through to `sampGetPlayerColor(-1)`,
 which made SF.lua index the SA-MP player pool at `[-1]`, read a garbage
-pointer, and `__thiscall` it → the null-`this` access violation
+pointer, and `__thiscall` it -> the null-`this` access violation
 (`lua51.dll+0x4C713`). Regular chat names the *streamed speaker* (valid
-id), so only dispatch/HQ lines crashed — matching all three reports.
+id), so only dispatch/HQ lines crashed - matching all three reports.
 
-### Fixed — defense in depth
-- **utils.lua** (`_VERSION` 0.2.0) — one validated chokepoint:
+### Fixed - defense in depth
+- **utils.lua** (`_VERSION` 0.2.0) - one validated chokepoint:
   `isValidPlayerId` (range check BEFORE `sampIsPlayerConnected`, so the OOB
-  read can't happen), `resolvePlayerId` (normalizes `-1` → nil so
+  read can't happen), `resolvePlayerId` (normalizes `-1` -> nil so
   `if id then` works), `safeGetPlayerColor` (default for invalid ids,
   never passes a bad id to the native).
-- **chat.lua** — every dispatch/radio/APB handler now resolves nicknames
+- **chat.lua** - every dispatch/radio/APB handler now resolves nicknames
   via `resolvePlayerId` and colours via `safeGetPlayerColor`; unstreamed
   subjects render without a valid id instead of crashing; APB/robbery/
   arrest store nil (not `-1`) into the wanted list.
-- **wanted.lua** (`_VERSION` 0.1.1) — the report-3 path: `sampGetPlayerColor`/
+- **wanted.lua** (`_VERSION` 0.1.1) - the report-3 path: `sampGetPlayerColor`/
   `sampIsPlayerConnected`/`sampGetPlayerPing` on `entry.id` are all guarded
   now; nil-safe wanted-list sort.
-- **hud.lua / fastmap.lua** — remaining colour sites routed through
+- **hud.lua / fastmap.lua** - remaining colour sites routed through
   `safeGetPlayerColor` for uniformity.
-- **SF.lua** (player.lua, Layer 2 keystone) — `sampIsPlayerConnected` now
+- **SF.lua** (player.lua, Layer 2 keystone) - `sampIsPlayerConnected` now
   bounds-checks the id before `playerpool():IsConnected`, structurally
   neutralizing the `[-1]` OOB read for every caller. This is a bundled-lib
-  patch (clobbered by an SF.lua update, like the existing two) — the
+  patch (clobbered by an SF.lua update, like the existing two) - the
   utils/chat/wanted guards are what ship to existing installs via update.
 
 ### Verified
@@ -557,21 +707,21 @@ id), so only dispatch/HQ lines crashed — matching all three reports.
 - Static scan: no unguarded `sampGetPlayerColor`/`sampGetPlayerPing`
   remain. Entry/module parse + full-chain smoke pass.
 
-## [1.8.32b29] — 2026-07-16 — de-globalization 2 of N: lockers
+## [1.8.32b29] - 2026-07-16 - de-globalization 2 of N: lockers
 
 Second slice of the de-globalization pass (fastmap was b24).
 
 ### Changed
 - `lib/autobind/lockers.lua` (`_VERSION` 0.2.0) no longer defines ANY
   globals: all 14 functions are module-local (one forward declaration:
-  `renderLockers` → `createLockerMenu`). Consumers go through the module
-  table, bound as **`lockersM`** everywhere — never `lockers`, which is
+  `renderLockers` -> `createLockerMenu`). Consumers go through the module
+  table, bound as **`lockersM`** everywhere - never `lockers`, which is
   the entry's runtime state table (shadowing hazard):
-  entry (`handleLockerDialog` ×2, `renderLockers`), keybinds
+  entry (`handleLockerDialog` x2, `renderLockers`), keybinds
   (`handleLocker`), features (`createFarmerDialog`,
   `resetLockerProcessing`), chat (`createFarmerDialog`).
 - keybinds now requires lockers at load (slightly earlier than the
-  entry's own require — safe: lockers has no eager global reads; the
+  entry's own require - safe: lockers has no eager global reads; the
   entry still runs `.init(core)` afterwards).
 
 ### Verified
@@ -579,12 +729,12 @@ Second slice of the de-globalization pass (fastmap was b24).
   bare references to the 14 converted names. Forward audit clean.
   Full-chain smoke extended with lockers surface + no-leak assertions.
 
-## [1.8.32b28] — 2026-07-16 — deterministic startup: barrier, validated bootstrap, no reload — local, not deployed
+## [1.8.32b28] - 2026-07-16 - deterministic startup: barrier, validated bootstrap, no reload - local, not deployed
 
-Startup reliability overhaul (approved plan, phases 0–3). Root cause of
-the "deleted mimgui → first file reported empty → manual reload fixes it"
+Startup reliability overhaul (approved plan, phases 0-3). Root cause of
+the "deleted mimgui -> first file reported empty -> manual reload fixes it"
 bug: MoonLoader fires download status 6 before the file is flushed; the
-bootstrap validated (and tried to delete) the file inside that callback —
+bootstrap validated (and tried to delete) the file inside that callback -
 reading 0 bytes while the delete silently failed on the open handle, so
 the file was actually fine on disk after the flush, which is why a manual
 reload "fixed" it.
@@ -594,16 +744,16 @@ reload "fixed" it.
   gated on `startup.ready` (set at the end of the dependency callback).
   The bootstrap `main()` polls the barrier instead of parking in
   `wait(-1)`. When dependencies had to be downloaded, initialization runs
-  IN PLACE from the main coroutine once they validate — **no script
+  IN PLACE from the main coroutine once they validate - **no script
   reload**; `thisScript():reload()` survives only as the fallback if
   in-place init fails. A 30 s heartbeat logs if downloads never finish.
-- **`[startup]` phase logging** with elapsed times: dependency scan →
-  per-file downloading/validated/retried/failed → modules required →
-  dependency loop done → version pins checked → initialization complete.
+- **`[startup]` phase logging** with elapsed times: dependency scan ->
+  per-file downloading/validated/retried/failed -> modules required ->
+  dependency loop done -> version pins checked -> initialization complete.
 
 ### Fixed
 - **Bootstrap download validation race** (the mimgui bug): validation now
-  runs OUTSIDE the download callbacks — after the whole batch completes,
+  runs OUTSIDE the download callbacks - after the whole batch completes,
   a settle delay plus up to 8 retry re-reads (250 ms apart) distinguish
   a still-flushing file from a genuinely empty one; definitive failures
   (error pages, parse errors) don't retry. Deletion results are checked:
@@ -613,7 +763,7 @@ reload "fixed" it.
 
 ### Changed
 - Dependency scan treats **zero-byte or unreadable files as missing**
-  (io.open + seek size check) — they re-enter the validated download path
+  (io.open + seek size check) - they re-enter the validated download path
   instead of poisoning a later `require()`.
 - When a dependency `require` fails, the dep loop now logs a post-mortem
   per file: missing vs empty vs Lua-parse failure (`validateDownloadedFile`
@@ -638,14 +788,14 @@ reload "fixed" it.
   bootstrap sections added. COMMANDS.md verified in sync (19/19 `/ab`
   subcommands).
 
-### Performance (plan phase 5, fastmap `_VERSION` → 0.2.3)
+### Performance (plan phase 5, fastmap `_VERSION` -> 0.2.3)
 - `fastmapCompass`: the 4-point compass table is file-scope now (was
   rebuilt with 4 sub-tables every frame per map window).
 - `fastmapGangzones`: zone flash color computed into a reused scratch
-  table (was a fresh table per zone per frame — up to 1024/frame with a
+  table (was a fresh table per zone per frame - up to 1024/frame with a
   full pool).
 
-## [1.8.32b27] — 2026-07-16 — ImGui 1.92 experiment concluded; back on 1.72 — local, not deployed
+## [1.8.32b27] - 2026-07-16 - ImGui 1.92 experiment concluded; back on 1.72 - local, not deployed
 
 The working copy briefly ran mimgui/ImGui 1.92.8. The experiment surfaced
 real issues (per-window stack-scope complaints, higher per-widget cost,
@@ -655,7 +805,7 @@ font fix was reverted with it (1.72's `PushFont` takes one argument).
 
 ### Kept (correct on 1.72 as well)
 - `customTitleBar` (style.lua): title font pushed BEFORE the title-bar
-  `BeginChild` instead of inside it — required ordering on 1.92, harmless
+  `BeginChild` instead of inside it - required ordering on 1.92, harmless
   and cleaner on 1.72.
 - **Map drawlist tiles** (fastmap.lua, `_VERSION` 0.2.2): the non-rotated
   map path (FastMap window, MiniMap with Fixed North) previously drew up
@@ -665,7 +815,7 @@ font fix was reverted with it (1.72's `PushFont` takes one argument).
   layout cost on any ImGui version; scroll extent unchanged (comes from
   the region's `Dummy`, not the tiles).
 - `lib/notifications.lua`: the modal notification called `imgui.End()`
-  only when `Begin()` returned true — `End()` must always be called
+  only when `Begin()` returned true - `End()` must always be called
   (re-applied after the rollback; version-independent).
 
 ### Audit results retained for the future
@@ -678,12 +828,12 @@ font fix was reverted with it (1.72's `PushFont` takes one argument).
   notifications' font scaling and carbCrosshair (`GlyphExtraSpacing`
   removed) first, and ship mimgui + notifications together.
 
-## [1.8.32b26] — 2026-07-16 — hotfix: lib install failed inside the download callback (Wine rename race)
+## [1.8.32b26] - 2026-07-16 - hotfix: lib install failed inside the download callback (Wine rename race)
 
-First real-world run of the b25 pin sync (author's rig, b23→b25 upgrade)
+First real-world run of the b25 pin sync (author's rig, b23->b25 upgrade)
 installed core.lua but left fastmap.lua stale: the staged `.new` file was
 renamed **inside the `downloadUrlToFile` status-6 callback**, where the
-downloader can still hold the file handle — under Wine/Windows the rename
+downloader can still hold the file handle - under Wine/Windows the rename
 of the bigger file failed, and the depsync marker was then written anyway,
 blocking retries.
 
@@ -696,16 +846,16 @@ blocking retries.
   rename is blocked. `updateScript`'s install phase uses it too.
 - depsync marker semantics corrected: the marker is written on install
   SUCCESS (guards the repo-still-serves-old loop) or validation failure
-  (repo serves garbage) — an install FAILURE no longer writes a marker, so
+  (repo serves garbage) - an install FAILURE no longer writes a marker, so
   it retries next launch instead of getting stuck.
 - Stale `.new` leftovers are cleared before each staged download.
 
 ### Changed
-- core.lua and fastmap.lua `_VERSION` → 0.2.1, entry pins → 0.2.1: the pin
+- core.lua and fastmap.lua `_VERSION` -> 0.2.1, entry pins -> 0.2.1: the pin
   bump deliberately steps past the bad `0.2.0` depsync markers written by
   b25, so affected installs (marker says 0.2.0) retry and self-heal.
 
-## [1.8.32b25] — 2026-07-16 — dependency integrity: validated downloads, enforced lib pins, atomic updates
+## [1.8.32b25] - 2026-07-16 - dependency integrity: validated downloads, enforced lib pins, atomic updates
 
 Closes the two long-standing installer holes (404-poison, stale libs on
 existing installs) and adds a pacman-style "package" update so the entry
@@ -742,7 +892,7 @@ and its modules/libs always move as one set.
   installing anything, installs libs/modules first and swaps the entry
   LAST as the commit point. A failed or poisoned download leaves the
   current install untouched, and a new entry can never land next to stale
-  modules — the script version is the master version of the whole set.
+  modules - the script version is the master version of the whole set.
   Manifest paths are sanitized (no absolute/`..` escapes).
 
 ### Verified
@@ -753,10 +903,10 @@ and its modules/libs always move as one set.
   list, transport failure, hostile manifest paths).
 - Entry/core parse, GSET audits (no new globals), full-chain require smoke.
 
-## [1.8.32b24] — 2026-07-16 — de-globalization 1 of N: fastmap
+## [1.8.32b24] - 2026-07-16 - de-globalization 1 of N: fastmap
 
-First slice of the de-globalization pass (transitional globals →
-module-scoped functions, one module per session; keybinds→vest last).
+First slice of the de-globalization pass (transitional globals ->
+module-scoped functions, one module per session; keybinds->vest last).
 
 ### Changed
 - `lib/autobind/fastmap.lua` no longer defines ANY globals: all 26
@@ -777,33 +927,33 @@ module-scoped functions, one module per session; keybinds→vest last).
 - Full-chain require smoke (all modules, entry order, plain luajit):
   passes; asserts none of the old names leak back into `_G`.
 
-## [1.8.32b23] — 2026-07-12 — UI perf batch 3 (Phase D) — **RELEASE**
+## [1.8.32b23] - 2026-07-12 - UI perf batch 3 (Phase D) - **RELEASE**
 
-**Measured results (2026-07-15):** minimap-only, unconnected: 300–400 fps
-(pre-b21) → 700–800 fps (b23) — ≈1.5–2 ms/frame of CPU removed. `/ab perf`
-with six windows open: UI ≈0.5–1.2 ms/frame, 1–4 KB/frame allocations.
+**Measured results (2026-07-15):** minimap-only, unconnected: 300-400 fps
+(pre-b21) -> 700-800 fps (b23) - ~1.5-2 ms/frame of CPU removed. `/ab perf`
+with six windows open: UI ~0.5-1.2 ms/frame, 1-4 KB/frame allocations.
 
 Promoted to main together with everything since b15 (crash-proofing,
-CJSON fix, async DDS asset loading, UI perf batches 1–3). update.json
+CJSON fix, async DDS asset loading, UI perf batches 1-3). update.json
 `lastversion` raised to 1.8.32b23: this is the new known-good baseline,
 older installs are flagged as outdated.
 
 ### Changed
 - `customTitleBar` (per non-overlay window per frame): child ids memoized,
-  close icon resolved once at load, child size reuses one scratch ImVec2 —
+  close icon resolved once at load, child size reuses one scratch ImVec2 -
   removes a concat + ImVec2 + format per window per frame (style.lua).
 - `createFontMenuElement` (per HUD-element row per frame in the elements
   tab): all 10 widget ids memoized per title, option tables hoisted to
   file scope, single `_str` per row (was 2), small-int size labels
   interned, and the two ColorEdit float[3] buffers are now per-row caches
-  that reconvert only when the stored color changes — removes 2 cdata
+  that reconvert only when the stored color changes - removes 2 cdata
   allocations + 2 color conversions per row per frame (widgets.lua).
 - style.lua localizes `imgui_funcs`.
 
-## [1.8.32b22] — 2026-07-12 (deployed to beta only) — UI perf batch 2 (Phase C)
+## [1.8.32b22] - 2026-07-12 (deployed to beta only) - UI perf batch 2 (Phase C)
 
 ### Changed
-- Per-frame data rebuilds replaced with short-TTL caches (staleness ≤250 ms,
+- Per-frame data rebuilds replaced with short-TTL caches (staleness <=250 ms,
   invisible; unlike dirty flags this cannot miss a mutation site):
   - Skins window: family skin list (build+sort+concat+cdata copy) and
     faction skin list rebuilt at 4 Hz instead of every frame (menus.lua).
@@ -812,22 +962,22 @@ older installs are flagged as outdated.
     lerp still animates per frame); parameters table reused.
   - VehicleStorage window title (vehicle-table scan): 2 Hz.
   - HUD elements: visibility + formatted text + measured width/height at
-    4 Hz (position is NOT cached — dragging stays live); removes
+    4 Hz (position is NOT cached - dragging stays live); removes
     format+gsub+native-measure per element per frame from both
     drawElements and dragElements.
-- `titleBar()` memoized — every window title ran a format per frame on
+- `titleBar()` memoized - every window title ran a format per frame on
   static text.
 
-## [1.8.32b21] — 2026-07-12 (deployed to beta only) — UI perf batch 1
+## [1.8.32b21] - 2026-07-12 (deployed to beta only) - UI perf batch 1
 
 ### Added
-- `/ab perf`: UI performance overlay — whole-frame ms, Lua allocation
+- `/ab perf`: UI performance overlay - whole-frame ms, Lua allocation
   KB/frame (EMA, GC drops ignored), fps, and per-window render cost
   (measured around the dispatcher's renderMenu calls). Phase A of
   docs/UI_OPTIMIZATION_PLAN.md; inert behind one boolean when off.
 
 ### Changed
-- `TextColoredRGB` (imgui_funcs 0.2.0) rewritten — it runs for every
+- `TextColoredRGB` (imgui_funcs 0.2.0) rewritten - it runs for every
   colored label and every tooltip: parsed segments (+ready ImVec4 colors)
   are now cached per unique string (bounded, 512 entries), the chat
   display mode is read once per frame instead of per text segment (native
@@ -844,15 +994,15 @@ older installs are flagged as outdated.
   tested the cdata object (always truthy) instead of its value
   (menus.lua:145,147).
 
-## [1.8.32b20] — 2026-07-12 (deployed to beta only) — asset loading Phase 2
+## [1.8.32b20] - 2026-07-12 (deployed to beta only) - asset loading Phase 2
 
 ### Changed
-- **DDS assets**: sa_map / sa_map_hd (DXT1, 3072², 12 mips) and sa_skins
+- **DDS assets**: sa_map / sa_map_hd (DXT1, 3072^2, 12 mips) and sa_skins
   (DXT5, 12 mips) now ship on the assets repo; the texture loader prefers
   `<name>Dds` files. D3DX loads DXT with ~zero decode (the PNGs measured
-  1530–1808 ms each) and the textures stay compressed in VRAM (~6 MB vs
+  1530-1808 ms each) and the textures stay compressed in VRAM (~6 MB vs
   ~36 MB per map). mapIcons stays PNG (56 ms; width not block-aligned).
-  mapHD was normalized 3076→3072 for a clean mip chain (UV-mapped, no
+  mapHD was normalized 3076->3072 for a clean mip chain (UV-mapped, no
   coordinate impact).
 - `checkImageFiles` accepts DDS-or-PNG per texture; `downloadImageFiles`
   fetches the DDS variants (backfills existing installs via replace=false)
@@ -862,7 +1012,7 @@ older installs are flagged as outdated.
   package.path/cpath only (same pattern as the downloads/errors lanes)
   instead of letting lanes copy MoonLoader's C preload registry.
 
-## [1.8.32b19] — 2026-07-12 (deployed to beta only)
+## [1.8.32b19] - 2026-07-12 (deployed to beta only)
 
 ### Fixed
 - The texture reader lane never started: global `lanes` is only injected
@@ -872,12 +1022,12 @@ older installs are flagged as outdated.
 
 ### Phase 0 results (from the b18 session log)
 - `mapIcons: read 0 ms, create 56 ms, 79 KB` / `mapHD: read 8 ms, create
-  1545 ms, 14512 KB` / `map: read 1 ms, create 1808 ms, 1999 KB` — the
+  1545 ms, 14512 KB` / `map: read 1 ms, create 1808 ms, 1999 KB` - the
   create call (PNG decode) is >99% of the cost; reads are negligible.
   Verdict: Phase 2 (pre-converted DDS) is decisively justified; the skins
   atlas never loaded (on-demand working).
 
-## [1.8.32b18] — 2026-07-12 (deployed to beta only) — asset loading Phase 0+1
+## [1.8.32b18] - 2026-07-12 (deployed to beta only) - asset loading Phase 0+1
 
 ### Changed
 - Textures (map, HD map, map icons, skins atlas) load through a new async
@@ -891,10 +1041,10 @@ older installs are flagged as outdated.
   `waitAndLoadTexture(name)` is now an idempotent request that renderers
   may call every frame.
 - Phase 0 instrumentation: every texture load prints
-  `[assets] <name>: read X ms (worker|sync), create Y ms, Z KB` — the
+  `[assets] <name>: read X ms (worker|sync), create Y ms, Z KB` - the
   read-vs-decode split that decides Phase 2 (pre-converted DDS assets).
 
-## [1.8.32b17] — 2026-07-12 (deployed to beta only)
+## [1.8.32b17] - 2026-07-12 (deployed to beta only)
 
 ### Fixed
 - "CJSON: Expected value but found T_END at character 1" exception logged
@@ -903,7 +1053,7 @@ older installs are flagged as outdated.
   line even under pcall). Empty/blank input is filtered before decoding in
   errors.lua and the downloads fetch path (`akacross/downloads.lua` 1.1.1).
 
-## [1.8.32b16] — 2026-07-12 (deployed to beta only; main stays b15)
+## [1.8.32b16] - 2026-07-12 (deployed to beta only; main stays b15)
 
 ### Changed (crash-proofing pass)
 - **All 28 `lua_thread.create` sites converted to `safeThread`** (new in
@@ -912,12 +1062,12 @@ older installs are flagged as outdated.
   while the script keeps running. Drop-in compatible (arg forwarding,
   thread handle return, `wait()` across the protection). The one
   pre-module bootstrap thread (missing-deps reload) deliberately stays
-  raw — errors.lua isn't loaded yet on that path.
+  raw - errors.lua isn't loaded yet on that path.
 - `onD3DPresent` and `onWindowMessage` bodies run protected (an error in
   either killed the script per-frame / per-input-event); the `main` loop
   tick likewise (previously `displayRadar` and the reporter pump were
   outside any guard).
-- `onScriptTerminate` steps are individually protected — a failure
+- `onScriptTerminate` steps are individually protected - a failure
   releasing textures or unregistering commands can no longer skip config
   saving; the error-reporter flush runs last so teardown errors persist.
 
@@ -925,7 +1075,7 @@ older installs are flagged as outdated.
 - `getTextureRect` crashed indexing a nil atlas page when given a skin id
   beyond the last atlas page.
 
-## [1.8.32b15] — 2026-07-12 (deployed to beta + main)
+## [1.8.32b15] - 2026-07-12 (deployed to beta + main)
 
 ### Fixed
 - Enabling Beta while the branches are level did nothing: the channel rule
@@ -934,11 +1084,11 @@ older installs are flagged as outdated.
   main). Opted-in users now take beta on a tie (`>=`); main wins only when
   it is strictly newer (stale/abandoned beta, hotfix on main).
 
-## [1.8.32b14] — 2026-07-12 (deployed to beta + main)
+## [1.8.32b14] - 2026-07-12 (deployed to beta + main)
 
 ### Fixed
 - Update window URLs didn't follow channel switches: the Changes button
-  opened `currentContent.commitURL` from update.json — a branch-agnostic
+  opened `currentContent.commitURL` from update.json - a branch-agnostic
   file (main mirrors beta 1:1) that permanently pointed at
   `.../commits/beta/`. The commits URL is now computed live from
   `getBranchFile()` (injected into menus for this).
@@ -947,14 +1097,14 @@ older installs are flagged as outdated.
 - Update window shows a `Channel: main/beta` line (with "beta updates
   enabled" when opted in), so a switch is visible immediately.
 - New `checking` update status (icon + notification style) set at the
-  start of every update check — the sidebar button and update window show
+  start of every update check - the sidebar button and update window show
   "Checking" while the manifests fetch instead of a stale previous state.
 
-## [1.8.32b13] — 2026-07-12 (deployed to beta + main)
+## [1.8.32b13] - 2026-07-12 (deployed to beta + main)
 
 ### Changed
 - **Channel-aware update check**: `updateCheck` now fetches BOTH branch
-  manifests and owns the main/beta choice — beta is used only when the
+  manifests and owns the main/beta choice - beta is used only when the
   user opted in (the Beta button / `Settings.fetchBeta`) AND beta
   advertises something newer than main. Beta users return to main
   automatically once main catches up; a stale `branch.txt` can no longer
@@ -963,35 +1113,35 @@ older installs are flagged as outdated.
   (no switching on incomplete information); malformed manifests
   (non-string version fields) are treated as failed fetches; `alpha`/`dev`
   branch users are never auto-switched (own manifest only).
-- The update window's Beta button no longer hard-switches the branch — it
+- The update window's Beta button no longer hard-switches the branch - it
   toggles the opt-in and lets `updateCheck` decide (with a chat message
   whenever the channel actually changes).
 - `getBranchUrl` exposed through `core.setup` for cross-branch manifest
   fetches.
 
-## [1.8.32b12] — 2026-07-12 (deployed to beta + main)
+## [1.8.32b12] - 2026-07-12 (deployed to beta + main)
 
 ### Changed
 - `update.json` now advertises the released version (`version: 1.8.32b12`,
-  `lastversion: 1.8.32b9` as the last known-good baseline) — it had been
+  `lastversion: 1.8.32b9` as the last known-good baseline) - it had been
   deliberately held at b9 during testing while the branches already served
   newer files.
 - `changelog.json` is branch-agnostic: the `branch` field is gone (main
   mirrors beta 1:1, so it lied on main); `/ab changelog` titles the dialog
   with the local update branch instead.
 
-## [1.8.32b11] — 2026-07-11 (deployed to beta + main)
+## [1.8.32b11] - 2026-07-11 (deployed to beta + main)
 
 ### Added
-- `/ab changelog` — fetches `changelog.json` from the current update branch
+- `/ab changelog` - fetches `changelog.json` from the current update branch
   and shows recent changes in an in-game dialog (newest first, truncated at
   entry boundaries to fit the SA-MP dialog limit).
 - `changelog.json` reworked: `{ branch, entries = [{version, date,
-  changes[]}] }`, newest first — the old file was a stale `1.8.27` stub in
+  changes[]}] }`, newest first - the old file was a stale `1.8.27` stub in
   an unordered format the code never read.
 - README.md, CHANGELOG.md, and `docs/` now ship on the beta branch.
 
-## [1.8.32b10] — 2026-07-11 (deployed to beta, commit 7fab4ad)
+## [1.8.32b10] - 2026-07-11 (deployed to beta, commit 7fab4ad)
 
 ### Added
 - New module `lib/autobind/errors.lua` (16th module): centralized error
@@ -1002,7 +1152,7 @@ older installs are flagged as outdated.
     and dedupes repeat errors.
   - Optional remote reporting to any Sentry-compatible API (Sentry,
     GlitchTip, self-hosted) via the current envelope ingestion endpoint:
-    set `dsn` in `config/autobind/errors.json` (the standard DSN — only the
+    set `dsn` in `config/autobind/errors.json` (the standard DSN - only the
     public key is used; deprecated `public:secret` DSNs also parse).
     Events are POSTed from a background lanes worker (game thread never
     blocks), rate-limited (`maxPerSession`, one send/second), deduped, and
@@ -1010,7 +1160,7 @@ older installs are flagged as outdated.
     play and send on next start. Payload: error + parsed stack frames,
     script version/branch, moonloader/SA-MP version, server name, uptime.
     Nickname only if `includeNickname` is enabled (default off).
-  - All `sampev.*` handlers (entry + modules) are wrapped after load — a
+  - All `sampev.*` handlers (entry + modules) are wrapped after load - a
     handler error is captured and reported instead of killing the script.
   - On init, `moonloader.log` is scanned for a prior hard crash of the
     script and reports it once (level `fatal`).
@@ -1018,7 +1168,7 @@ older installs are flagged as outdated.
     reporting.
 
 ### Fixed
-- Dialog responses (farmer/radio/weather dialogs) now WORK under SF.lua —
+- Dialog responses (farmer/radio/weather dialogs) now WORK under SF.lua -
   `sampHasDialogRespond` is unimplemented there (upstream TODO; SF.lua
   client-side dialogs emit no response RPC), which crashed
   `createDialogResponses` every 500ms until the breaker tripped (found by
@@ -1029,7 +1179,7 @@ older installs are flagged as outdated.
   and blocks the RPC from reaching the server. Only dialogs we explicitly
   mark are intercepted; under real SAMPFUNCS the shim stays inactive.
 - `listenToFunctions` (features): the "disable after 5 repeated errors"
-  breaker could never trip — `errorCount` was reset unconditionally after
+  breaker could never trip - `errorCount` was reset unconditionally after
   every pass. Now resets only on success.
 - `getRadioStationName`/`getRadioStationDesc` (utils): crashed on unknown
   station IDs; now return "Unknown".
@@ -1042,18 +1192,18 @@ older installs are flagged as outdated.
 
 ### Fixed (review pass)
 - `updateScript` (core): validated-update path treated `io.open` like
-  `pcall` — on *success* it indexed nil and crashed the update thread, so
+  `pcall` - on *success* it indexed nil and crashed the update thread, so
   update validation could never complete.
 - Locker kit binds (lockers): using a FactionLocker bind outside Faction
-  mode left `isBindActive` stuck true — every locker bind was silently dead
+  mode left `isBindActive` stuck true - every locker bind was silently dead
   until relog.
 - Locker dialog matching (lockers/entry): `"[LSPD|FBI|ARES] [Equipment|
-  Weapons]"` was being used as a Lua *pattern* — a single-character class
+  Weapons]"` was being used as a Lua *pattern* - a single-character class
   that matched the real titles only by coincidence and could auto-respond
   to unrelated dialogs shown mid-processing (e.g. anything containing
   "I W"). Replaced with explicit plain-substring word groups.
 - Vest accept (vest): `sampGetPlayerAnimationId(ped)` passed the char
-  *handle* where a *player id* belongs — the injured-check was reading a
+  *handle* where a *player id* belongs - the injured-check was reading a
   random other player's animation. Both call sites now convert (and fail
   closed if the conversion fails).
 - Wanted overlay (wanted): suspects with charges but a nil id (disconnected)
@@ -1070,17 +1220,17 @@ older installs are flagged as outdated.
 ### Fixed (akacross libs review)
 - `akacross/downloads.lua` rewritten as **1.1.0**:
   - a batch where every download FAILED still reported `success=true`
-    (errors counted as completions) — the script updater could then delete
+    (errors counted as completions) - the script updater could then delete
     the live `autobind.lua` and rename a file that never downloaded.
     Batches now succeed only when nothing failed and carry a `failures`
     list; download errors are printed (previously silently discarded).
   - `timeout`/`userAgent`/`maxRetries`/`retryDelay`/`maxRedirects` config
-    was advertised but never applied — all honored per request now
+    was advertised but never applied - all honored per request now
     (retries skip 4xx; redirects followed manually with partial redirect
     bodies discarded, which LuaSocket/LuaSec can't do across schemes).
   - failed fetches never invoked the callback, permanently consuming a
     fetch slot (queue stall); the callback now always fires with `nil` on
-    failure — core/menus fetch callbacks gained matching guards.
+    failure - core/menus fetch callbacks gained matching guards.
   - a HEAD probe failure emitted a spurious error event while the GET went
     on to succeed (double event per file); HEAD is best-effort now.
   - a worker-lane crash emitted no event, leaving the slot counted busy
@@ -1088,18 +1238,18 @@ older installs are flagged as outdated.
   - `lanes.configure()` was called unconditionally at require and crashed
     if another lib had configured lanes first (configure self-nils).
   - shutdown joins the dispatcher lane with a 2s bound.
-- `akacross/functions.lua` → **0.0.2**: `keycheck` no longer crashes on a
+- `akacross/functions.lua` -> **0.0.2**: `keycheck` no longer crashes on a
   bind with more keys than types or an unknown press type (ran every
   frame); `parseDateString` returns nil on malformed input instead of
   crashing (update-window caller guarded); `reconnectToServer`'s promised
   retry never ran (the running-thread check saw itself); sub-minute
   `formatTimeSeconds` returned an empty string; unchecked id conversion in
-  `sampGetPlayerIdByNickname`. **Also added to the dependency manifest —
+  `sampGetPlayerIdByNickname`. **Also added to the dependency manifest -
   it was never listed, so fresh installs had nothing to download it and
   died at require().**
-- `akacross/colors.lua` → **0.1.4**: `convertColor` with `outputHSVA` called
+- `akacross/colors.lua` -> **0.1.4**: `convertColor` with `outputHSVA` called
   a nonexistent global `RGBtoHSV` (guaranteed crash for any caller).
-- `akacross/imgui_funcs.lua` → **0.1.7**: removed Lua 5.2-only `then;`
+- `akacross/imgui_funcs.lua` -> **0.1.7**: removed Lua 5.2-only `then;`
   empty statements (parsed in-game only thanks to LuaJIT 5.2-compat; broke
   plain-5.1 tooling).
 
@@ -1107,7 +1257,7 @@ older installs are flagged as outdated.
 - PedsCount HUD element: subtracts 1 from `sampGetPlayerCount` only when the
   real SAMPFUNCS.asi + CLEO.asi are loaded (they inflate the streamed count
   by one); under SF.lua + RakLua the raw count is shown. Detection uses
-  `getModuleHandle` on the ASI names — `isSampfuncsLoaded()` is faked to
+  `getModuleHandle` on the ASI names - `isSampfuncsLoaded()` is faked to
   true by RakLua's compatibility shim, so it can't distinguish the two.
 - Error paths upgraded from bare `pcall` to `safeCall` (traceback capture +
   reporting) across: init functions, main loop, `onD3DPresent`
@@ -1115,14 +1265,14 @@ older installs are flagged as outdated.
   render, client command dispatch, `/ab` subcommand dispatch, keybind
   actions, and every `functionsToRun` loop item.
 - Per-frame hot paths de-allocated: `createKeybinds` no longer rebuilds and
-  sorts the bind list every frame (cached, refreshed ≤1/s — this was the
+  sorts the bind list every frame (cached, refreshed <=1/s - this was the
   script's largest per-frame allocation); `safeCall` memoizes its error
   handlers per component; `listenToFunctions` labels precomputed and the
-  gamestate checked once per pass (14 native calls per frame → 1);
+  gamestate checked once per pass (14 native calls per frame -> 1);
   `createGangZoneBounds` reads player coordinates once per pass instead of
   per zone slot.
 
-## [1.8.32b9] — 2026-07-10 (deployed to beta)
+## [1.8.32b9] - 2026-07-10 (deployed to beta)
 
 ### Changed
 - First beta deployment of the module split: `autobind.lua` is now the entry
@@ -1132,41 +1282,41 @@ older installs are flagged as outdated.
   instead, comment out the three SF.lua/RakLua lines at the top of the entry.
 - Refreshed changed libs on the branch: `akacross/downloads.lua`,
   `game/models.lua`, `windows/init.lua`, `windows/message.lua`.
-- `update.json` → 1.8.32b9.
+- `update.json` -> 1.8.32b9.
 
-## Note — connect/quit crash root cause (2026-07-09)
+## Note - connect/quit crash root cause (2026-07-09)
 
 The `ACCESS_VIOLATION in lua51.dll` on launch/quit that prompted the b7 and
 b8 investigations was ultimately traced to a **separate script**,
 `autologin.lua`: its `onScriptTerminate` called SAMP functions
 (`sampGetCurrentServerAddress` / `sampGetPlayerNickname` via `updateAcc`)
 during shutdown, reading samp.dll while it was tearing down. Fixed there
-(autologin → 0.2.5h2: terminate now banks session time from cached state
+(autologin -> 0.2.5h2: terminate now banks session time from cached state
 only, never touching SAMP). b7 (camera guards) and b8 (gangzone lifecycle)
 remain valid hardening for real, independent crash paths in autobind.
 
-## [1.8.32b8] — 2026-07-09
+## [1.8.32b8] - 2026-07-09
 
 ### Fixed
 - **Gangzone use-after-free on reconnect/quit.** The gangzone pool pointer
   (`gangZoneData`) was cast once after connecting and only ever refreshed
-  when the FastMap window was opened — never invalidated on disconnect and
+  when the FastMap window was opened - never invalidated on disconnect and
   never re-established on reconnect (the init thread is one-shot). SA-MP
   frees/reallocates that pool across (re)connects, so the cached pointer
   dangled and the next per-tick read (`createGangZoneBounds`) or map render
-  (`fastmapGangzones`) dereferenced freed memory → crash. Added
+  (`fastmapGangzones`) dereferenced freed memory -> crash. Added
   `refreshGangZonePool()`, called before every read: it re-fetches the
   pointer under a live `sampGetGamestate() == 3` check and drops the cache
   whenever not fully connected, so the pool can never be read stale.
   (`lib/autobind/capture.lua`, `lib/autobind/fastmap.lua`, `autobind.lua`)
 
-## [1.8.32b7] — 2026-07-09
+## [1.8.32b7] - 2026-07-09
 
 ### Fixed
 - **FastMap crash on load / before spawn.** With FastMap enabled and
   `FixedNorth` off (rotation on), the map render called the GTA camera
   routine `Find3rdPersonCamTargetVector` (0x514970) every frame. Invoking it
-  before the player/world existed — e.g. at the connect or spawn screen —
+  before the player/world existed - e.g. at the connect or spawn screen -
   dereferenced an uninitialized camera and crashed the game with an
   ACCESS_VIOLATION in `lua51.dll`. `getPointAtAndCamera`/
   `getGameRadarOrientation` now bail out (returning a neutral orientation)
@@ -1177,7 +1327,7 @@ remain valid hardening for real, independent crash paths in autobind.
 - Companion fix (not part of the autobind package, same root cause): the
   co-installed `carbCrosshair.lua` dereferenced the raw player-ped pointer
   (0xB7CD98) in `get_crosshair_position`, `calculateBulletTrajectoryWhileAiming`,
-  and `renderCrosshair` with no spawn guard — the same crash from a second
+  and `renderCrosshair` with no spawn guard - the same crash from a second
   script using the same camera function. Guarded all three on
   `doesCharExist(PLAYER_PED)`.
 
@@ -1195,8 +1345,8 @@ remain valid hardening for real, independent crash paths in autobind.
 - `removeScriptPath` was called in the dependency-loop error paths before it
   was defined (latent nil-call crash).
 - Local SF.lua patches so slash-command `sampSendChat` works:
-  `lib/SFlua/player.lua` `RefInput` → `RefInputBox`, and
-  `lib/SFlua/input.lua` `dialog.` → `input.`. (These live in a third-party
+  `lib/SFlua/player.lua` `RefInput` -> `RefInputBox`, and
+  `lib/SFlua/input.lua` `dialog.` -> `input.`. (These live in a third-party
   lib and would be overwritten by an SF.lua update.)
 
 ### Performance

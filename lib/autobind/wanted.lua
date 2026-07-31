@@ -1,9 +1,9 @@
 --[[
-    autobind.wanted — wanted-list subsystem split out of autobind.lua.
+    autobind.wanted - wanted-list subsystem split out of autobind.lua.
     Loaded with require() into the same Lua state as the main script.
 
     De-globalized: everything is module-local and the entry-facing surface
-    is exported on M — chat calls updateWantedList/checkWantedList/
+    is exported on M - chat calls updateWantedList/checkWantedList/
     clearWantedList, commands calls formatWantedString, features'
     functionsToRun captures createWantedCommand (all via their own
     wantedM/top-require bindings), and the entry uses wantedM.* for
@@ -23,7 +23,7 @@ local scaleM = require('autobind.ui.scale')
 local getEntryRemovalTitle, getEntryExpiryTime
 
 -- ui/widgets + ui/style load after this module in the entry sequence, so
--- they can't be top-required here; bound on first use (a cache hit — the
+-- they can't be top-required here; bound on first use (a cache hit - the
 -- format/render paths only run long after all modules are loaded)
 local getImGuiFontIcon, pivotTypes, editColor, comparePivots, findPivotIndex
 local function bindUiLibs()
@@ -185,7 +185,7 @@ local function checkWantedList(updateType, playerName, playerId)
                     entry = resetEntry(entry, currentTime)
 
                     -- safeGetPlayerColor returns a default for a nil/invalid
-                    -- id, so it never matches clr_ORANGE — unstreamed
+                    -- id, so it never matches clr_ORANGE - unstreamed
                     -- suspects simply aren't flagged processed here
                     local playerColor = safeGetPlayerColor(entry.id)
                     if playerColor == clr_ORANGE then

@@ -1,12 +1,12 @@
 --[[
-    autobind.errors — centralized error capture, local crash logs, and
+    autobind.errors - centralized error capture, local crash logs, and
     optional remote reporting to a Sentry-compatible API (Sentry, GlitchTip,
     or anything speaking the /api/<project>/envelope/ ingestion protocol).
 
     What it does:
       - safeCall/wrap route errors through one place: full traceback is
         written to logs/autobind/errors-YYYY-MM-DD.log, duplicates are
-        counted (not re-reported), and — when a DSN is configured — an
+        counted (not re-reported), and - when a DSN is configured - an
         event is queued and POSTed from a background lanes worker so the
         game thread never blocks on HTTP.
       - Unsent events persist to errors_pending.json and are retried on
@@ -74,7 +74,7 @@ end
 
 local function jsonDecode(text)
     -- CJSON logs a moonloader "(exception) ... T_END at character 1" line
-    -- for empty input even under pcall — never hand it empty/blank text
+    -- for empty input even under pcall - never hand it empty/blank text
     -- (first run: the config/pending files don't exist yet)
     if type(text) ~= "string" or text:match("^%s*$") then return nil end
     local ok, decoded = pcall(decodeJson, text)
@@ -131,7 +131,7 @@ local function newEventId()
 end
 
 -- DSN format: https://<public_key>@<host>/<project_id> (the CURRENT one on
--- Sentry's Client Keys page — not the "Deprecated DSN", which embeds a
+-- Sentry's Client Keys page - not the "Deprecated DSN", which embeds a
 -- secret key; protocol v7 needs only the public key). A legacy
 -- public:secret DSN still parses here; the secret is simply ignored.
 local function parseDsn(dsn)
@@ -340,7 +340,7 @@ function captureError(err, context)
 end
 
 -- pcall-compatible: returns ok, err-message (traceback goes to the log and
--- the remote report, not to the caller — call sites put err in chat).
+-- the remote report, not to the caller - call sites put err in chat).
 -- Handlers are memoized per component: safeCall runs in per-frame paths
 -- (listenToFunctions, drawElements, render), so it must not allocate a
 -- fresh closure on every call. The component set is bounded (loop:*,
@@ -365,7 +365,7 @@ end
 -- lua_thread.create with a protected body: an unhandled error inside a
 -- MoonLoader thread otherwise terminates the whole script. Drop-in
 -- compatible (same arg forwarding, returns the thread handle, works with
--- wait() — LuaJIT allows yielding across xpcall).
+-- wait() - LuaJIT allows yielding across xpcall).
 function safeThread(component, fn, ...)
     return lua_thread.create(function(...)
         safeCall(component, fn, ...)
@@ -453,7 +453,7 @@ function M.update()
                 tostring(val.id):sub(1, 8),
                 val.code == -1 and ("FAILED: " .. tostring(val.err)) or ("HTTP " .. val.code),
                 (val.code >= 300 and detail ~= "") and (" | " .. detail) or ""))
-            -- 2xx = delivered, 4xx = permanent (bad DSN/payload) — drop both;
+            -- 2xx = delivered, 4xx = permanent (bad DSN/payload) - drop both;
             -- anything else (network error, 5xx) is retried next session
             if event and (val.code < 200 or val.code >= 500) then
                 table.insert(queue, event)

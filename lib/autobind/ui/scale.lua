@@ -1,5 +1,5 @@
 --[[
-    autobind.ui.scale — centralized resolution-aware UI scaling ("UIScale").
+    autobind.ui.scale - centralized resolution-aware UI scaling ("UIScale").
 
     Leaf module: requires only mimgui, so it can be required before every other
     autobind module without introducing a require cycle. See
@@ -29,7 +29,7 @@ local AUTO_MIN, AUTO_MAX = 1.0, 5.0
 -- Absolute bounds on the FINAL factor, so the user slider may go below 1.0
 -- (a deliberately compact UI) while the auto x slider x dpi stack still can't
 -- blow past a sane maximum. Raised to 5.0 to allow larger UI on big displays /
--- high user scale (the font atlas grows with it — ~8K texels near the ceiling).
+-- high user scale (the font atlas grows with it - ~8K texels near the ceiling).
 local ABS_MIN, ABS_MAX = 0.5, 5.0
 
 -- Readability floor: a baked font glyph never drops below this many physical
@@ -81,7 +81,7 @@ end
 -- Fire the registered rebuild callbacks (each recomputes a group of scaled
 -- constants from its base literals). pcall-guarded so one bad callback cannot
 -- break the others or the render loop. Deliberately NOT called on the initial
--- lazy compute — callbacks are registered later, at each constant's def site.
+-- lazy compute - callbacks are registered later, at each constant's def site.
 local function fireRebuilds()
     for i = 1, #rebuilds do
         local ok, err = pcall(rebuilds[i])
@@ -122,7 +122,7 @@ function M.setDpi(d)
     return factor
 end
 
---- Current user multiplier — for seeding the slider and persisting to config.
+--- Current user multiplier - for seeding the slider and persisting to config.
 function M.userMult()
     return userMult
 end
@@ -134,7 +134,7 @@ function M.version()
     return version
 end
 
--- Scalar helpers (no allocation — safe to call every frame) -----------------
+-- Scalar helpers (no allocation - safe to call every frame) -----------------
 
 --- Scaled float.
 function M.f(v)
@@ -148,7 +148,7 @@ function M.i(v)
     return ceil(s - 0.5)
 end
 
--- Vector helpers (ALLOCATE an ImVec2 — load-time / rebuild only) -------------
+-- Vector helpers (ALLOCATE an ImVec2 - load-time / rebuild only) -------------
 
 --- New ImVec2 scaled on both axes.
 function M.v2(x, y)
@@ -166,7 +166,7 @@ M.icon    = M.f    -- icon pixel size
 M.width   = M.f    -- widget width / column width
 
 --- Font pixel size, with a readability floor (MIN_FONT_PX). Below a 1.0x factor
---- the smallest sizes clamp up (and can collapse together) — readability over
+--- the smallest sizes clamp up (and can collapse together) - readability over
 --- strict hierarchy at very small scales; a no-op at factor >= 1.0.
 function M.font(px)
     local s = px * (factor or compute())
@@ -175,7 +175,7 @@ function M.font(px)
 end
 
 --- Clamp a size vector so a window never exceeds `frac` (default 0.95) of the
---- screen on either axis — prevents oversized/off-screen windows. Mutates in
+--- screen on either axis - prevents oversized/off-screen windows. Mutates in
 --- place and returns the same vector.
 function M.clampToScreen(vec, frac)
     frac = frac or 0.95

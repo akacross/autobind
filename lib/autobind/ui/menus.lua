@@ -1,5 +1,5 @@
 --[[
-    autobind.ui.menus — settings-window tab/menu renderers split out of
+    autobind.ui.menus - settings-window tab/menu renderers split out of
     autobind.lua. Loaded with require() into the same Lua state.
 
     De-globalized: every renderer is module-local; the entry binds `menusM`
@@ -10,7 +10,7 @@
     autobind.lua.
 ]]
 
-local M = { _VERSION = '0.3.1' }
+local M = { _VERSION = '0.3.2' }
 
 -- render-path locals: every renderer in this file runs per frame while its
 -- window is open; resolving imgui/imgui_funcs as globals on each of the
@@ -30,6 +30,7 @@ local getImGuiFontIcon, createFontMenuElement = widgetsM.getImGuiFontIcon, widge
 local imguiRGBA, pivotTypes = styleM.imguiRGBA, styleM.pivotTypes
 local editColor, comparePivots, findPivotIndex = styleM.editColor, styleM.comparePivots, styleM.findPivotIndex
 local setDonorGuardTime = require('autobind.vest').setDonorGuardTime -- cached (entry loads vest earlier)
+local cameraM = require('autobind.camera') -- cached (entry loads camera earlier); sticky-camera controls in the AutoBind tab
 
 -- Short-TTL caches for per-frame data-model rebuilds (UI plan Phase C):
 -- these windows rebuilt + sorted their lists EVERY frame; 250 ms staleness
@@ -100,6 +101,39 @@ local function renderAutoBind()
     imgui.Text("Peds:")
     imgui.Indent()
     createFontMenuElement("PedsCount", "Peds", Elements.PedsCount, false)
+    imgui.Unindent()
+
+    -- Sticky camera. The checkbox goes through cameraM.setLocked (not a raw
+    -- Checkbox on the cdata) because locking has to capture the live view and
+    -- patch/unpatch the Change Camera readers, not just flip the flag.
+    imgui.Text("Camera:")
+    imgui.Indent()
+    local camLocked = Camera.locked[0]
+    if imgui.Checkbox(string.format("Lock camera (/%s)", clientCommands.camlock.cmd), Camera.locked) then
+        Camera.locked[0] = camLocked -- let setLocked own the transition
+        cameraM.setLocked(not camLocked)
+    end
+    imgui_funcs.CustomTooltip("Holds the camera view and blocks the Change Camera key.\nWhile unlocked, autobind follows whatever view you switch to.")
+
+    imgui.PushItemWidth(scaleM.f(125))
+    if imgui.BeginCombo(string.format("Vehicle##camcar (/%s)", clientCommands.cam.cmd), cameraM.CAR_VIEWS[Camera.car[0]] or tostring(Camera.car[0])) then
+        for _, v in ipairs({0, 1, 2, 3, 5}) do
+            if imgui.Selectable(cameraM.CAR_VIEWS[v], Camera.car[0] == v) then
+                cameraM.setCarView(v)
+            end
+        end
+        imgui.EndCombo()
+    end
+    imgui.SameLine()
+    if imgui.BeginCombo(string.format("On foot##camped (/%s)", clientCommands.camped.cmd), cameraM.PED_VIEWS[Camera.ped[0]] or tostring(Camera.ped[0])) then
+        for _, v in ipairs({1, 2, 3}) do
+            if imgui.Selectable(cameraM.PED_VIEWS[v], Camera.ped[0] == v) then
+                cameraM.setPedView(v)
+            end
+        end
+        imgui.EndCombo()
+    end
+    imgui.PopItemWidth()
     imgui.Unindent()
 
     imgui.Text("Auto Find:")

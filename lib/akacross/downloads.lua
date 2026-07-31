@@ -1,5 +1,5 @@
 --[[
-    akacross.downloads — async file download / JSON fetch manager over lanes.
+    akacross.downloads - async file download / JSON fetch manager over lanes.
 
     Architecture: one dispatcher lane receives requests from a shared linda
     and spawns a worker lane per task; the game thread polls results with
@@ -15,7 +15,7 @@
       - a failed download counted as a completed file, so a batch where every
         download errored still reported success=true to onComplete (the
         script updater could then delete the live script and "rename" a file
-        that was never downloaded) — batches now report success only when
+        that was never downloaded) - batches now report success only when
         nothing failed, and carry a `failures` list
       - a HEAD failure emitted a spurious error event while the GET went on
         to succeed (double event per identifier); HEAD is best-effort now
@@ -25,7 +25,7 @@
         active forever (queue stall); every task now ends in exactly one
         completed_/error_ event
       - failed fetches never invoked the callback, stalling the fetch queue;
-        the callback now always fires (nil payload on failure — guard it)
+        the callback now always fires (nil payload on failure - guard it)
 ]]
 
 local DownloadManager = {}
@@ -122,7 +122,7 @@ if not _G['lanes.download_manager'] then
 
             -- One GET, following 3xx manually (LuaSocket won't follow across
             -- schemes and ssl.https not at all). makeSink() must return a
-            -- fresh sink AND discard any partial output — a redirect hop may
+            -- fresh sink AND discard any partial output - a redirect hop may
             -- already have streamed its body through the previous sink.
             local function requestWithRedirects(requestUrl, makeSink)
                 for _ = 0, maxRedirects do

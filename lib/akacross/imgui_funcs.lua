@@ -251,7 +251,7 @@ function imgui_funcs.loadFontIcons(fileOrMemory, fontSize, min, max, fontdata)
 end
 
 function imgui_funcs.AnimProgressBar(label, int, int2, duration, size, color, color2)
-	-- (rewritten without `then;` empty statements — those are Lua 5.2-only
+	-- (rewritten without `then;` empty statements - those are Lua 5.2-only
 	-- syntax that happened to parse under MoonLoader's 5.2-compat LuaJIT)
 	local function bringFloatTo(from, to, start_time, duration)
 		local timer = os.clock() - start_time

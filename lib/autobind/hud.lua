@@ -1,9 +1,9 @@
 --[[
-    autobind.hud — screen text elements (fonts, draw, drag) split out of
+    autobind.hud - screen text elements (fonts, draw, drag) split out of
     autobind.lua. Loaded with require() into the same Lua state.
 
     De-globalized: element definitions and myFonts/dragState/flagValues are
-    module-local. Consumers use the returned M table — the entry's
+    module-local. Consumers use the returned M table - the entry's
     onD3DPresent calls hudM.drawElements/hudM.dragElements, settings code
     calls hudM.createFonts, and ui/widgets calls hudM.createFont.
     elementDragged stays in the entry (it needs imgui's `new`, which doesn't

@@ -1,6 +1,25 @@
 {
     "entries": [
         {
+            "version": "1.8.32b47",
+            "date": "07/30/26",
+            "changes": [
+                "Fast map blips now match the game radar: correct sprites, colours and priority order, so the destination marker is never buried and icons line up with their checkpoints (every blip used to sit slightly down and to the right of where it belonged).",
+                "Fixed the map jumping to the ocean or across the state for a frame each time you zoomed with the wheel.",
+                "Fixed mini map icons freezing at whatever was nearby when you logged in - a new area showed no icons until you toggled the fast map off and on.",
+                "Fixed car, player and object blips drawing at the middle of the map instead of where they actually are.",
+                "While flying, the mini map now shows the game's altimeter and roll indicator (planes, non-Vortex helis, and parachutes).",
+                "New sticky camera: /camlock holds your current camera view and blocks the Change Camera key, /cam and /camped pick the vehicle and on-foot views, and there is a Camera section under Settings > AutoBind. Your choice is saved between sessions.",
+                "Mouse cursor handling rewritten: the cursor now stays up as long as ANY window still needs it, so closing one menu no longer steals the cursor from another that is still open.",
+                "Fixed the cursor being invisible or flickering while clicks still worked, and the duplicate white cursor that trailed it - the UI no longer fights the game over the Windows cursor.",
+                "The cursor can no longer get stuck visible (or stuck hidden) after a menu closes, after the script reloads, or if the script errors out.",
+                "While the game is paused or you are alt-tabbed, the menus stay on screen but stop grabbing the mouse and keyboard.",
+                "autologin shares the same cursor handling, so running both scripts together no longer causes cursor conflicts.",
+                "New '/ab cursor' command: shows why the cursor is or isn't up (refcounts + which game state is blocking it).",
+                "The menus stay usable while SA-MP chat input, a dialog, the scoreboard or the SAMPFUNCS console is open - autobind just stops drawing its own cursor so there is only ever one on screen. Overlays like Vehicle Storage stay clickable with whatever cursor is already up."
+            ]
+        },
+        {
             "version": "1.8.32b46",
             "date": "07/26/26",
             "changes": [

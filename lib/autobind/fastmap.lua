@@ -1,5 +1,5 @@
 --[[
-    autobind.fastmap — FastMap/MiniMap subsystem split out of autobind.lua.
+    autobind.fastmap - FastMap/MiniMap subsystem split out of autobind.lua.
     Loaded with require() into the same Lua state as the main script.
 
     De-globalized: every function here is module-local; the entry reaches
@@ -11,10 +11,10 @@
 
 local ffi = require('ffi')
 
-local M = { _VERSION = '0.2.6' }
+local M = { _VERSION = '0.3.0' }
 
 -- autobind.capture loads after this module in the entry sequence, so it
--- can't be top-required here; resolved on first use (a cache hit — the
+-- can't be top-required here; resolved on first use (a cache hit - the
 -- gangzone overlay only draws long after all modules are loaded)
 local captureM
 local function capture()
@@ -100,9 +100,29 @@ local ICONS_ATLAS = {
     first_id = 2,
 }
 
+-- The compass is the one entry in `sizes` that is NOT map content. Its four
+-- points sit at +/-999999 world units, so calculateEdgeOfScreen pins them to
+-- the window edge at every zoom - the marker names a screen direction and never
+-- marks a place on the map. Scaling it with the map zoom therefore shrinks a
+-- fixed screen label for no reason, and it shrinks past the label it contains:
+-- AddText draws at the font's own size and does not scale with the map, so at
+-- minimum zoom the box came out ~6px around a ~10px glyph, while at maximum
+-- zoom it was a comfortable ~36px. Pinned to the zoom that produced the latter.
+--
+-- FastMap only: MiniMap has no wheel zoom (fastmapZoomAndDrag returns early for
+-- it) and nothing else moves its zoom, so its compass is already a fixed screen
+-- size and pinning it here would do nothing but resize it. If the MiniMap ever
+-- gains a zoom control, it needs this too.
+local COMPASS_REFERENCE_ZOOM = 3.0
+
 local function fastmapIconSizesUpdate(mapName)
-    for key, value in pairs(customMapData[mapName].sizes) do
-        value[0] = FastMap.IconSizes[key][0] * (customMapData[mapName].zoom[0] * FastMap.IconScale[0])
+    local mapData = customMapData[mapName]
+    for key, value in pairs(mapData.sizes) do
+        local zoom = mapData.zoom[0]
+        if key == "Compass" and mapName == "FastMap" then
+            zoom = COMPASS_REFERENCE_ZOOM
+        end
+        value[0] = FastMap.IconSizes[key][0] * (zoom * FastMap.IconScale[0])
     end
 end
 
@@ -262,10 +282,22 @@ local function calculateEdgeOfScreen(windowPos, half, screenX, screenY)
     return screenX, screenY
 end
 
+-- Returns the scroll it just asked ImGui for, or nil when it changed nothing.
+-- The caller MUST draw from that value rather than from imgui.GetScrollX():
+-- SetScrollX only sets a scroll TARGET, applied at the next BeginChild, so
+-- GetScrollX keeps reporting the outgoing scroll for the rest of this frame.
+-- Pairing this frame's new zoom with last frame's scroll is a full-blown
+-- teleport, not a rounding error - the margin is 34 tiles on every side, so
+-- the scroll needed to sit over Los Santos is ~20000 content px, and rescaling
+-- the content under it by the 1.12 wheel step moves the view centre roughly
+-- 2500 world units. Zooming out threw the view past the east edge of the map
+-- into open ocean; zooming in threw it north-west over San Fierro. One frame
+-- each, which is why it read as a random flicker rather than a broken zoom.
 local function fastmapZoomAndDrag(name)
     if name == "MiniMap" then return end
 
     local mapData = customMapData[name]
+    local pendingScrollX, pendingScrollY
     if imgui.IsWindowHovered() then
         local wheel = imgui.GetIO().MouseWheel
         if wheel ~= 0 then
@@ -314,9 +346,10 @@ local function fastmapZoomAndDrag(name)
 
             imgui.SetScrollX(newScrollX)
             imgui.SetScrollY(newScrollY)
+            pendingScrollX, pendingScrollY = newScrollX, newScrollY
             fastmapIconSizesUpdate(name)
         end
-  
+
         if imgui.IsMouseDown(0) then
             menu.FastMap.dragging[0] = false
             if not isDragging[0] then
@@ -327,8 +360,11 @@ local function fastmapZoomAndDrag(name)
                 local deltaX = mousePos.x - lastMouseX[0]
                 local deltaY = mousePos.y - lastMouseY[0]
             
-                local sx = imgui.GetScrollX() - deltaX
-                local sy = imgui.GetScrollY() - deltaY
+                -- Off the pending scroll when the wheel also moved this frame,
+                -- for the same reason: GetScrollX would hand back the scroll
+                -- the zoom above has already superseded.
+                local sx = (pendingScrollX or imgui.GetScrollX()) - deltaX
+                local sy = (pendingScrollY or imgui.GetScrollY()) - deltaY
                 local contentWidth = (baseSize[0] * mapData.zoom[0]) * (12 + 2 * mapOuterMarginSizeInTiles)
                 local maxScrollX = math.max(0, contentWidth - imgui.GetWindowWidth())
                 local maxScrollY = math.max(0, contentWidth - imgui.GetWindowHeight())
@@ -336,7 +372,8 @@ local function fastmapZoomAndDrag(name)
                 if sy < 0 then sy = 0 elseif sy > maxScrollY then sy = maxScrollY end
                 imgui.SetScrollX(sx)
                 imgui.SetScrollY(sy)
-            
+                pendingScrollX, pendingScrollY = sx, sy
+
                 lastMouseX[0] = mousePos.x
                 lastMouseY[0] = mousePos.y
             end
@@ -345,7 +382,8 @@ local function fastmapZoomAndDrag(name)
             imgui_funcs.resetCurrentWindowDragging()
             menu.FastMap.dragging[0] = true
         end
-    end    
+    end
+    return pendingScrollX, pendingScrollY
 end
 
 local centerToMapPosition = function(mapX, mapY, name)
@@ -361,14 +399,19 @@ local centerToMapPosition = function(mapX, mapY, name)
     if scrollY < 0 then scrollY = 0 elseif scrollY > maxScrollY then scrollY = maxScrollY end
     imgui.SetScrollX(scrollX)
     imgui.SetScrollY(scrollY)
+    -- Handed back for the same reason fastmapZoomAndDrag hands its value back:
+    -- this only takes effect at the next BeginChild. The MiniMap re-centres
+    -- every single frame, so drawing from GetScrollX left it permanently one
+    -- frame behind the player.
+    return scrollX, scrollY
 end
 
 local function fastmapCenterOnPlayer(mapX, mapY, name)
     if name == "FastMap" and not centerPlayerOnMap[0] then
-        centerToMapPosition(mapX, mapY, name)
         centerPlayerOnMap[0] = true
+        return centerToMapPosition(mapX, mapY, name)
     elseif name == "MiniMap" then
-        centerToMapPosition(mapX, mapY, name)
+        return centerToMapPosition(mapX, mapY, name)
     end
 end
 
@@ -493,9 +536,9 @@ local function fastmapRenderMap(drawList, scrollX, scrollY, windowPos, name)
         -- the non-rotated path (FastMap + FixedNorth MiniMap), and it used
         -- to submit up to 144 full widgets per frame. ImGui 1.92 made
         -- per-item overhead much higher and its item layout snaps tile
-        -- positions per frame (the "map jitter" after the 1.72→1.92 mimgui
-        -- upgrade). AddImage draws at exact float screen coords — same math
-        -- the rotated AddImageQuad branch above already uses — so it's both
+        -- positions per frame (the "map jitter" after the 1.72->1.92 mimgui
+        -- upgrade). AddImage draws at exact float screen coords - same math
+        -- the rotated AddImageQuad branch above already uses - so it's both
         -- cheaper and stable. Scroll extent still comes from the Dummy in
         -- renderMap, so dropping the widgets doesn't shrink the region.
         local winSize = imgui.GetWindowSize()
@@ -536,7 +579,7 @@ local function fastmapRenderMap(drawList, scrollX, scrollY, windowPos, name)
 end
 
 -- scratch color reused across every zone every frame (was a fresh table
--- per zone per frame — with a full pool that's up to 1024 allocations)
+-- per zone per frame - with a full pool that's up to 1024 allocations)
 local gzScratchColor = {r = 0, g = 0, b = 0, a = 0.6}
 
 local function fastmapGangzones(drawList, scrollX, scrollY, windowPos, name)
@@ -621,11 +664,11 @@ local RADAR_FLAG1_BITS = {"BRIGHT", "TRACKING", "SHORT_RANGE", "FRIENDLY", "BLIP
 -- 0xBA86F0 + 175*0x28 == 0xBAA248, which is where vec2DRadarOrigin starts.
 local MAX_RADAR_TRACES = 175
 
--- Decode a radar blip's two flag bytes — pass icon.m_Flags1, icon.m_Flags2.
+-- Decode a radar blip's two flag bytes - pass icon.m_Flags1, icon.m_Flags2.
 -- Returns: list of set byte-1 flags, the 2-bit coord-appearance, and byte-2's
 -- display / type / appearance. Single bits are tested with band (a byte can have
 -- several set at once); the packed fields are masked then shifted down. Uses the
--- PASSED bytes, not a global — the caller supplies the current icon's flags.
+-- PASSED bytes, not a global - the caller supplies the current icon's flags.
 local function calculateRadarFlags(flags1, flags2)
     local flagsSet = {}
     for _, flagName in ipairs(RADAR_FLAG1_BITS) do
@@ -643,7 +686,7 @@ local function calculateRadarFlags(flags1, flags2)
 end
 
 -- eBlipDisplay. CRadar::DrawCoordBlip bails unless the flag is BLIPONLY or
--- BOTH — MARKERONLY means "world marker, no radar blip", so those must not be
+-- BOTH - MARKERONLY means "world marker, no radar blip", so those must not be
 -- drawn on the map even though they are live, tracking blips.
 local BLIP_DISPLAY_MARKERONLY, BLIP_DISPLAY_BLIPONLY, BLIP_DISPLAY_BOTH = 1, 2, 3
 local function blipShowsOnRadar(display)
@@ -699,7 +742,7 @@ end
 -- Port of tRadarTrace::GetStaticColour. Appearance overrides the colour field
 -- outright for THREAT/UNK; only FRIEND consults m_nColour. Note the original
 -- hardcodes friendly=false here, so BLIP_COLOUR_THREAT resolves to red on this
--- path regardless of the trace's own m_bFriendly bit — kept as-is deliberately.
+-- path regardless of the trace's own m_bFriendly bit - kept as-is deliberately.
 local function getTraceStaticColour(icon, appearance)
     if appearance == 1 then     -- BLIP_FLAG_THREAT
         return hudRGBA(HUD_BLUE)
@@ -723,7 +766,7 @@ end
 
 -- Forward-declared: fastmapIcons (below) calls renderCheckpoint for sprite-0
 -- (destination) blips, but renderCheckpoint is defined further down. Declaring
--- it here makes that call resolve to THIS upvalue — a bare `local` at the
+-- it here makes that call resolve to THIS upvalue - a bare `local` at the
 -- definition would create a fresh shadow and leave this reference a nil global,
 -- and the nil-call unwinds past EndChild/PopClipRect/PopStyleVar in renderMap
 -- and corrupts the whole map layout (blank map, icons stuck in the corner).
@@ -733,7 +776,7 @@ local renderCheckpoint
 -- moves it, so every blip the *game* creates is size 1. SA-MP's player markers
 -- come through the same array at size 2 (off-stream, BLIP_COORD with no entity)
 -- and size 3 (streamed, BLIP_CHAR). Size is what separates a real checkpoint
--- from a player — colour can't, because SA-MP writes non-colour values there.
+-- from a player - colour can't, because SA-MP writes non-colour values there.
 local GAME_BLIP_SIZE = 1
 
 -- Tells an SA-MP player marker apart from a real coord blip. Size alone cannot
@@ -749,79 +792,393 @@ local function traceIsPlayerMarker(icon)
     return icon.m_nBlipSize ~= GAME_BLIP_SIZE and isValidPlayerId(icon.m_nColour)
 end
 
-local function fastmapIcons(drawList, scrollX, scrollY, windowPos, name)
+-- eRadarSprite ids with a rule of their own. The full enum runs 0..64; only
+-- these need naming here.
+local RADAR_SPRITE_NONE     = 0
+local RADAR_SPRITE_MAP_HERE = 3
+local RADAR_SPRITE_WAYPOINT = 41
+local RADAR_SPRITE_SPRAY    = 63
+
+-- eBlipType, the field m_Flags2 packs at bits 2..5.
+local BLIP_CAR, BLIP_CHAR, BLIP_OBJECT = 1, 2, 3
+local BLIP_COORD, BLIP_CONTACT_POINT   = 4, 5
+local BLIP_PICKUP                      = 7
+
+-- The short-range test needs the radar's world centre and its world radius,
+-- which the game keeps in CRadar::vec2DRadarOrigin (0xBAA248) and
+-- CRadar::m_radarRange (0xBA8314).
+--
+-- DO NOT READ THOSE. Both are written in exactly one place - CRadar::DrawMap -
+-- and DrawMap is reached only from CHud::DrawRadar, which returns early while
+-- the radar is switched off. The entry calls displayRadar(not FastMap.Enable[0])
+-- every tick, so the moment FastMap is on the game radar stops drawing, DrawMap
+-- never runs, and both statics stay frozen at whatever they held at login.
+--
+-- The symptom is specific enough to be worth recording: MiniMap icons freeze at
+-- the set that was in range when you connected, a new area shows none of its
+-- icons, and toggling FastMap off and on appears to "fix" it - because that
+-- lets the real radar draw again and refresh the statics, for one position. The
+-- FastMap window looks fine throughout, since it stands in for the pause map
+-- and skips the short-range test entirely.
+--
+-- So both are recomputed from live state below, the same way DrawMap does it.
+local RADAR_MIN_RANGE, RADAR_MAX_RANGE = 180.0, 350.0
+local RADAR_MIN_SPEED, RADAR_MAX_SPEED = 0.3, 0.9
+
+local MODEL_VORTEX = 539
+
+local function getPlayerVehicle()
+    if MOONDEV or not doesCharExist(PLAYER_PED) or not isCharInAnyCar(PLAYER_PED) then
+        return nil
+    end
+    local car = storeCarCharIsInNoSave(PLAYER_PED)
+    if not doesVehicleExist(car) then
+        return nil
+    end
+    return car
+end
+
+-- FindPlayerSpeed reads CPhysical::m_vecMoveSpeed - of the player's vehicle
+-- while driving, which is the only case that reaches here, since DrawMap
+-- answers RADAR_MIN_RANGE for a player on foot before it ever looks at speed.
+-- CEntity is 0x38 and CPhysical prepends m_nLastCollisionTime (0x38) plus its
+-- flags word (0x3C), so the vector starts at 0x40. Per-frame velocity, which is
+-- the unit RADAR_MIN_SPEED and RADAR_MAX_SPEED are in.
+local function getVehicleMoveSpeed(car)
+    local ptr = getCarPointer(car)
+    if ptr == nil or ptr == 0 then
+        return 0
+    end
+    local v = ffi.cast("float*", ptr + 0x40)
+    return math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+end
+
+-- Port of the m_radarRange half of CRadar::DrawMap. Not ported: the
+-- CTheScripts::RadarZoomValue subtraction (SA-MP leaves it at 0) and the
+-- remote-controlled-player branch.
+local function currentRadarRange()
+    local car = getPlayerVehicle()
+    if car == nil then
+        return RADAR_MIN_RANGE
+    end
+
+    local model = getCarModel(car)
+    if isThisModelAPlane(model) and model ~= MODEL_VORTEX then
+        -- Yes, altitude, not speed - the original names it speedZ and divides
+        -- the plane's z by 200, so the radar zooms out as you climb.
+        local _, _, z = getCarCoordinates(car)
+        local speedZ = z / 200.0
+        if speedZ < RADAR_MIN_SPEED then
+            return RADAR_MAX_RANGE - 10.0
+        elseif speedZ < RADAR_MAX_SPEED then
+            return (speedZ - RADAR_MIN_SPEED) * (1.0 / 60.0) + (RADAR_MAX_RANGE - 10.0)
+        end
+        return RADAR_MAX_RANGE
+    end
+
+    local speed = getVehicleMoveSpeed(car)
+    if speed < RADAR_MIN_SPEED then
+        return RADAR_MIN_RANGE
+    elseif speed >= RADAR_MAX_SPEED then
+        return RADAR_MAX_RANGE
+    end
+    return (speed - RADAR_MIN_SPEED) * (850.0 / (RADAR_MIN_SPEED * 10.0)) + RADAR_MIN_RANGE
+end
+
+-- CRadar::DisplayThisBlip's sprite classification, flattened to a lookup.
+-- DrawBlips walks the whole trace array once per priority - 1, then 2, then 3 -
+-- so the priority is also the stacking order: location icons at the bottom,
+-- "other" over them, contact/mission icons on top. Anything unlisted is
+-- priority 2, the switch's `default:`.
+local BLIP_PRIORITY_LOCATIONS, BLIP_PRIORITY_OTHER, BLIP_PRIORITY_CONTACTS = 1, 2, 3
+local blipSpritePriority = {}
+for _, id in ipairs({ 5, 6, 7, 9, 10, 11, 14, 17, 22, 27, 29, 30, 33, 35, 36, 39, 45, 48, 49, 50, 51, 52, 53, 54, 55, 63 }) do
+    blipSpritePriority[id] = BLIP_PRIORITY_LOCATIONS
+end
+for _, id in ipairs({ 8, 12, 13, 15, 16, 18, 21, 23, 24, 25, 26, 28, 34, 37, 38, 40, 42, 43, 44, 46, 47, 58, 59, 60, 61, 62 }) do
+    blipSpritePriority[id] = BLIP_PRIORITY_CONTACTS
+end
+-- NONE/WHITE/CENTRE/MAP_HERE/NORTH are the switch's always-true group: the
+-- original answers true for EVERY priority, so DrawBlips draws them once per
+-- pass. Folded into the first pass instead of drawing them three times over.
+for id = 0, 4 do
+    blipSpritePriority[id] = BLIP_PRIORITY_LOCATIONS
+end
+
+-- The other half of DisplayThisBlip. With the player inside an interior
+-- (CGame::CanSeeOutSideFromCurrArea() is `currArea == 0`, which is what
+-- getActiveInterior reports) the switch collapses to this whitelist and every
+-- other sprite is hidden outright.
+local INTERIOR_BLIP_SPRITES = {
+    [0] = true, [1] = true, [2] = true, [3] = true, [4] = true,
+    [25] = true, -- MAFIACASINO
+    [36] = true, -- SCHOOL
+    [41] = true, -- WAYPOINT
+    [44] = true, -- TRIADSCASINO
+    [52] = true, -- CASH
+}
+
+-- The pass a sprite draws in, or nil when it must not draw at all.
+--
+-- Not ported: the three FrontEndMenuManager blip-category toggles the original
+-- ANDs in on its priority < 0 path. They are the pause-menu map-legend
+-- checkboxes, they initialise to true (CMenuManager::LoadSettings), and their
+-- offsets are not validated anywhere in gta-reversed - reading the wrong byte
+-- would silently blank every icon on the map, so they are held at their
+-- default of "on".
+local function displayThisBlipPriority(sprite, outside)
+    if not outside and not INTERIOR_BLIP_SPRITES[sprite] then
+        return nil
+    end
+    return blipSpritePriority[sprite] or BLIP_PRIORITY_OTHER
+end
+
+-- tRadarTrace::GetWorldPos plus the entity resolution DrawEntityBlip does.
+-- SetEntityBlip never writes m_vPosition - SetCoordBlip is its only writer in
+-- all of Radar.cpp - so a BLIP_CAR/CHAR/OBJECT row carries whatever the slot
+-- held last, observed as 0,0,0. Its live position has to come from
+-- m_nEntityHandle, which is a CPools ref ((poolIndex << 8) | ref), the same
+-- format MoonLoader's script handles use, so it goes straight into the
+-- does*Exist / get*Coordinates pair.
+--
+-- Not ported: GetWorldPos also asks m_pEntryExit for a position relative to
+-- the outside world when the blip belongs to an interior door. SA-MP never
+-- creates those and CEntryExit is not mapped here.
+local function traceWorldPos(icon, blipType)
+    if blipType == BLIP_COORD or blipType == BLIP_CONTACT_POINT then
+        return icon.m_vPosition.x, icon.m_vPosition.y
+    end
+
+    -- tonumber for the same reason the sprite id gets it: the field is uint32
+    -- cdata, and these go straight into MoonLoader's opcode wrappers.
+    local handle = tonumber(icon.m_nEntityHandle)
+    if blipType == BLIP_CAR then
+        if doesVehicleExist(handle) then
+            return getCarCoordinates(handle)
+        end
+    elseif blipType == BLIP_CHAR then
+        if doesCharExist(handle) then
+            return getCharCoordinates(handle)
+        end
+    elseif blipType == BLIP_OBJECT then
+        if doesObjectExist(handle) then
+            -- moonloader_reference.lua documents 01BB as returning a leading
+            -- result boolean that 00A0/00AA do not, and it lists the same
+            -- boolean for opcodes that certainly have no return value - so the
+            -- signature is read off the call rather than trusted.
+            local a, b, c, d = getObjectCoordinates(handle)
+            if d ~= nil then
+                return b, c
+            end
+            return a, b
+        end
+    end
+    -- BLIP_PICKUP's handle indexes CPickups::aPickUps, not a CPools ref, so it
+    -- cannot be resolved this way. BLIP_SPOTLIGHT / BLIP_AIRSTRIP are drawn by
+    -- DrawEntityBlip from state we do not read either. None are sprite-bearing
+    -- on a SA-MP server.
+    return nil
+end
+
+-- Port of CRadar::DrawRadarSprite. Two things there are load-bearing: the
+-- sprite is CENTRED on the blip position (`x - w, y - h, x + w, y + h`, not
+-- anchored at a corner), and it is always drawn opaque and untinted - a blip
+-- sprite never takes the trace's colour, unlike the square height markers.
+-- The atlas cell stands in for the game's per-sprite CSprite2d.
+local function renderSpriteBlip(drawList, scrollX, scrollY, windowPos, name, sprite, worldX, worldY)
+    if imguiTextures.mapIcons == nil then
+        return
+    end
+
+    local u0, v0, u1, v1 = getTextureRect(ICONS_ATLAS, sprite)
+    if not u0 then
+        return
+    end
+
     local mapData = customMapData[name]
-    local borderSize = menu[name].borderSize[0]
     local size = mapData.sizes.Icon[0]
-    if radarTrace ~= nil then
+    local borderSize = menu[name].borderSize[0]
+    local half = size / 2
 
-        local waypointFound = false
-        for i = 0, MAX_RADAR_TRACES - 1 do
-            local icon = radarTrace[i]
+    local iconX, iconY = convertGameCoordsToImGuiMapCoords(worldX, worldY, nil, nil, mapData.zoom[0])
+    local screenX = iconX - scrollX + windowPos.x - half
+    local screenY = iconY - scrollY + windowPos.y - half
+    if mapData.displayIconsOnEdge[0] then
+        screenX, screenY = calculateEdgeOfScreen(windowPos, half, screenX, screenY)
+    end
 
-            -- TRACKING is the game's own "this slot is live" bit (CRadar::DrawBlips
-            -- skips every trace without it, and ClearActualBlip clears it). Slots
-            -- that fail it still hold stale position/colour data from whatever blip
-            -- used them last, so gate on it before reading anything else.
-            if bit.band(icon.m_Flags1, RADAR_FLAGS1.TRACKING) == 0 then
+    drawList:AddImage(
+        imguiTextures.mapIcons,
+        imgui.ImVec2(screenX - (borderSize / 2), screenY - (borderSize / 2)),
+        imgui.ImVec2(screenX + size + (borderSize / 2), screenY + size + (borderSize / 2)),
+        imgui.ImVec2(u0, v0),
+        imgui.ImVec2(u1, v1)
+    )
+end
+
+-- Sprite blips sorted into their DisplayThisBlip priority pass, as flat
+-- {sprite, x, y} triples. DrawBlips rescans all 175 traces once per priority;
+-- one pass that buckets them costs the same as the old single pass and saves
+-- the other two. Preallocated and refilled in place - counts are the live
+-- lengths - so a frame that draws 50 icons across two map windows allocates
+-- nothing.
+local iconBuckets = { {}, {}, {} }
+local iconBucketCounts = { 0, 0, 0 }
+
+local function fastmapIcons(drawList, scrollX, scrollY, windowPos, name)
+    if radarTrace == nil then
+        return
+    end
+
+    -- FastMap stands in for FrontEndMenuManager.m_bDrawingMap (the pause map)
+    -- and MiniMap for the radar. That distinction is the game's own and it is
+    -- what decides whether a SHORT_RANGE blip - SA-MP's MAPICON_LOCAL - may
+    -- draw from anywhere or only from inside radar range.
+    local drawingMap = name ~= "MiniMap"
+    local outside = getActiveInterior() == 0
+
+    -- Once per frame, not once per trace: the origin is the player and the
+    -- range depends only on what they are driving and how fast.
+    local originX, originY, radarRange
+    if not drawingMap then
+        originX, originY = getCharCoordinates(PLAYER_PED)
+        radarRange = currentRadarRange()
+    end
+
+    iconBucketCounts[1], iconBucketCounts[2], iconBucketCounts[3] = 0, 0, 0
+
+    local waypointFound = false
+    local waypointX, waypointY
+
+    for i = 0, MAX_RADAR_TRACES - 1 do
+        local icon = radarTrace[i]
+
+        -- TRACKING is the game's own "this slot is live" bit (CRadar::DrawBlips
+        -- skips every trace without it, and ClearActualBlip clears it). Slots
+        -- that fail it still hold stale position/colour data from whatever blip
+        -- used them last, so gate on it before reading anything else.
+        if bit.band(icon.m_Flags1, RADAR_FLAGS1.TRACKING) == 0 then
+            goto continue
+        end
+
+        do
+            -- tonumber, not the raw field: m_nBlipSprite is an int8_t cdata,
+            -- and a cdata used as a table key is the cdata OBJECT - it never
+            -- matches an integer key, so blipSpritePriority and
+            -- INTERIOR_BLIP_SPRITES would both miss on every sprite and every
+            -- icon would vanish the moment the player stepped into an interior.
+            local sprite = tonumber(icon.m_nBlipSprite)
+            -- Sprites 2..63 excluding MAP_HERE: computeAtlasRect on the
+            -- 4096x128 / 64px / pad-2 atlas yields exactly those cells, and
+            -- RADAR_SPRITE_TORENO (64) has none. A trace with no sprite is a
+            -- height marker and belongs to fastmapCoordBlips.
+            if sprite < ICONS_ATLAS.first_id or sprite > RADAR_SPRITE_SPRAY or sprite == RADAR_SPRITE_MAP_HERE then
                 goto continue
             end
 
-            if icon.m_nBlipSprite == 0 then
+            local _, _, display, blipType = calculateRadarFlags(icon.m_Flags1, icon.m_Flags2)
 
-                local _, _, display, blipType, appearance = calculateRadarFlags(icon.m_Flags1, icon.m_Flags2)
+            -- DrawCoordBlip bails on anything but BLIPONLY/BOTH for sprites
+            -- too, not just for the squares. MARKERONLY means "world marker,
+            -- no radar blip" - a server that sets it does not want the icon on
+            -- the map, which is the whole point of the flag.
+            if not blipShowsOnRadar(display) then
+                goto continue
+            end
 
-                -- BLIP_CHAR/BLIP_CAR traces are already covered by fastmapPlayers
-                -- and fastmapVehicles (via the SA-MP APIs, which give us ids and
-                -- names), and their m_vPosition is never written by the game
-                -- anyway — SetEntityBlip leaves it at whatever the slot held, so
-                -- those rows read 0,0,0. Only BLIP_COORD carries a usable position.
-                -- Size != 1 means SA-MP put it there: an off-stream player marker.
-                -- Those belong to fastmapPlayers, which claims them below and
-                -- resolves m_nColour as the player id — drawing them here too
-                -- would put a checkpoint square on top of every distant player.
-                if blipShowsOnRadar(display) and blipType == 4 and not traceIsPlayerMarker(icon) then
-                    renderCheckpoint(drawList, scrollX, scrollY, windowPos, name,
-                        icon.m_vPosition.x, icon.m_vPosition.y, icon.m_vPosition.z,
-                        0, getTraceStaticColour(icon, appearance))
+            local worldX, worldY = traceWorldPos(icon, blipType)
+            if worldX == nil then
+                goto continue
+            end
+
+            for _, ignoreIcon in ipairs(ignoreMapIcons) do
+                if math.abs(worldX - ignoreIcon.x) < 1 and math.abs(worldY - ignoreIcon.y) < 1 then
+                    goto continue
                 end
             end
 
-            if icon.m_nBlipSprite >= 2 and icon.m_nBlipSprite <= 63 and icon.m_nBlipSprite ~= 3 then
-                for _, ignoreIcon in ipairs(ignoreMapIcons) do
-                    if math.abs(icon.m_vPosition.x - ignoreIcon.x) < 1 and math.abs(icon.m_vPosition.y - ignoreIcon.y) < 1 then
-                        goto continue
-                    end
-                end
-                
-                if icon.m_nBlipSprite == 41 then
-                    waypointFound = true
-                end
+            -- The waypoint is deferred: DrawBlips runs a second loop after the
+            -- priority passes for RADAR_SPRITE_WAYPOINT alone, so it lands on
+            -- top of every other sprite no matter what it overlaps.
+            if sprite == RADAR_SPRITE_WAYPOINT then
+                waypointFound = true
+                waypointX, waypointY = worldX, worldY
+                goto continue
+            end
 
-                local iconX, iconY = convertGameCoordsToImGuiMapCoords(icon.m_vPosition.x, icon.m_vPosition.y, nil, nil, mapData.zoom[0])
-                local iconScreenX = iconX - scrollX + windowPos.x
-                local iconScreenY = iconY - scrollY + windowPos.y
-                if mapData.displayIconsOnEdge[0] then
-                    local half = size / 2
-                    iconScreenX, iconScreenY = calculateEdgeOfScreen(windowPos, half, iconScreenX, iconScreenY)
-                end
-
-                if imguiTextures.mapIcons ~= nil then
-                    local u0, v0, u1, v1 = getTextureRect(ICONS_ATLAS, icon.m_nBlipSprite)
-                    drawList:AddImage(
-                        imguiTextures.mapIcons,
-                        imgui.ImVec2(iconScreenX - (borderSize / 2), iconScreenY - (borderSize / 2)),
-                        imgui.ImVec2(iconScreenX + size + (borderSize / 2), iconScreenY + size + (borderSize / 2)),
-                        imgui.ImVec2(u0 or 0, v0 or 0),
-                        imgui.ImVec2(u1 or 0, v1 or 0)
-                    )
+            -- `!m_bShortRange || zoomedDist <= 1.0 || m_bDrawingMap`, where
+            -- zoomedDist is |world - origin| / range - so the normalised
+            -- comparison against 1.0 is just distance against range. Not
+            -- ported: the original substitutes 255.0 for the distance while
+            -- CTheScripts::RadarZoomValue is non-zero, which hides every
+            -- short-range blip during a scripted zoom. SA-MP leaves that at 0.
+            if bit.band(icon.m_Flags1, RADAR_FLAGS1.SHORT_RANGE) ~= 0 and not drawingMap then
+                local dx, dy = worldX - originX, worldY - originY
+                if math.sqrt(dx * dx + dy * dy) > radarRange then
+                    goto continue
                 end
             end
-            ::continue::
+
+            local priority = displayThisBlipPriority(sprite, outside)
+            if priority == nil then
+                goto continue
+            end
+
+            local bucket = iconBuckets[priority]
+            local n = iconBucketCounts[priority] * 3
+            bucket[n + 1], bucket[n + 2], bucket[n + 3] = sprite, worldX, worldY
+            iconBucketCounts[priority] = iconBucketCounts[priority] + 1
         end
-        if waypointFound ~= wasWaypointPlaced[0] then
-            wasWaypointPlaced[0] = waypointFound
-            FastMap.Waypoint[0] = waypointFound
+
+        ::continue::
+    end
+
+    for priority = 1, 3 do
+        local bucket = iconBuckets[priority]
+        for n = 0, iconBucketCounts[priority] - 1 do
+            renderSpriteBlip(drawList, scrollX, scrollY, windowPos, name,
+                bucket[n * 3 + 1], bucket[n * 3 + 2], bucket[n * 3 + 3])
+        end
+    end
+
+    if waypointFound then
+        renderSpriteBlip(drawList, scrollX, scrollY, windowPos, name, RADAR_SPRITE_WAYPOINT, waypointX, waypointY)
+    end
+
+    if waypointFound ~= wasWaypointPlaced[0] then
+        wasWaypointPlaced[0] = waypointFound
+        FastMap.Waypoint[0] = waypointFound
+    end
+end
+
+-- The non-sprite half of CRadar::DrawCoordBlip: a BLIP_COORD trace with no
+-- sprite is a square/triangle height marker, which on a SA-MP server is a
+-- server-placed checkpoint. Split out of fastmapIcons so the two can be
+-- ordered independently - the game draws all the squares before any sprite
+-- (DrawBlips does isSprite = false first), but on a map you actually navigate
+-- by, the destination marker is the one thing that must never end up under a
+-- shop icon, so it is drawn with the checkpoints at the top of the stack.
+--
+-- BLIP_CHAR/BLIP_CAR traces are covered by fastmapPlayers and fastmapVehicles
+-- (via the SA-MP APIs, which also give us ids and names), so only BLIP_COORD
+-- is claimed here. Size ~= 1 with a colour that resolves to a connected player
+-- means SA-MP put it there: an off-stream player marker, which fastmapPlayers
+-- claims and resolves m_nColour as the player id. Drawing it here as well
+-- would stack a checkpoint square on top of every distant player.
+local function fastmapCoordBlips(drawList, scrollX, scrollY, windowPos, name)
+    if radarTrace == nil then
+        return
+    end
+
+    for i = 0, MAX_RADAR_TRACES - 1 do
+        local icon = radarTrace[i]
+        if bit.band(icon.m_Flags1, RADAR_FLAGS1.TRACKING) ~= 0 and icon.m_nBlipSprite == RADAR_SPRITE_NONE then
+            local _, _, display, blipType, appearance = calculateRadarFlags(icon.m_Flags1, icon.m_Flags2)
+            if blipShowsOnRadar(display) and blipType == BLIP_COORD and not traceIsPlayerMarker(icon) then
+                renderCheckpoint(drawList, scrollX, scrollY, windowPos, name,
+                    icon.m_vPosition.x, icon.m_vPosition.y, icon.m_vPosition.z,
+                    0, getTraceStaticColour(icon, appearance))
+            end
         end
     end
 end
@@ -832,9 +1189,16 @@ renderCheckpoint = function(drawList, scrollX, scrollY, windowPos, name, cpX, cp
     local borderSize = mapData.borderSizes.Checkpoint[0]
 
     local checkpointX, checkpointY = convertGameCoordsToImGuiMapCoords(cpX, cpY, nil, nil, mapData.zoom[0])
-    local checkpointScreenX = checkpointX - scrollX + windowPos.x
-    local checkpointScreenY = checkpointY - scrollY + windowPos.y
+    -- Every shape CRadar draws is CENTRED on the blip position: ShowRadarTrace
+    -- and ShowRadarTraceWithHeight both span `pos - size` to `pos + size`, and
+    -- DrawRadarSprite does the same. Subtracting half here keeps the rest of
+    -- the function working in the top-left coordinates it already uses (which
+    -- is also what calculateEdgeOfScreen expects) while putting the shape where
+    -- the game puts it - previously each blip sat half its own size down and to
+    -- the right of its position, so a checkpoint and its icon never lined up.
     local half = size / 2
+    local checkpointScreenX = checkpointX - scrollX + windowPos.x - half
+    local checkpointScreenY = checkpointY - scrollY + windowPos.y - half
     checkpointScreenX, checkpointScreenY = calculateEdgeOfScreen(windowPos, half, checkpointScreenX, checkpointScreenY)
     local _, _, playerZ = getCharCoordinates(PLAYER_PED)
     local dz = cpZ - playerZ
@@ -880,9 +1244,9 @@ local renderVehicle = function(drawList, scrollX, scrollY, windowPos, name, vX, 
     local size = mapData.sizes.Vehicle[0]
     local borderSize = mapData.borderSizes.Vehicle[0]
     local vehicleX, vehicleY = convertGameCoordsToImGuiMapCoords(vX, vY, nil, nil, mapData.zoom[0])
-    local vehicleScreenX = vehicleX - scrollX + windowPos.x
-    local vehicleScreenY = vehicleY - scrollY + windowPos.y
     local half = size / 2
+    local vehicleScreenX = vehicleX - scrollX + windowPos.x - half
+    local vehicleScreenY = vehicleY - scrollY + windowPos.y - half
     vehicleScreenX, vehicleScreenY = calculateEdgeOfScreen(windowPos, half, vehicleScreenX, vehicleScreenY)
     if vehicleScreenX == nil or vehicleScreenY == nil then return end
     local vehicleColor = colors.convertColor(clr_DD, true, false)
@@ -930,15 +1294,15 @@ local renderPlayer = function(drawList, scrollX, scrollY, windowPos, name, pX, p
     local size = mapData.sizes.Player[0]
     local borderSize = mapData.borderSizes.Player[0]
     local playerX, playerY = convertGameCoordsToImGuiMapCoords(pX, pY, nil, nil, mapData.zoom[0])
-    local playerScreenX = playerX - scrollX + windowPos.x
-    local playerScreenY = playerY - scrollY + windowPos.y
-    local half = size * 0.55
+    local half = size / 2
+    local playerScreenX = playerX - scrollX + windowPos.x - half
+    local playerScreenY = playerY - scrollY + windowPos.y - half
     playerScreenX, playerScreenY = calculateEdgeOfScreen(windowPos, half, playerScreenX, playerScreenY)
     if playerScreenX == nil or playerScreenY == nil then return end
     -- Alpha is the SERVER's visibility control, and it lives in the top byte of
     -- sampGetPlayerColor (0xAARRGGBB). On an RP server it sits at 00 for ordinary
-    -- players and is only raised for ones the server wants on the map — most
-    -- wanted, hunted, turf participants — so the `a > 0` test below is exactly
+    -- players and is only raised for ones the server wants on the map - most
+    -- wanted, hunted, turf participants - so the `a > 0` test below is exactly
     -- what keeps everyone else off it. Never force this opaque: that takes
     -- visibility away from the server and hands it to us.
     local playerColor = colors.convertColor(color, true, true)
@@ -1033,17 +1397,21 @@ local function fastmapPlayers(drawList, scrollX, scrollY, windowPos, name)
     --
     -- Replaces the old playerMarkers/onMarkersSync path, so nothing here needs a
     -- SA-MP event handler to have fired. Visibility still comes from the colour
-    -- alpha in renderPlayer, exactly as it does for the streamed players above —
+    -- alpha in renderPlayer, exactly as it does for the streamed players above -
     -- the trace only supplies the id and the position.
     if radarTrace == nil then
         return
     end
     for i = 0, MAX_RADAR_TRACES - 1 do
         local icon = radarTrace[i]
-        if bit.band(icon.m_Flags1, RADAR_FLAGS1.TRACKING) ~= 0 and icon.m_nBlipSprite == 0 then
+        if bit.band(icon.m_Flags1, RADAR_FLAGS1.TRACKING) ~= 0 and icon.m_nBlipSprite == RADAR_SPRITE_NONE then
             local _, _, display, blipType = calculateRadarFlags(icon.m_Flags1, icon.m_Flags2)
-            local id = icon.m_nColour
-            if blipShowsOnRadar(display) and blipType == 4
+            -- tonumber: m_nColour is uint32 cdata and capturedIds is keyed by
+            -- the plain ids getVisiblePlayers returns. A cdata key is the cdata
+            -- object, so the raw field matched nothing - not the streamed
+            -- players above it, and not even another trace for the same id.
+            local id = tonumber(icon.m_nColour)
+            if blipShowsOnRadar(display) and blipType == BLIP_COORD
                and traceIsPlayerMarker(icon) and not capturedIds[id] then
                 capturedIds[id] = true
                 renderPlayer(drawList, scrollX, scrollY, windowPos, name,
@@ -1068,6 +1436,18 @@ local function fastmapCompass(drawList, scrollX, scrollY, windowPos, name)
     local size = mapData.sizes.Compass[0]
     local borderSize = mapData.borderSizes.Compass[0]
     local half = size * 0.8
+
+    -- Floor the box at the glyph it has to hold. The size above no longer
+    -- tracks the zoom, but it is still a user setting and the label is still
+    -- drawn at whatever the current font measures - which changes with the UI
+    -- scale and on every font-atlas rebuild. Measured from "W", the widest of
+    -- the four labels, so all four boxes stay the same size.
+    local labelSize = imgui.CalcTextSize("W")
+    local minHalf = math.max(labelSize.x, labelSize.y) / 2 + borderSize + 2
+    if half < minHalf then
+        half = minHalf
+    end
+
     local compass = compassPoints
     for i = 1, #compass do
         local c = compass[i]
@@ -1130,6 +1510,183 @@ local function fastmapMainPlayer(drawList, mapX, mapY, scrollX, scrollY, windowP
     )
 end
 
+-- CHud::DrawRadar's aircraft chrome, the two pieces it draws around the radar
+-- before the blips go down: the altimeter (in a plane, in a heli, or under a
+-- parachute) and the roll ring (in a plane only).
+--
+-- Every offset below is a fraction of the game's own radar rect. That rect is
+-- design-space x 36..138 and y 24..108 measured up from the bottom - the four
+-- SPRITE_RADAR_DISC quadrants in DrawRadar - so 102 x 84. Working in fractions
+-- of it is what lets the same layout land on a MiniMap of any size.
+local RADAR_DESIGN_W, RADAR_DESIGN_H = 102, 84
+
+-- Vortex (MODEL_VORTEX, defined with the radar-range port above) is a plane by
+-- vehicle type but a hovercraft in practice, and DrawRadar excludes it from the
+-- ring and from the heli branch of the altimeter by model.
+local WEAPON_PARACHUTE = 46
+
+-- CEntity::m_matrix (CPlaceable + 0x14) points at a CMatrix, whose vectors are
+-- RwMatrix-shaped: right at 0x00, forward at 0x10, up at 0x20, each followed by
+-- a 4-byte filler word. right.z is therefore 0x08 (float index 2) and up.z is
+-- 0x28 (float index 10).
+local function getVehicleRollAngle(car)
+    local pVeh = getCarPointer(car)
+    if pVeh == nil or pVeh == 0 then
+        return nil
+    end
+    local matrix = ffi.cast("uint32_t*", pVeh + 0x14)[0]
+    if matrix == 0 then
+        return nil
+    end
+    local m = ffi.cast("float*", matrix)
+    -- DrawRadar rotates the ring by `PI - atan2(-right.z, up.z)`, and
+    -- DrawRotatingRadarSprite's angle runs counter-clockwise on screen (its
+    -- vertices are sin/cos with y down). So the rotation away from the level
+    -- baseline of PI is atan2(-right.z, up.z) CLOCKWISE - which is what a
+    -- positive angle already means in ImGui's y-down space, so it is used as-is.
+    return math.atan2(-m[2], m[10])
+end
+
+local function fastmapFlightControls(drawList, windowPos, name)
+    -- Radar chrome, not map content: the game draws it around the radar and
+    -- never on the pause map.
+    if name ~= "MiniMap" or MOONDEV or not doesCharExist(PLAYER_PED) then
+        return
+    end
+
+    local car = getPlayerVehicle()
+    local model = car ~= nil and getCarModel(car) or nil
+
+    local isPlane = model ~= nil and isThisModelAPlane(model)
+    local isHeli  = model ~= nil and isThisModelAHeli(model)
+    -- `vehicle && (IsSubPlane() || IsSubHeli() && model != VORTEX) || parachute`
+    -- - C++ precedence puts the parachute test outside the vehicle test, and
+    -- leaves a Vortex that reports as a plane with an altimeter.
+    local showAltimeter = (car ~= nil and (isPlane or (isHeli and model ~= MODEL_VORTEX)))
+        or getCurrentCharWeapon(PLAYER_PED) == WEAPON_PARACHUTE
+    local showRing = car ~= nil and isPlane and model ~= MODEL_VORTEX
+
+    if not (showAltimeter or showRing) then
+        return
+    end
+
+    local mapData = customMapData[name]
+    local w, h = mapData.childSize.x, mapData.childSize.y
+    local borderSize = menu[name].borderSize[0]
+    local accent = FastMap.MiniMapBorderColor
+
+    if showAltimeter then
+        -- The game parks the altimeter OUTSIDE the radar, in the gap to its
+        -- left (design x 20..30, with the 20-wide height line overhanging to
+        -- 15..35). Our map has no outside - anything drawn there is cut by the
+        -- window clip - so the same bar goes just inside the left edge, keeping
+        -- the game's proportions: 10 wide, inset by the same 6 that separates
+        -- it from the radar, and 4 short of the radar at top and bottom.
+        local trackX0 = windowPos.x + w * (6 / RADAR_DESIGN_W)
+        local trackX1 = trackX0 + w * (10 / RADAR_DESIGN_W)
+        local trackY0 = windowPos.y + h * (4 / RADAR_DESIGN_H)
+        local trackY1 = windowPos.y + h - h * (4 / RADAR_DESIGN_H)
+        local rounding = (trackX1 - trackX0) / 2
+        local outline = math.max(1.0, borderSize / 2)
+
+        drawList:AddRectFilled(
+            imgui.ImVec2(trackX0, trackY0),
+            imgui.ImVec2(trackX1, trackY1),
+            imgui.GetColorU32Vec4(imgui.ImVec4(10 / 255, 10 / 255, 10 / 255, 100 / 255)),
+            rounding
+        )
+        -- nil, not 0, for rounding_corners: mimgui only substitutes its
+        -- ImDrawCornerFlags_All default when the argument is absent, and 0 is
+        -- truthy in Lua, so passing it keeps every corner square.
+        drawList:AddRect(
+            imgui.ImVec2(trackX0, trackY0),
+            imgui.ImVec2(trackX1, trackY1),
+            imgui.GetColorU32Vec4(imgui.ImVec4(accent.x, accent.y, accent.z, 0.85)),
+            rounding,
+            nil,
+            outline
+        )
+
+        -- The scale switches range at 200: below that the bar spans 0..200m so
+        -- low flying still reads, above it 0..950m.
+        local _, _, z = getCharCoordinates(PLAYER_PED)
+        if car ~= nil then
+            _, _, z = getCarCoordinates(car)
+        end
+        local ceiling = z <= 200.0 and 200.0 or 950.0
+        local fraction = z / ceiling
+        if fraction < 0 then fraction = 0 elseif fraction > 1 then fraction = 1 end
+
+        local lineThickness = math.max(1.0, h * (2 / RADAR_DESIGN_H))
+        local lineY = trackY1 - fraction * ((trackY1 - trackY0) - lineThickness)
+        local lineHalfW = w * (10 / RADAR_DESIGN_W) -- half of the game's 20-wide marker
+        local lineCX = (trackX0 + trackX1) / 2
+
+        drawList:AddRectFilled(
+            imgui.ImVec2(lineCX - lineHalfW, lineY - lineThickness),
+            imgui.ImVec2(lineCX + lineHalfW, lineY),
+            imgui.GetColorU32Vec4(imgui.ImVec4(200 / 255, 200 / 255, 200 / 255, 200 / 255)),
+            lineThickness / 2
+        )
+    end
+
+    if showRing then
+        local roll = getVehicleRollAngle(car)
+        if roll == nil then
+            return
+        end
+
+        -- The game's ring is a sprite 1.53x the radar's own width, sitting
+        -- around it. Inscribed instead, for the same reason the altimeter moved
+        -- inside, and rebuilt from primitives: a rotating tick ring reads the
+        -- bank angle the same way the sprite does, and matches the rest of the
+        -- map's flat style rather than a lifted texture.
+        local cx = windowPos.x + w / 2
+        local cy = windowPos.y + h / 2
+        local radius = math.min(w, h) * 0.42
+        local tickWidth = math.max(1.0, borderSize / 2)
+
+        drawList:AddCircle(
+            imgui.ImVec2(cx, cy), radius,
+            imgui.GetColorU32Vec4(imgui.ImVec4(accent.x, accent.y, accent.z, 0.35)),
+            48,
+            tickWidth
+        )
+
+        -- Twelve ticks rotated with the aircraft, the one at the top of the
+        -- ring drawn long and bright as the roll marker: level flight puts it
+        -- under the fixed index below, banking swings it away by the bank angle.
+        for tick = 0, 11 do
+            local a = roll + tick * (math.pi / 6)
+            local ux, uy = math.sin(a), -math.cos(a)
+            local isMarker = tick == 0
+            local inner = radius * (isMarker and 0.78 or 0.90)
+            drawList:AddLine(
+                imgui.ImVec2(cx + ux * inner, cy + uy * inner),
+                imgui.ImVec2(cx + ux * radius, cy + uy * radius),
+                imgui.GetColorU32Vec4(imgui.ImVec4(
+                    isMarker and accent.x or 1.0,
+                    isMarker and accent.y or 1.0,
+                    isMarker and accent.z or 1.0,
+                    isMarker and 0.95 or 0.4
+                )),
+                isMarker and (tickWidth * 2) or tickWidth
+            )
+        end
+
+        -- Fixed index at the top of the ring - the reference the marker rolls
+        -- against, so the bank angle is readable rather than just animated.
+        local indexHalf = radius * 0.07
+        local indexTop = cy - radius - indexHalf * 2
+        drawList:AddTriangleFilled(
+            imgui.ImVec2(cx, cy - radius),
+            imgui.ImVec2(cx - indexHalf, indexTop),
+            imgui.ImVec2(cx + indexHalf, indexTop),
+            imgui.GetColorU32Vec4(imgui.ImVec4(1, 1, 1, 0.9))
+        )
+    end
+end
+
 local function renderMap(name)
     local mapData = customMapData[name]
     imgui.SetCursorPos(imgui.ImVec2(0, 0))
@@ -1147,15 +1704,29 @@ local function renderMap(name)
                 currentMapRotationCenterX, currentMapRotationCenterY = nil, nil
             end
         end
-        fastmapZoomAndDrag(name)
+        local pendingScrollX, pendingScrollY = fastmapZoomAndDrag(name)
 
         local drawList = imgui.GetWindowDrawList()
-        local scrollX = imgui.GetScrollX()
-        local scrollY = imgui.GetScrollY()
         local windowPos = imgui.GetWindowPos()
         local borderSize = menu[name].borderSize[0]
         local mapX, mapY = convertGameCoordsToImGuiMapCoords(playerX, playerY, playerX, playerY, mapData.zoom[0])
-        fastmapCenterOnPlayer(mapX, mapY, name)
+
+        -- Centring runs after the zoom/drag and overrides it when it fires.
+        local centredScrollX, centredScrollY = fastmapCenterOnPlayer(mapX, mapY, name)
+        if centredScrollX ~= nil then
+            pendingScrollX, pendingScrollY = centredScrollX, centredScrollY
+        end
+
+        -- The scroll everything below draws from. It has to be the scroll that
+        -- was just REQUESTED, never imgui.GetScrollX(): SetScrollX sets a
+        -- target that ImGui applies at the next BeginChild, so GetScrollX still
+        -- returns the outgoing value for the rest of this frame. Drawing the
+        -- new zoom against the outgoing scroll is what threw the map into the
+        -- ocean (zoom out) or over San Fierro (zoom in) for one frame per wheel
+        -- step - see the note above fastmapZoomAndDrag.
+        local scrollX = pendingScrollX or imgui.GetScrollX()
+        local scrollY = pendingScrollY or imgui.GetScrollY()
+
         setWayPointOnMap(scrollX, scrollY, windowPos, name)
 
         drawList:PushClipRect(imgui.ImVec2(windowPos.x + (borderSize / 2), windowPos.y + (borderSize / 2)), imgui.ImVec2(windowPos.x + mapData.childSize.x - (borderSize / 2), windowPos.y + mapData.childSize.y - (borderSize / 2)), false)
@@ -1163,12 +1734,31 @@ local function renderMap(name)
         fastmapGangzones(drawList, scrollX, scrollY, windowPos, name)
         drawList:PopClipRect()
         drawList:PushClipRect(imgui.ImVec2(windowPos.x - borderSize, windowPos.y - borderSize), imgui.ImVec2(windowPos.x + mapData.childSize.x + borderSize, windowPos.y + mapData.childSize.y + borderSize), false)
-        fastmapIcons(drawList, scrollX, scrollY, windowPos, name)
-        fastmapCheckpoints(drawList, scrollX, scrollY, windowPos, name)
-        fastmapVehicles(drawList, scrollX, scrollY, windowPos, name)
-        fastmapPlayers(drawList, scrollX, scrollY, windowPos, name)
+        -- Overlay stack, bottom to top. CRadar::DrawBlips fixes part of this
+        -- order and the rest is ours:
+        --   compass    - the game draws its (N) blip before every trace
+        --   vehicles   - background clutter, and the layer least worth reading
+        --   icons      - the sprite pass, itself ordered by DisplayThisBlip
+        --                priority (locations, other, contacts, then waypoint)
+        --   players    - above the icons: a player moves and a shop does not
+        --   mainPlayer - you, over everyone else
+        --   coordBlips - server checkpoints, and
+        --   checkpoints  the CCheckpoints array, both on top so the thing you
+        --                are navigating to is never buried. The game draws
+        --                these FIRST (DrawBlips runs isSprite = false before
+        --                isSprite = true); this is a deliberate inversion.
         fastmapCompass(drawList, scrollX, scrollY, windowPos, name)
+        fastmapVehicles(drawList, scrollX, scrollY, windowPos, name)
+        fastmapIcons(drawList, scrollX, scrollY, windowPos, name)
+        fastmapPlayers(drawList, scrollX, scrollY, windowPos, name)
         fastmapMainPlayer(drawList, mapX, mapY, scrollX, scrollY, windowPos, name)
+        fastmapCoordBlips(drawList, scrollX, scrollY, windowPos, name)
+        fastmapCheckpoints(drawList, scrollX, scrollY, windowPos, name)
+        -- Radar chrome last. The game draws it under the blips instead, but it
+        -- can afford to: its altimeter sits outside the radar where nothing
+        -- overlaps. Ours is inside the map, so it has to be on top to stay
+        -- readable.
+        fastmapFlightControls(drawList, windowPos, name)
         drawList:PopClipRect()
 
         if name == "MiniMap" then

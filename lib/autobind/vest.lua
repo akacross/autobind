@@ -1,12 +1,12 @@
 --[[
-    autobind.vest — bodyguard/vest send-and-accept core split out of
+    autobind.vest - bodyguard/vest send-and-accept core split out of
     autobind.lua. Loaded with require() into the same Lua state.
 
     De-globalized: all functions are module-local, the four entry-facing
     ones exported on M (features' loops call checkAndSendVest/
     checkAndAcceptVest, chat/menus/commands call setDonorGuardTime, the
     entry calls resetAccepterAndBodyguard). Shared state (bodyguard,
-    accepter, AutoVest config, timers) still lives in autobind.lua —
+    accepter, AutoVest config, timers) still lives in autobind.lua -
     resetAccepterAndBodyguard deliberately REASSIGNS those entry globals;
     that is its job until the entry itself is ever converted.
 ]]

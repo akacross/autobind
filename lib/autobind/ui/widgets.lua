@@ -1,5 +1,5 @@
 --[[
-    autobind.ui.widgets — reusable imgui widget helpers split out of
+    autobind.ui.widgets - reusable imgui widget helpers split out of
     autobind.lua. Loaded with require() into the same Lua state.
     De-globalized: getImGuiFontIcon/createFontMenuElement are module-local,
     exported on M. ui.style top-requires this module for its load-time

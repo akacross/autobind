@@ -1,5 +1,5 @@
 --[[
-    autobind.lockers — Black Market / Faction Locker subsystem split out of
+    autobind.lockers - Black Market / Faction Locker subsystem split out of
     autobind.lua. Loaded with require() into the same Lua state.
 
     De-globalized: every function here is module-local; consumers reach the
@@ -7,7 +7,7 @@
     renderLockers; keybinds: handleLocker; features/chat:
     createFarmerDialog, resetLockerProcessing). Shared state (`lockers`
     runtime table, Lockers config, maxLockerKits, currentLockerType) still
-    lives in autobind.lua as globals and is read at call time — never bind
+    lives in autobind.lua as globals and is read at call time - never bind
     this module to a local named `lockers` (shadowing hazard).
     Note: updateLockersPrices currently has no callers (dead, preserved).
 ]]
@@ -17,7 +17,7 @@ local M = { _VERSION = '0.4.0' }
 local scaleM = require('autobind.ui.scale') -- leaf module: safe to top-require regardless of entry load order
 
 -- autobind.features loads after this module in the entry sequence, so it
--- can't be top-required here; resolved on first use (a cache hit — every
+-- can't be top-required here; resolved on first use (a cache hit - every
 -- caller runs long after all modules are loaded)
 local featuresM
 local function features()
@@ -26,7 +26,7 @@ local function features()
 end
 
 -- ui/widgets + ui/style also load after this module; likewise keybinds
--- top-requires THIS module (so we must not top-require it back — Lua 5.1
+-- top-requires THIS module (so we must not top-require it back - Lua 5.1
 -- has no require cycle detection). All bound on first render, a cache hit.
 local getImGuiFontIcon, imguiRGBA, keyEditor
 local function bindUiLibs()
@@ -324,7 +324,7 @@ local function handleLocker(kitNumber, name, label)
 end
 
 -- Word-group title matching: every group must contribute at least one plain
--- substring hit. Replaces the old Lua-pattern cfg strings — "[LSPD|FBI|ARES]"
+-- substring hit. Replaces the old Lua-pattern cfg strings - "[LSPD|FBI|ARES]"
 -- was a single-CHARACTER class, which matched real titles by coincidence but
 -- also false-positived (e.g. "FBI Warrant" has 'I'+' '+'W') and could
 -- auto-respond to an unrelated dialog mid-processing.
@@ -385,9 +385,9 @@ scaleM.onRebuild(rebuildLockerSizes)
 local tabSizeScratch, weaponChildSize
 
 -- Display metadata for the lockers we know about (tab order, icon, hint). Any
--- other locker present in the runtime `lockers` table still gets a tab — a
--- default icon, sorted after the known ones — so future lockers are automatic.
--- `wip` tabs have no runtime `lockers` data yet — they still appear (mocked up)
+-- other locker present in the runtime `lockers` table still gets a tab - a
+-- default icon, sorted after the known ones - so future lockers are automatic.
+-- `wip` tabs have no runtime `lockers` data yet - they still appear (mocked up)
 -- so the layout for planned lockers can be designed ahead of the data.
 local LOCKER_TAB_META = {
     BlackMarket   = {order = 1, icon = "STORE",       hint = "Buy weapons, ammo and armor."},
@@ -396,7 +396,7 @@ local LOCKER_TAB_META = {
 }
 local DEFAULT_LOCKER_ICON = "SHOPPING_CART"
 
--- Ordered tab list, rebuilt only when the number of lockers changes — so adding
+-- Ordered tab list, rebuilt only when the number of lockers changes - so adding
 -- a locker to the config makes a new tab appear on its own, at no per-frame cost.
 -- Known `wip` metas are appended even without runtime data (mock-up tabs).
 local tabList, tabListCount
@@ -598,7 +598,7 @@ local function renderWeaponGrid(items, tbl, exclusiveGroups, maxSelections, comb
 end
 
 -- Per-item price breakdown for the Kit Total tooltip. Built lazily (only while
--- hovered) and kept plain — no {colour} tokens — so it renders as clean
+-- hovered) and kept plain - no {colour} tokens - so it renders as clean
 -- multi-line text through CustomTooltip's fast path.
 local function kitBreakdown(kit, items, totalPrice)
     local lines = {}

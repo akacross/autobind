@@ -2,10 +2,10 @@
 
 A MoonLoader script for SA-MP (Horizon Roleplay) that automates the tedious
 parts of faction and family life: vest offers, wanted-list tracking, locker
-kits, capture timing, and dozens of quality-of-life commands — with a full
+kits, capture timing, and dozens of quality-of-life commands - with a full
 mimgui settings UI and a draggable fast map.
 
-**Version:** 1.8.32b23 · **Author:** akacross · **Server:** Horizon Roleplay
+**Version:** 1.8.32b23 - **Author:** akacross - **Server:** Horizon Roleplay
 (HZRP); Lawless Roleplay handler slot exists but is currently empty.
 
 ## Layout
@@ -51,20 +51,20 @@ script reloads itself.
 
 ## Quick start
 
-- `/ab` (or `/autobind`) — open the settings window
-- `/ab help` then `/ab help desc` — built-in command help
-- `/ab cmds desc` — dialog listing every client command with descriptions
-- `/ab changelog` — recent changes for your update branch, in-game
-- `/ab errors` — this session's error stats (see Error reporting below)
+- `/ab` (or `/autobind`) - open the settings window
+- `/ab help` then `/ab help desc` - built-in command help
+- `/ab cmds desc` - dialog listing every client command with descriptions
+- `/ab changelog` - recent changes for your update branch, in-game
+- `/ab errors` - this session's error stats (see Error reporting below)
 - See [docs/COMMANDS.md](docs/COMMANDS.md) for the full reference.
 
 ## Documentation
 
-- [docs/FEATURES.md](docs/FEATURES.md) — every feature, how it behaves and where it's configured
-- [docs/COMMANDS.md](docs/COMMANDS.md) — all chat commands, aliases, and keybinds
-- [docs/CONFIG.md](docs/CONFIG.md) — config files and settings groups
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — module design, load order, conventions
-- [docs/API.md](docs/API.md) — per-module function reference
+- [docs/FEATURES.md](docs/FEATURES.md) - every feature, how it behaves and where it's configured
+- [docs/COMMANDS.md](docs/COMMANDS.md) - all chat commands, aliases, and keybinds
+- [docs/CONFIG.md](docs/CONFIG.md) - config files and settings groups
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) - module design, load order, conventions
+- [docs/API.md](docs/API.md) - per-module function reference
 
 ## Error reporting
 
@@ -82,6 +82,19 @@ from a background thread, and never includes your nickname unless
 The working copy lives in the game's `moonloader/` folder (a git repo);
 this folder is the distributable snapshot. After testing changes in-game,
 run `./sync.sh` here to refresh this copy. Deployment rule: `autobind.lua`
-and `lib/autobind/` must be pushed to the GitLab branch **together** — the
+and `lib/autobind/` must be pushed to the GitLab branch **together** - the
 dependency bootstrap 404s (and can poison installs) if the entry references
 module files the branch doesn't serve yet.
+
+## License
+
+autobind is free software, licensed under the **GNU General Public License
+v3.0** - see [LICENSE](LICENSE). You may use, study, share and modify it; if
+you distribute a modified version, it has to stay under the GPL and ship its
+source, so forks remain open and credited.
+
+The GPL covers autobind's own code (`autobind.lua`, `lib/autobind/`,
+`lib/akacross/`). Third-party components shipped or required alongside it
+(mimgui, inicfg, lanes, carbJsonConfig, and the user-installed
+RakLua/SF.lua/sampapi) remain under their own terms and are not relicensed
+here.

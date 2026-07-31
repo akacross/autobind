@@ -1,5 +1,5 @@
 --[[
-    autobind.core — shared context and the config load/save/reset layer.
+    autobind.core - shared context and the config load/save/reset layer.
     Loaded with require() into the same Lua state as the main script.
 
     The entry script owns Paths/Files/Urls (its dependency bootstrap needs
@@ -8,13 +8,13 @@
 
     De-globalized: every function is module-local and exported on M (the
     entry uses core.*, commands/menus keep the core table their init
-    receives). This module owns the update-check state —
+    receives). This module owns the update-check state -
     updateStatus/currentContent are module-local, read through
     M.getUpdateStatus()/M.getCurrentContent() (they are REASSIGNED here,
     so consumers must not hold a stale binding).
 ]]
 
-local M = { _VERSION = '0.3.0' }
+local M = { _VERSION = '0.3.1' }
 
 -- entry-script context, injected once via M.setup
 local Paths, Files, Urls
@@ -41,7 +41,7 @@ function M.setup(ctx)
 end
 
 -- update-check state (module-owned; co-moved from the entry's init block).
--- Reassigned by applyUpdateStatus/failedUpdateStatus below — read it
+-- Reassigned by applyUpdateStatus/failedUpdateStatus below - read it
 -- through the M.get* accessors, never a cached binding.
 local updateStatus = "up_to_date"
 local currentContent = {
@@ -106,6 +106,7 @@ local function loadAllConfigs()
     cjc.load(Files.charges, Charges)
     cjc.load(Files.fastmap, FastMap)
     cjc.load(Files.keybinds, Keybinds)
+    cjc.load(Files.camera, Camera)
 end
 
 local function saveAllConfigs()
@@ -123,6 +124,7 @@ local function saveAllConfigs()
     Charges()
     FastMap()
     Keybinds()
+    Camera()
 end
 
 local function resetAllConfigs()
@@ -140,6 +142,7 @@ local function resetAllConfigs()
     Charges("reset")
     FastMap("reset")
     Keybinds("reset")
+    Camera("reset")
 end
 
 local function downloadFilesFromURL(urls, progress, callback)
@@ -289,7 +292,7 @@ end
 -- Channel-aware update check. The main/beta choice is made HERE, from both
 -- release manifests: beta is used only when the user opted in
 -- (Settings.fetchBeta) AND beta actually advertises something newer than
--- main — so beta users automatically come back to main once main catches
+-- main - so beta users automatically come back to main once main catches
 -- up, and a stale branch file can never strand anyone. On a transient
 -- fetch failure the current channel is kept (no switching on guesses).
 -- alpha/dev users are power users: their own manifest only, never switched.
@@ -358,13 +361,13 @@ local function updateCheck(callback)
     end
 end
 
--- Staged, validated, all-or-nothing update of the WHOLE release set — the
+-- Staged, validated, all-or-nothing update of the WHOLE release set - the
 -- entry plus every module/lib file the release ships. The file list comes
 -- from the release manifest (update.json `files`, lib-relative paths) so a
 -- new version can add files this entry doesn't know about; without it the
 -- entry's own module+akacross set (ctx.updateFiles) is used. Everything
 -- downloads to staging (.new), everything validates BEFORE anything
--- installs, and the entry swap happens LAST as the commit point — a failed
+-- installs, and the entry swap happens LAST as the commit point - a failed
 -- or 404-poisoned download leaves the current install untouched, and a new
 -- entry can never land next to stale modules.
 local function updateScript()
@@ -424,7 +427,7 @@ local function updateScript()
                 if not okFile then
                     discardStaging()
                     logToFile(string.format("Update aborted: %s failed validation (%s)", entry.target, tostring(why)), "error")
-                    formattedAddChatMessage("Update failed validation — nothing was changed. Please try again later.")
+                    formattedAddChatMessage("Update failed validation - nothing was changed. Please try again later.")
                     Settings.updateInProgress[0] = false
                     return
                 end
@@ -444,7 +447,7 @@ local function updateScript()
                     -- that failed, stop before the entry swap so the running
                     -- version stays the installed one, and log the point
                     discardStaging()
-                    logToFile(string.format("Update aborted mid-install: could not install %s — entry NOT swapped, rerun the update", entry.target), "error")
+                    logToFile(string.format("Update aborted mid-install: could not install %s - entry NOT swapped, rerun the update", entry.target), "error")
                     formattedAddChatMessage("Update could not be installed completely! Please run the update again.")
                     Settings.updateInProgress[0] = false
                     return

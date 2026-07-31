@@ -1,11 +1,17 @@
 {
-    "version": "1.8.32b46",
+    "version": "1.8.32b47",
     "lastversion": "1.8.32b23",
     "updatedBy": "akacross",
-    "date": "07/29/26",
-    "time": "16:40",
+    "date": "07/30/26",
+    "time": "23:03",
     "commitURL": "https://gitlab.com/akacross/autobind/-/commits/beta/",
     "files": [
+        "akacross/colors.lua",
+        "akacross/cursor.lua",
+        "akacross/downloads.lua",
+        "akacross/functions.lua",
+        "akacross/imgui_funcs.lua",
+        "autobind/camera.lua",
         "autobind/capture.lua",
         "autobind/chat.lua",
         "autobind/commands.lua",
@@ -23,10 +29,6 @@
         "autobind/utils.lua",
         "autobind/vest.lua",
         "autobind/wanted.lua",
-        "akacross/colors.lua",
-        "akacross/downloads.lua",
-        "akacross/functions.lua",
-        "akacross/imgui_funcs.lua",
         "notifications.lua"
     ]
 }

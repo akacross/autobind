@@ -1,5 +1,5 @@
 --[[
-    autobind.ui.style — imgui theme/window-chrome helpers split out of
+    autobind.ui.style - imgui theme/window-chrome helpers split out of
     autobind.lua. Loaded with require() into the same Lua state.
     De-globalized: imguiRGBA/pivotTypes and all helpers are module-local,
     exported on M (both tables are populated in place and never reassigned,
@@ -7,7 +7,7 @@
     window color arrays, sideMenuButtons) still live in autobind.lua.
 ]]
 
-local M = { _VERSION = '0.2.0' }
+local M = { _VERSION = '0.2.1' }
 
 local imgui = require('mimgui')
 local imgui_funcs = require('akacross.imgui_funcs') -- render path: avoid per-call global lookups
@@ -174,16 +174,11 @@ local function undoColor(colorVec, defaultColorVec, label, useAlpha)
     end
 end
 
-local function needCursor()
-    local needCursor = false
-    for key, state in pairs(menuData.states) do
-        if state[0] and menu[key].allowCursor and menu[key].allowCursor[0] then
-            needCursor = true
-            break
-        end
-    end
-    return needCursor
-end
+-- needCursor() used to live here: it answered "does any open window want the
+-- cursor" for the entry's hand-rolled HideCursor math. akacross.cursor now owns
+-- that decision (and factors in the game-state guards this never did), so the
+-- predicate is gone rather than left around to drift. Ask cursorM.count(...)
+-- or cursorM.cursorWanted() instead.
 
 local function comparePivots(pivot1, pivot2)
     return pivot1.x == pivot2.x and pivot1.y == pivot2.y
@@ -264,7 +259,6 @@ M.pivotTypes = pivotTypes
 M.apply_custom_style = apply_custom_style
 M.editColor = editColor
 M.undoColor = undoColor
-M.needCursor = needCursor
 M.comparePivots = comparePivots
 M.findPivotIndex = findPivotIndex
 M.setupWindowDraggingAndSize = setupWindowDraggingAndSize

@@ -1,5 +1,5 @@
 --[[
-    autobind.keybinds — keybind dispatch and editor UI split out of autobind.lua.
+    autobind.keybinds - keybind dispatch and editor UI split out of autobind.lua.
     Loaded with require() into the same Lua state as the main script.
 
     Owns the keyFunctions dispatch table (file-local: the per-bind actions,
@@ -14,7 +14,7 @@
     still lives in autobind.lua.
 
     lockersM: the lockers module is required here (loads it slightly before
-    the entry's own require — safe: lockers has no eager global reads at
+    the entry's own require - safe: lockers has no eager global reads at
     load; entry still calls its .init(core) afterwards). Named lockersM
     because `lockers` is the entry's runtime state table.
 ]]
@@ -30,7 +30,7 @@ local scaleM = require('autobind.ui.scale') -- leaf module: safe to top-require 
 local getImGuiFontIcon
 
 -- autobind.vest also loads after this module; the Accept/Offer keyFunctions
--- resolve it on first press (a cache hit — binds fire long after load)
+-- resolve it on first press (a cache hit - binds fire long after load)
 local vestM
 local function vest()
     vestM = vestM or require('autobind.vest')
@@ -114,7 +114,7 @@ local keyFunctions = {
         ::skipRequestBackup::
     end,
     Reconnect = function()
-        reconnectToServer()
+        reconnectToServer("manual")
     end,
     UsePot = function()
         if checkTimer(timers.Heal) then
@@ -250,7 +250,7 @@ end
 
 -- createKeybinds runs every frame (interval 0). Rebuilding + sorting the
 -- bind list per frame was the script's largest per-frame allocation, so the
--- sorted list is cached and refreshed at most once a second — bind edits in
+-- sorted list is cached and refreshed at most once a second - bind edits in
 -- the editor show up within that window.
 local keybindCache = nil
 local keybindCacheTime = -1
@@ -373,7 +373,7 @@ rebuildKeybindCardSizes()
 scaleM.onRebuild(rebuildKeybindCardSizes)
 
 -- Bind the ImVec4 palette + build the per-element colour sets once (base,
--- hover, active, text) — passed straight to imgui_funcs.CustomButton.
+-- hover, active, text) - passed straight to imgui_funcs.CustomButton.
 local function ensureKeybindColors()
     if kbCol then return end
     imguiRGBA = imguiRGBA or require('autobind.ui.style').imguiRGBA
@@ -499,14 +499,14 @@ end
 -- Modern keybind editor card. opts = { width = <px>, horizontal = <bool> }.
 --  * vertical (default): enable pill + name header, then KB_MAX_KEYS stacked
 --    slots (filled keys, then faint ghost slots). Used in the Keybinds window.
---  * horizontal: name row over a single strip of slots — fills wide space, used
+--  * horizontal: name row over a single strip of slots - fills wide space, used
 --    for the kit keybind in the lockers menu.
 -- Same widget in both places, per the shared-editor design.
 local function keyEditor(title, index, description, opts)
     opts = opts or {}
     local horizontal = opts.horizontal
     -- ui/widgets loads after this module in the entry sequence; bound on
-    -- first render (a cache hit — this only runs long after load)
+    -- first render (a cache hit - this only runs long after load)
     getImGuiFontIcon = getImGuiFontIcon or require('autobind.ui.widgets').getImGuiFontIcon
     ensureKeybindColors()
 
@@ -597,7 +597,7 @@ local function renderKeybinds()
     -- runs into the window edge however wide the UI is scaled.
     local cardW = (imgui.GetContentRegionAvail().x - rightPad - gapX * (cols - 1)) / cols
     -- Every card shows all 3 slots (ghosts fill the empties), so the whole grid
-    -- is a uniform height — one measurement drives every row.
+    -- is a uniform height - one measurement drives every row.
     local rowH = keyEditorHeight(false)
 
     local i = 1

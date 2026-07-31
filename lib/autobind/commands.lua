@@ -1,21 +1,21 @@
 --[[
-    autobind.commands — chat-command definitions and registrars split out of
+    autobind.commands - chat-command definitions and registrars split out of
     autobind.lua. Loaded with require() into the same Lua state.
 
     De-globalized: clientCommands and the registrars are module-local and
-    exported on M — the settings UI (ui/menus) binds M.clientCommands for
+    exported on M - the settings UI (ui/menus) binds M.clientCommands for
     its "/<cmd>" labels and the entry uses commandsM.* (registrars,
     onScriptTerminate unregister loop). autobindCommands stays
     module-private (only the registrar uses it). Entry-script locals used
     by the /version command are injected via M.init(core).
 ]]
 
-local M = { _VERSION = '0.3.0' }
+local M = { _VERSION = '0.4.0' }
 
 local wantedM = require('autobind.wanted') -- cached (entry loads it earlier); formatWantedString
 
 -- autobind.vest loads after this module in the entry sequence, so it can't
--- be top-required here; resolved on first use (a cache hit — command
+-- be top-required here; resolved on first use (a cache hit - command
 -- callbacks run long after all modules are loaded)
 local vestM
 local function vest()
@@ -23,8 +23,15 @@ local function vest()
     return vestM
 end
 
+-- autobind.camera also loads after this module; same lazy resolve.
+local cameraM
+local function camera()
+    cameraM = cameraM or require('autobind.camera')
+    return cameraM
+end
+
 -- autobind.features loads after this module in the entry sequence, so it
--- can't be top-required here; resolved on first use (a cache hit — every
+-- can't be top-required here; resolved on first use (a cache hit - every
 -- caller runs long after all modules are loaded)
 local featuresM
 local function features()
@@ -193,8 +200,45 @@ local clientCommands = {
             timers.Vest.timer = vest().setDonorGuardTime(AutoVest.donor[0])
         end
     },
+    camlock = {
+        cmd = "camlock",
+        desc = "Locks the camera view and blocks the Change Camera key",
+        id = 35,
+        func = function(cmd)
+            local locked = camera().setLocked(not Camera.locked[0])
+            formattedAddChatMessage(("Camera %s. (vehicle: %s, on foot: %s)"):format(
+                locked and "locked" or "unlocked",
+                camera().CAR_VIEWS[Camera.car[0]] or Camera.car[0],
+                camera().PED_VIEWS[Camera.ped[0]] or Camera.ped[0]
+            ), locked and clr_GREEN or clr_YELLOW)
+        end
+    },
+    cam = {
+        cmd = "cam",
+        desc = "Sets the vehicle camera view (0=bumper 1=near 2=mid 3=far 5=cinematic)",
+        id = 36,
+        func = function(cmd, params)
+            if not camera().setCarView(tonumber(params)) then
+                formattedAddChatMessage(("USAGE: /%s [0=bumper 1=near 2=mid 3=far 5=cinematic]"):format(cmd))
+                return
+            end
+            formattedAddChatMessage(("Vehicle camera set to %s."):format(camera().CAR_VIEWS[Camera.car[0]]), clr_GREEN)
+        end
+    },
+    camped = {
+        cmd = "camped",
+        desc = "Sets the on-foot camera view (1=near 2=mid 3=far)",
+        id = 37,
+        func = function(cmd, params)
+            if not camera().setPedView(tonumber(params)) then
+                formattedAddChatMessage(("USAGE: /%s [1=near 2=mid 3=far]"):format(cmd))
+                return
+            end
+            formattedAddChatMessage(("On-foot camera set to %s."):format(camera().PED_VIEWS[Camera.ped[0]]), clr_GREEN)
+        end
+    },
     vestall = {
-        cmd = "vestall", 
+        cmd = "vestall",
         desc = "Allows you to offer vests to all players, bypasses any skin/color restrictions",
         id = 11,
         func = function(cmd)
@@ -378,10 +422,28 @@ local clientCommands = {
     },
     reconnect = {
         cmd = "recon",
-        desc = "Reconnects you to the server",
+        desc = "Reconnects you to the server (/recon stop to cancel)",
         id = 18,
-        func = function(cmd)
-            reconnectToServer()
+        func = function(cmd, params)
+            local arg = (params or ""):lower():trim()
+            if arg == "stop" or arg == "cancel" or arg == "off" then
+                if not cancelReconnect() then
+                    formattedAddChatMessage("No reconnect is pending.")
+                end
+                return
+            end
+
+            if arg == "status" then
+                local status = reconnectStatus()
+                if status.active then
+                    formattedAddChatMessage(("Reconnecting: %s (attempt %d, gamestate: %s)"):format(status.label, status.attempt, status.gamestate))
+                else
+                    formattedAddChatMessage(("Not reconnecting (gamestate: %s)"):format(status.gamestate))
+                end
+                return
+            end
+
+            reconnectToServer("manual")
         end
     },
     autoreconnect = {
@@ -811,7 +873,8 @@ local autobindCommands = {
                 {cmd = "loadall", desc = "Loads all configs"},
                 {cmd = "errors", desc = "Shows error stats; 'toggle' switches remote reporting"},
                 {cmd = "changelog", desc = "Shows recent changes for your update branch"},
-                {cmd = "perf", desc = "Toggles the UI performance overlay (frame ms, allocations, per-window cost)"}
+                {cmd = "perf", desc = "Toggles the UI performance overlay (frame ms, allocations, per-window cost)"},
+                {cmd = "cursor", desc = "Shows cursor/input refcounts and which guard is suppressing the cursor"}
             }
             
             local dialogContent = ""
@@ -1069,6 +1132,59 @@ local autobindCommands = {
         end
         formattedAddChatMessage(string.format("UI performance monitor %s.", perfStats.enabled and "enabled" or "disabled"))
     end,
+    -- Cursor/input ownership diagnostics (akacross.cursor). "the cursor didn't
+    -- come up" is otherwise invisible: this names the refcounts, which guard is
+    -- firing, and which window is blocked by it.
+    ["cursor"] = function()
+        local snap = cursorM.snapshot()
+        formattedAddChatMessage(string.format(
+            "Cursor: %s (refcount %d) | input: %s (%d) | lock: %s (%d) | focused: %s",
+            snap.effective.cursor and "on" or "off", snap.counts.cursor,
+            snap.effective.input and "on" or "off", snap.counts.input,
+            snap.effective.lock and "on" or "off", snap.counts.lock,
+            tostring(snap.focused)
+        ))
+        formattedAddChatMessage(string.format(
+            "Pointer drawn by: %s | imgui input forwarding: %s",
+            snap.drawnBy, snap.inputHeld and "on" or "off"
+        ), clr_GREY)
+
+        local firing = {}
+        for name, fired in pairs(snap.guards) do
+            if fired then table.insert(firing, name) end
+        end
+        table.sort(firing)
+        formattedAddChatMessage(#firing > 0
+            and ("Guards firing: " .. table.concat(firing, ", "))
+            or "Guards firing: none", #firing > 0 and clr_YELLOW or clr_GREY)
+
+        local shown = 0
+        if snap.consumers then
+            for _, row in ipairs(snap.consumers) do
+                if row.requested then
+                    shown = shown + 1
+                    local blocked = ""
+                    if row.blockedBy and row.blockedInput then
+                        blocked = (" BLOCKED by %s"):format(row.blockedBy)
+                    elseif row.blockedBy then
+                        -- cursor-only guard: something else owns a pointer, but the
+                        -- window is still clickable
+                        blocked = (" cursor off (%s), input still live"):format(row.blockedBy)
+                    elseif row.blockedInput then
+                        blocked = (" input off (%s)"):format(row.blockedInput)
+                    end
+                    formattedAddChatMessage(string.format(
+                        "  %s: cursor=%s input=%s lock=%s%s",
+                        row.name, tostring(row.cursor), tostring(row.input), tostring(row.lock),
+                        blocked
+                    ), row.blockedBy and clr_REALRED or clr_GREY)
+                end
+            end
+        end
+        if shown == 0 then
+            formattedAddChatMessage("  no window is currently requesting a cursor.", clr_GREY)
+        end
+    end,
     ["errors"] = function(newParams, cmd, alias)
         local errors = require('autobind.errors')
         if newParams:match("^toggle$") then
@@ -1078,7 +1194,7 @@ local autobindCommands = {
         elseif newParams:match("^test$") then
             local ok, reason = errors.sendTest()
             formattedAddChatMessage(ok
-                and "Test event queued — check '/" .. alias .. " " .. cmd .. "' in a few seconds for the delivery result."
+                and "Test event queued - check '/" .. alias .. " " .. cmd .. "' in a few seconds for the delivery result."
                 or "Cannot send test: " .. reason)
         elseif #newParams < 1 then
             local stats = errors.getStats()

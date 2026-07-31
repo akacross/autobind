@@ -1,9 +1,9 @@
 --[[
-    autobind.features — feature loops and dialog/event glue split out of
+    autobind.features - feature loops and dialog/event glue split out of
     autobind.lua: autofind, sprunk spam, AFK check, dialog responses, the
     functionsToRun schedule + listenToFunctions, vehicle-storage dialog, and
     the sampev onSendCommand/onTogglePlayerSpectating/onCreate3DText
-    handlers (single slot each — this module owns them; do not redefine).
+    handlers (single slot each - this module owns them; do not redefine).
 
     Self-sufficient at load time: gkeys is required directly (same cached
     instance the dependency loop later injects as _G.gkeys).
@@ -17,13 +17,14 @@
 
 local sampev = require('samp.events')
 local gkeys = require('game.keys')
-local lockersM = require('autobind.lockers') -- cached (entry loads it earlier); NOT `lockers` — that's the entry's state table
+local lockersM = require('autobind.lockers') -- cached (entry loads it earlier); NOT `lockers` - that's the entry's state table
 local captureM = require('autobind.capture') -- cached (entry loads it earlier); loop bodies for functionsToRun
 local wantedM = require('autobind.wanted') -- cached (entry loads it earlier); createWantedCommand loop body
 local vestM = require('autobind.vest') -- cached (entry loads it earlier); vest send/accept loop bodies
 local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); createKeybinds loop body
+local cameraM = require('autobind.camera') -- cached (entry loads it earlier); StickyCamera loop body
 
-local M = { _VERSION = '0.2.1' }
+local M = { _VERSION = '0.2.2' }
 
 local dialogIds = {
     abCommand = {
@@ -525,6 +526,22 @@ local functionsToRun = {
         lastRun = 0,
         enabled = true,
         serverOnly = true,
+        didFirstRun = false
+    },
+    {
+        id = 15,
+        name = "StickyCamera",
+        -- interval 0 = every tick, on purpose: CamControl re-derives the camera
+        -- mode from the zoom fields every frame, so re-asserting has to keep
+        -- pace with it (that is also what undoes a server script or cutscene
+        -- changing the view). The body is two int reads when nothing drifted.
+        func = function()
+            cameraM.enforce()
+        end,
+        interval = 0,
+        lastRun = 0,
+        enabled = true,
+        serverOnly = false,
         didFirstRun = false
     }
 }

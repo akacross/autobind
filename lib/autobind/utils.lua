@@ -1,5 +1,5 @@
 --[[
-    autobind.utils — pure helpers split out of autobind.lua.
+    autobind.utils - pure helpers split out of autobind.lua.
     Loaded with require() into the same Lua state as the main script.
 
     Transitional layout: functions are still defined as globals so every
@@ -11,9 +11,9 @@
 local M = { _VERSION = '0.2.1' }
 
 -- SA-MP player pool is [0, MAX_PLAYERS). Feeding a native player-lookup
--- (sampGetPlayerColor, sampGetPlayerNickname, ...) an out-of-range id —
+-- (sampGetPlayerColor, sampGetPlayerNickname, ...) an out-of-range id -
 -- most often -1, which sampGetPlayerIdByNickname returns for an
--- unstreamed player and which is TRUTHY in Lua — makes SF.lua index the
+-- unstreamed player and which is TRUTHY in Lua - makes SF.lua index the
 -- pool at [-1], read a garbage pointer, and __thiscall it: the HQ/dispatch
 -- null-pointer client crash (see docs/CRASH_ANALYSIS.md). These helpers
 -- are the single validated chokepoint. The `id >= 0` test MUST run before

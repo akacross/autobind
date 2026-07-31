@@ -2,7 +2,7 @@
 
 All settings persist as JSON under `moonloader/config/autobind/`, managed by
 `carbJsonConfig` (`cjc`): each config table is loaded with `cjc.load(file,
-Table)`, which also makes the table callable — `Table()` saves it,
+Table)`, which also makes the table callable - `Table()` saves it,
 `Table("reset")` restores defaults. `Default*` snapshots are taken with
 `deepCopyCdata` before the first load. `/ab saveall` and `/ab loadall` are
 the manual hooks; configs also save on script terminate.
@@ -17,7 +17,7 @@ the manual hooks; configs also save on script terminate.
 | `autovest.json` | `AutoVest` | Guard/accept feature toggles, Diamond Donator mode, allow-everyone, skin & name allowlists + auto-fetch URLs |
 | `elements.json` | `Elements` | Per-HUD-element enable, position, alignment, font (name/size/flags), text & value colors |
 | `currentplayerinfo.json` | `CurrentPlayerInfo` | Cached identity: name, ID, server name/IP/port, welcome-message state |
-| `windows.json` | `Windows` | Theme colors (main palette used by `apply_custom_style`) |
+| `windows.json` | `Windows` | Theme colors (main palette used by `apply_custom_style`), per-window screen positions, and per-window open/closed state (a window left open reopens next launch; `Confirm` is deliberately excluded) |
 | `lockers.json` | `Lockers` | Per-locker (BlackMarket / FactionLocker): `maxKits`, kit item lists (`Kit1..N`), locations |
 | `vehiclestorage.json` | `VehicleStorage` | Feature enable, menu behaviour, per-character vehicle cache (slot, name, status, location) |
 | `timeandweather.json` | `TimeAndWeather` | Local time/weather overrides + server echoes, sun toggle |
@@ -25,6 +25,7 @@ the manual hooks; configs also save on script terminate.
 | `charges.json` | `Charges` | Charge list definitions for the charges menu |
 | `fastmap.json` | `FastMap` | Enable, HD map, fixed north vs rotation, waypoint behaviour, per-icon-type scales |
 | `keybinds.json` | `Keybinds` | Every bind: toggle, key list (up to 3 VKs), per-key type (`KeyDown` hold / `KeyPressed` tap) |
+| `camera.json` | `Camera` | Sticky camera: `locked` (blocks the Change Camera key), plus the pinned vehicle (`car`) and on-foot (`ped`) views |
 
 ## Other persisted/downloaded data
 
@@ -33,10 +34,10 @@ the manual hooks; configs also save on script terminate.
 | `moonloader/config/autobind/branch.txt` | Update channel: `main`, `beta`, `alpha`, or `dev`. For main/beta this is MANAGED by the update check: beta is chosen only while `fetchBeta` is on AND beta is ahead of main, otherwise main (auto-switches back). `alpha`/`dev` are manual power-user channels and never auto-switched. |
 | `moonloader/config/autobind/errors.json` | Error reporting (plain JSON, not cjc): `enabled`, `dsn` (Sentry-compatible; reporting is off until set), `includeNickname` (default false), `maxPerSession`, `lastCrashHash` (internal marker for the moonloader.log crash scan) |
 | `moonloader/config/autobind/errors_pending.json` | Error reports that couldn't be sent (offline / hard crash); retried on next script start |
-| `moonloader/config/autobind/depsync.json` | Version-pin sync memory: `{ "<lib file>": "<last pin attempted>" }`. Written on a pin-sync install success or a validation failure, cleared once the pin is satisfied — prevents download/reload loops when the repo still serves an older lib. Safe to delete (worst case: one extra redownload attempt). See docs/STARTUP.md. |
+| `moonloader/config/autobind/depsync.json` | Version-pin sync memory: `{ "<lib file>": "<last pin attempted>" }`. Written on a pin-sync install success or a validation failure, cleared once the pin is satisfied - prevents download/reload loops when the repo still serves an older lib. Safe to delete (worst case: one extra redownload attempt). See docs/STARTUP.md. |
 | `moonloader/logs/autobind/errors-YYYY-MM-DD.log` | Local error log: every captured error with full traceback, written whether or not remote reporting is on |
 | `changelog.json` (on the update branch, not local) | Source for `/ab changelog`: `{ entries = [{version, date, changes[]}] }`, newest first, branch-agnostic (the dialog titles itself with the local branch) |
-| `moonloader/resource/autobind/` | Downloaded map/skin textures. DDS preferred (`sa_map.dds`, `sa_map_hd.dds`, `sa_skins.dds` — near-zero decode cost), PNG fallback (`sa_map.png`, `sa_map_hd.png`, `sa_skins.png`); `sa_map_icons.png` stays PNG |
+| `moonloader/resource/autobind/` | Downloaded map/skin textures. DDS preferred (`sa_map.dds`, `sa_map_hd.dds`, `sa_skins.dds` - near-zero decode cost), PNG fallback (`sa_map.png`, `sa_map_hd.png`, `sa_skins.png`); `sa_map_icons.png` stays PNG |
 | `moonloader/resource/fonts/` | Font Awesome + Samsung Sans fonts |
 | `moonloader/logs/autobind/` | Date-suffixed log files (`logToFile`) |
 | GitLab `update.json` | Version manifest for the updater (`version`, `lastversion`, changelog fields) |

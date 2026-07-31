@@ -1,22 +1,22 @@
 --[[
-    autobind.chat — server-message dispatch split out of autobind.lua.
+    autobind.chat - server-message dispatch split out of autobind.lua.
     Loaded with require() into the same Lua state as the main script.
 
     Owns the per-server pattern/action tables (messageHandlersHRP/LRP), the
     setMessageHandlers selector, and the sampev.onServerMessage handler.
-    samp.events allows ONE handler per event per Lua state — this module is
+    samp.events allows ONE handler per event per Lua state - this module is
     now the single owner of onServerMessage; the entry must not define it.
     sampev is required directly here (same cached instance the dependency
     loop later injects as the _G.sampev global).
 
     Self-sufficient at load time: this module owns clrRGBA (built below from
-    the colors lib) and requires its libs directly — the same cached
+    the colors lib) and requires its libs directly - the same cached
     instances the dependency loop later injects as globals.
 ]]
 
 local sampev = require('samp.events')
 local colors = require('akacross.colors')
-local lockersM = require('autobind.lockers') -- cached (entry loads it earlier); NOT `lockers` — that's the entry's state table
+local lockersM = require('autobind.lockers') -- cached (entry loads it earlier); NOT `lockers` - that's the entry's state table
 local featuresM = require('autobind.features') -- cached (entry loads it earlier); dialogIds + markDialogForResponse
 local captureM = require('autobind.capture') -- cached (entry loads it earlier); handleCapture
 local wantedM = require('autobind.wanted') -- cached (entry loads it earlier); wanted-list updates from message handlers
@@ -30,7 +30,7 @@ local shortName
 
 -- Faction APB dispatch state: the "reporter" of a charge/arrest, set by one
 -- HQ handler and consumed by the next. Module-owned (the entry used to
--- declare these as globals purely to init them nil — no longer needed).
+-- declare these as globals purely to init them nil - no longer needed).
 local factionChargeReporter, factionArrestReporter
 
 function M.init(core)
@@ -162,7 +162,7 @@ local messageHandlersHRP = {
     {
         name = "MOTD",
         -- NOTE: factions.names is a string-keyed map, so table.concat over it
-        -- always yields "" (concat only reads the array part) — the old
+        -- always yields "" (concat only reads the array part) - the old
         -- dynamic concat contributed nothing. Written as the equivalent
         -- literal so this table has no load-time dependency on entry state.
         -- ([...] is a character CLASS in Lua patterns, not alternation; if
@@ -889,7 +889,7 @@ local messageHandlersHRP = {
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(nickname, location)
             local cleanLocation = location:match("^%s*(.-)%s*$") or ""
-            -- resolvePlayerId → nil when the requester isn't streamed (the
+            -- resolvePlayerId -> nil when the requester isn't streamed (the
             -- HQ-dispatch case); safeGetPlayerColor never touches a bad id
             local playerId = resolvePlayerId(nickname:gsub("%s+", "_"))
             local playerColor = safeGetPlayerColor(playerId)
@@ -1267,7 +1267,7 @@ local messageHandlersHRP = {
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(suspect, crime)
             -- nil (not -1) for unstreamed APB subjects: the id is stored as
-            -- entry.id and later read by sampGetPlayerColor in wanted.lua —
+            -- entry.id and later read by sampGetPlayerColor in wanted.lua -
             -- feeding -1 there is report 3's crash. -1 kept only for display.
             local suspectId = resolvePlayerId(suspect:gsub(" ", "_"))
             wantedM.updateWantedList("charged", "add", suspect, suspectId, 1)
