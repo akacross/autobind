@@ -1,16 +1,11 @@
 script_name("autobind")
-script_version("1.8.32b45")
+script_version("1.8.32b46")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
--- SAMP-API layer. Two ways to get it, checked in order:
---   1. SAMPFUNCS.asi (+ CLEO.asi) already provide the SAMP Lua API — if
---      SAMPFUNCS is loaded, use it and skip the RakLua/SF.lua trio entirely
---      (fewer libs, less to keep in sync).
---   2. Otherwise load RakLua + SF.lua, which provide the same API WITHOUT
---      SAMPFUNCS/CLEO. These (RakLua/SF.lua/sampapi) are NOT downloaded by
---      autobind — the end user installs them as part of the base bundle;
---      a missing one is a hard prerequisite error, surfaced clearly here.
+-- RakLua/SF.lua/sampapi are not managed by autobind and are not supported
+-- by me. They have too many compatibility issues, so users must install
+-- them themselves or run with SAMPFUNCS.asi + CLEO.asi.
 if not isSampfuncsLoaded() then
     local ok, err = pcall(function()
         local RakLua = require('RakLua')
@@ -18,8 +13,8 @@ if not isSampfuncsLoaded() then
         pcall(require, 'sflua')
     end)
     if not ok then
-        print(("[autobind] SAMP compatibility libraries (RakLua/SF.lua/sampapi) are missing or broken: %s"):format(tostring(err)))
-        print("[autobind] Install them, or run with SAMPFUNCS.asi + CLEO.asi. Script cannot continue.")
+        print(("[autobind] SAMP compatibility libraries are missing or broken: %s"):format(tostring(err)))
+        print("[autobind] Run with SAMPFUNCS.asi + CLEO.asi. Script cannot continue.")
         return
     end
 end
@@ -296,13 +291,10 @@ local dependencies = {
     }
 }
 
-if getMoonloaderVersion() >= 27 then
-    for _, dep in ipairs(dependencies) do
-        if dep.name == "memory" then
-            dep.localFile = "memory.lua"
-        end
-    end
-end
+-- Moonloader 26 already provides these functions in moonloader.asi.
+-- Moonloader 27 and newer depend on an external memory.lua. If it is
+-- missing, the script will not download it automatically. The player must
+-- downgrade to Moonloader 26 or install the required memory.lua manually.
 
 -- 404-poison guard: a raw-URL 404 returns an HTML error page that the
 -- downloader happily saves as .lua, and the next require() then bricks the
@@ -763,10 +755,10 @@ for _, pin in ipairs({
     -- 0.2.1 pins deliberately step past the 0.2.0 depsync markers left by
     -- the b25 in-callback-rename bug, so affected installs retry
     {name = "core",    mod = core,    file = "autobind/core.lua",    required = "0.3.0"},
-    {name = "fastmap", mod = fastmap, file = "autobind/fastmap.lua", required = "0.2.5"},
+    {name = "fastmap", mod = fastmap, file = "autobind/fastmap.lua", required = "0.2.6"},
     -- pinned for the b30 crash fix: guarantees the safe player-id helpers
     -- reach installs even if only the entry updated (see CRASH_ANALYSIS.md)
-    {name = "utils",   mod = utils,   file = "autobind/utils.lua",   required = "0.2.0"},
+    {name = "utils",   mod = utils,   file = "autobind/utils.lua",   required = "0.2.1"},
 }) do
     local installedVersion = (pin.mod and pin.mod._VERSION) or "0.0.0"
     if compareVersions(installedVersion, pin.required) == -1 then
@@ -1056,7 +1048,7 @@ CurrentPlayerInfo = {
     welcomeMessage = new.bool(false),
     currentServerName = new.char[64](""),
     currentServerIP = new.char[64](""),
-    currentServerPort = new.int(-1),
+    currentServerPort = new.int(-1)
 }
 
 Windows = {
@@ -2076,8 +2068,6 @@ initFunctions = {
     end
 }
 
-colorEditor = new.bool(false)
-
 function setupRadio()
     safeThread("thread:entry:2", function()
         if isCharInAnyCar(ped) and not Settings.noRadio[0] then
@@ -2093,40 +2083,6 @@ function setupRadio()
         end
         return
     end)
-end
-
-pickupMarkers = {}
-function sampev.onCreatePickup(id, model, pickupType, position)
-    pickupMarkers[id] = {model = model, pickupType = pickupType, x = position.x, y = position.y, z = position.z}
-end
-
-function sampev.onDestroyPickup(id)
-    pickupMarkers[id] = nil
-end
-
-function disableF1KeyAndDialog()
-    local addresses = {
-        F1KeyHandler = {['R1'] = 0x713D6, ['R3'] = 0x752C6},
-        ShowHelpDialog = {['R1'] = 0x713F2, ['R3'] = 0x752E2}
-    }
-    local pointer = getModuleHandle("samp.dll")
-    local version = getSampVersion()
-    if not addresses.F1KeyHandler[version] or not addresses.ShowHelpDialog[version] then return end
-    mem.fill(pointer + addresses.F1KeyHandler[version], 0x90, 28, true)
-    mem.fill(pointer + addresses.ShowHelpDialog[version], 0x90, 5, true)
-end
-
-function setCharSpeed(ped, speed)
-    if speed < 0 then speed = 0 end
-    if speed > 15 then speed = 15 end
-
-    local _, _, vz = getCharVelocity(ped)
-    local heading = getCharHeading(ped)
-    local rad = math.rad(heading)
-    local vx = math.sin(rad) * speed
-    local vy = math.cos(rad) * speed
-
-    setCharVelocity(ped, vx, vy, vz)
 end
 
 -- The real main loop. Assigned to the startup barrier instead of defining
@@ -2157,7 +2113,6 @@ startup.runMain = function()
     end
     
     commandsM.registerAutobindCommands()
-    --disableF1KeyAndDialog()
     setupRadio()
 
     safeThread("thread:entry:3", function()
@@ -2171,6 +2126,7 @@ startup.runMain = function()
 
         formattedAddChatMessage(("%s has initialized! {%06x}Type /%s or /ab help."):format(scriptVersion, clr_GREY, shortName))
         notification.Notification(scriptName:upperFirst(), ("%s has initialized!"):format(scriptVersion), "success", 8.0)
+        print(("%s has initialized! Version: %s"):format(scriptName:upperFirst(), scriptVersion))
 
         if CurrentPlayerInfo.welcomeMessage[0] and sampGetGamestate() == 3 then
             formattedAddChatMessage("You can use '/ab detectmode' to resync the script.")
@@ -2448,16 +2404,6 @@ function sampev.onSendClientJoin()
     statsCmdSent[0] = false
 end
 
-playerMarkers = {}
-function sampev.onMarkersSync(markers)
-    for _, marker in ipairs(markers) do
-        if marker.playerId then
-            marker.coords = marker.coords or {x = 0, y = 0, z = 0}
-            playerMarkers[marker.playerId] = {active = marker.active or false, x = marker.coords.x or 0, y = marker.coords.y or 0, z = marker.coords.z or 0}
-        end
-    end
-end
-
 function sampev.onPlayerQuit(playerId, reason)
     if playerId == accepter.playerId[0] then
         copy(accepter.playerName, "", sizeof(accepter.playerName))
@@ -2482,10 +2428,6 @@ function sampev.onPlayerQuit(playerId, reason)
         copy(backup.playerName, "", sizeof(backup.playerName))
         backup.playerId[0] = -1
         copy(backup.location, "", sizeof(backup.location))
-    end
-
-    if playerMarkers[playerId] then
-        playerMarkers[playerId] = nil
     end
 end
 
@@ -2571,6 +2513,16 @@ function sampev.onShowTextDraw(id, data)
     end
 end
 
+-- currently unused
+pickupMarkers = {}
+function sampev.onCreatePickup(id, model, pickupType, position)
+    pickupMarkers[id] = {model = model, pickupType = pickupType, x = position.x, y = position.y, z = position.z}
+end
+
+function sampev.onDestroyPickup(id)
+    pickupMarkers[id] = nil
+end
+
 local bikeBindActive = false
 local bikeBindData = {
     {
@@ -2588,8 +2540,6 @@ local bikeBindData = {
         ms = 1
     }
 }
-
-local heavyWeapons = {[22] = true, [25] = true, [26] = true, [27] = true, [28] = true, [30] = true, [31] = true, [32] = true, [33] = true, [34] = true}
 
 -- body split out so the moonloader-called global can run it protected: an
 -- unhandled error in onD3DPresent kills the whole script
@@ -3019,6 +2969,7 @@ function rebuildFontAtlas()
     end
 end
 
+colorEditor = new.bool(false)
 noBackground = imgui.ImVec4(0, 0, 0, 0)
 windowPadding = imgui.ImVec2(0, 0)
 windowMinSize = imgui.ImVec2(0, 0)
@@ -3182,7 +3133,7 @@ end
 mapOuterMarginSizeInTiles = 34 -- Max 34
 customMapData = {
     FastMap = {
-        childSize = menu.FastMap.size,--imgui.ImVec2(menu.FastMap.size.x, menu.FastMap.size.y),
+        childSize = menu.FastMap.size,
         zoom = new.float(2.0),
         targetZoom = new.float(2.0),
         minZoom = new.float(0.525),
@@ -3210,7 +3161,7 @@ customMapData = {
         }
     },
     MiniMap = {
-        childSize = menu.MiniMap.size,--imgui.ImVec2(menu.MiniMap.size.x, menu.MiniMap.size.y),
+        childSize = menu.MiniMap.size,
         zoom = new.float(2.0),
         targetZoom = new.float(2.0),
         minZoom = new.float(0.525),

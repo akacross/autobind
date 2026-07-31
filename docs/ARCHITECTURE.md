@@ -30,7 +30,7 @@ auto-loads `.lua` files sitting directly in `moonloader/`.
 | `lockers.lua` | ~475 | locker kits, dialogs, locker menus, `createCheckbox`/`createMenu` |
 | `capture.lua` | ~184 | auto-capture, gang zone bounds, `handleCapture`, `updateFaction` |
 | `features.lua` | ~718 | `dialogIds`, autofind/sprunk/AFK/dialog loops, `functionsToRun` + `listenToFunctions`, vehicle-storage dialog, **sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText** |
-| `fastmap.lua` | ~1,043 | map cdefs + marker/checkpoint accessors, all map math and render passes |
+| `fastmap.lua` | ~1,190 | radar/checkpoint cdefs (see [RADAR_MEMORY.md](RADAR_MEMORY.md)), all map math and render passes |
 | `hud.lua` | ~254 | screen-text elements, fonts, draw/drag |
 | `ui/style.lua` | ~263 | `imguiRGBA`, `pivotTypes`, theme (`apply_custom_style`), window chrome |
 | `ui/widgets.lua` | ~200 | `fa` icons, `getImGuiFontIcon`, font-menu widget |

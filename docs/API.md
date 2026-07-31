@@ -161,8 +161,15 @@ Owns global `dialogIds` and three sampev handlers.
 |---|---|
 | `renderMap(name)` | Full map window body (`"FastMap"` or `"MiniMap"`). |
 | `fastmapIconSizesUpdate(mapName)` | Recomputes icon sizes for zoom/scale. |
-| `get3dMarker(i)` / `getCheckpoint(i)` | Native pool accessors (0–31). |
+| `getCheckpoint(i)` | Native `CCheckpoints` pool accessor (0–31). |
 | `ICONS_ATLAS` | Atlas geometry for the map-icons texture. |
+
+The map reads GTA's radar state straight out of memory rather than through
+SA-MP APIs. Layouts, addresses, colour rules and the traps in that memory are
+documented in **[RADAR_MEMORY.md](RADAR_MEMORY.md)** — read it before touching
+the `ffi.cdef` block or any blip/checkpoint logic. (`get3dMarker` was removed
+along with the `C3dMarkers` layer; markers are world geometry, not radar
+content, and were double-drawing every checkpoint.)
 
 De-globalized since b24: the functions above are the ONLY public surface —
 everything else (render passes, coordinate converters, zoom/drag, waypoint

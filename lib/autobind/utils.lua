@@ -8,7 +8,7 @@
     are injected once via M.init(core).
 ]]
 
-local M = { _VERSION = '0.2.0' }
+local M = { _VERSION = '0.2.1' }
 
 -- SA-MP player pool is [0, MAX_PLAYERS). Feeding a native player-lookup
 -- (sampGetPlayerColor, sampGetPlayerNickname, ...) an out-of-range id —
@@ -274,6 +274,35 @@ function getWeatherName(weatherId)
     return weatherNames[weatherId] or "Unknown"
 end
 
+local keyNameAbbreviations = {
+    ["Left Button"] = "LButton",
+    ["Right Button"] = "RButton",
+    ["Middle Button"] = "MButton",
+    ["X Button 1"] = "XButton1",
+    ["X Button 2"] = "XButton2",
+    ["Left Shift"] = "LShift",
+    ["Right Shift"] = "RShift",
+    ["Left Ctrl"] = "LCtrl",
+    ["Right Ctrl"] = "RCtrl",
+    ["Left Alt"] = "LAlt",
+    ["Right Alt"] = "RAlt",
+    ["Page Up"] = "PgUp",
+    ["Page Down"] = "PgDn",
+    ["Caps Lock"] = "CapsLock",
+    ["Print Screen"] = "PrtSc",
+    ["Num Lock"] = "NumLock",
+    ["Scroll Lock"] = "ScrollLock",
+    ["Context Menu"] = "Menu",
+}
+
+function shortenKeyName(name)
+    if type(name) ~= "string" then
+        return name
+    end
+
+    return keyNameAbbreviations[name] or name
+end
+
 function lerp(a, b, t)
     return a + (b - a) * t
 end
@@ -338,6 +367,7 @@ function getSampVersion()
     end
     return version
 end
+
 function updateCurrentPlayer(force)
     if force or (_str(CurrentPlayerInfo.name) == "" or CurrentPlayerInfo.id[0] == -1) then
         local result, playerId = sampGetPlayerIdByCharHandle(ped)
@@ -356,6 +386,7 @@ function updateCurrentPlayer(force)
         return _str(CurrentPlayerInfo.name), CurrentPlayerInfo.id[0]
     end
 end
+
 function getVisiblePlayers(maxDist, type)
     local visiblePlayers = {}
     local myX, myY, myZ = getCharCoordinates(ped)
@@ -433,5 +464,6 @@ M.getVisiblePlayers = getVisiblePlayers
 M.isValidPlayerId = isValidPlayerId
 M.resolvePlayerId = resolvePlayerId
 M.safeGetPlayerColor = safeGetPlayerColor
+M.shortenKeyName = shortenKeyName
 
 return M
