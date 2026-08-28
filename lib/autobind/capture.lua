@@ -4,9 +4,11 @@
 
     De-globalized: all functions are module-local and exported on M
     (features' functionsToRun captures captureM.createAutoCapture/
-    createGangZoneBounds, chat calls captureM.handleCapture, the entry and
-    fastmap call captureM.refreshGangZonePool). This module owns the
-    gangzone pool cache; refreshGangZonePool returns it for the readers.
+    createGangZoneBounds, chat calls captureM.handleCapture, the entry calls
+    captureM.refreshGangZonePool). This module owns the gangzone pool cache;
+    refreshGangZonePool returns it for the readers. The `fastmap` mod runs in
+    its own Lua state and carries its own copy of that one reader
+    (fastmap.capture) rather than depending on this feature.
     Shared config state (autoCapture, Faction/Family, timers) still lives
     in autobind.lua.
 ]]
@@ -184,8 +186,7 @@ local function updateFaction(name, clear)
 end
 
 -- Wiring points: features (createAutoCapture/createGangZoneBounds), chat
--- (handleCapture), fastmap + entry (refreshGangZonePool), entry
--- (updateFaction).
+-- (handleCapture), entry (refreshGangZonePool, updateFaction).
 M.createAutoCapture = createAutoCapture
 M.createGangZoneBounds = createGangZoneBounds
 M.refreshGangZonePool = refreshGangZonePool

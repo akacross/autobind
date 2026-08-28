@@ -153,7 +153,6 @@ Owns global `dialogIds` and three sampev handlers.
 | `createAutoFind()` / `createSprunkSpam()` / `createAFKCheck()` | Timer loop bodies. |
 | `createDialogResponses()` | Answers configured server dialogs (farmer/radio/weather/time). |
 | `listenToFunctions()` | Runs every entry in the `functionsToRun` schedule with error isolation. |
-| `DialogVehicleStorage(...)` -> handled | Vehicle-storage dialog interception. |
 
 ## fastmap (`require('autobind.fastmap')`)
 
@@ -181,10 +180,21 @@ never as globals. Both map tile paths draw through the window drawlist
 
 | Function | Description |
 |---|---|
-| `createFonts()` / `createFont(name, element)` | (Re)build render fonts from element config. |
+| `init{elements =, screenRes =, mousePos =, log =}` | Bind the config table and the screen/mouse vectors. Every field is optional and falls back to the entry's global, so an older entry that never calls this still works. |
+| `createFonts()` / `createFont(name, element)` | (Re)build render fonts from element config. Both go through `akacross.render`, so an edit that does not change the spec allocates nothing. |
 | `drawElements()` | Draws all enabled elements (called from `onD3DPresent`). |
-| `dragElements()` | Edit-mode drag handling. |
-| `getAlignment(type, width)` | left/center/right offset. |
+| `dragElements()` | Edit-mode drag handling. Must run AFTER `drawElements` in the same tick - that pass is what refreshes the width/height/alignment the hit test uses. |
+| `isDragging()` | Whether an element is being dragged. Replaces the `elementDragged` global, which 0.3.0 removed from the entry. |
+| `releaseFonts()` | Hand every held font back. Teardown only. |
+| `getAlignment(align, width)` | left/center/right offset. |
+| `stats()` | `{elements =, enabled =, visible =, fonts = <render.stats()>}` for diagnostics. |
+
+Text, visibility, measured width and the alignment factor refresh on a 250 ms
+tick, and the width is re-measured only when the string actually changes;
+position is never cached, so dragging stays live. A `textFunc` that raises
+takes only its own element out, not the pass.
+
+Host test: `luajit lib/autobind/test/hud_test.lua`.
 
 ## ui.style (`require('autobind.ui.style')`)
 
@@ -217,9 +227,360 @@ Sets global `fa` (fAwesome5).
 Owns `SKINS_ATLAS`; `M.init(core)` injects script identity, `Urls`,
 `workingDir`, `setBranch` (Settings/Confirm tabs). Public renderers:
 `renderMainSettings`, `renderAutoBind`, `renderGuard`, `renderGroups(mode)`,
-`renderFastMapSettings`, `renderVehicleStorage`, `renderConfirm`,
+`renderFastMapSettings`, `renderConfirm`,
 `renderChargeMenu` (+ `isChargeConflicting`), `renderSkins`, `renderNames`,
-`renderVStorageMenu`, `renderATM`, `renderATMTargetInput`.
+`renderATM`, `renderATMTargetInput`.
+
+## akacross.render (`require('akacross.render')`)
+
+MoonLoader's D3D font layer: one refcounted font cache, one measurement, one
+alignment convention. Consumed by `autobind.hud` and `hud.lua`; `badge.lua` and
+`admintools.lua` still carry private copies of the same three mechanics.
+
+| Function | Description |
+|---|---|
+| `acquire(name, size, flags)` | A font handle for the spec, deduped and refcounted. Identical specs share one D3D font. |
+| `release(font)` | Drop one reference; the font is destroyed only by the last holder. Returns whether it was. |
+| `swap(old, name, size, flags)` | Acquire the new spec **before** releasing the old. An unchanged spec allocates nothing; a spec that fails to create leaves the caller holding the font that works. |
+| `releaseAll()` / `stats()` | Teardown, and `{specs =, refs =, fonts =}` for diagnostics. |
+| `flags(t)` | Sum `{BOLD =, ITALICS =, BORDER =, SHADOW =, UNDERLINE =, STRIKEOUT =}` into flag bits. Accepts plain booleans and imgui `new.bool` cdata (which is truthy even when it holds false). |
+| `flagsFromArray(arr, names)` | The same, for config that stores flags POSITIONALLY (`{true, true, true, true}`), as `hud.lua` does. Separate rather than guessed at: an array and a name-keyed table are indistinguishable once either is empty. |
+| `plain(text)` | Strip `{RRGGBB}` inline tags, with a `find` fast path so untagged text allocates nothing. |
+| `measure(font, text)` / `height(font)` | Pixel width of a plain string; line height, memoized per handle. |
+| `alignFactor(name)` | `'left'`/`'center'`/`'right'` -> `0`/`0.5`/`1`. Names only - the numeric conventions in this family disagree (`ALIGN_BY_INDEX0` is badge's 0/1/2, `ALIGN_BY_INDEX1` is hud's 1/2/3), so the module refuses to guess which one it was handed. |
+| `draw(font, text, x, y, color)` | Draw at a final position; colour defaults to -1, the base the inline tags modify. |
+| `drawAligned(font, text, x, y, color, factor, width)` | For callers with nothing cached; measures the plain text when `width` is omitted. |
+| `setup{...}` / `rebind()` | Native injection seam (test) and re-read from `_G`. |
+
+`renderCreateFont` allocates a D3D font that nothing reclaims for you, and the
+font settings menu calls it from five widgets. Refcounting is what stops that
+leaking one font per keystroke - see the module header.
+
+Host test: `luajit lib/akacross/test/render_test.lua`.
+
+## akacross.draw (`require('akacross.draw')`)
+
+The screen-drawing surface, behind a swappable backend. Consumed by `hud.lua`,
+whose entire HUD - bars, weapon icons, wanted stars, eleven lines of text -
+reaches the screen through the eleven functions in `CONTRACT`. The native
+MoonLoader renderer is built in and selected at load; a second backend
+(ImDrawList, for antialiasing, rounding, real alpha and one batched draw list)
+registers itself and becomes selectable.
+
+**Colour crossing this interface is always ARGB** (`0xAARRGGBB`), because that
+is what the natives take and what every config in this family stores. An
+`ImU32` is ABGR, so a mimgui backend swizzles on its own way out.
+
+| Function | Description |
+|---|---|
+| `box(x, y, w, h, argb, rounding)` | Filled rectangle. `rounding` is a CAPABILITY - see `can()`. |
+| `boxBorder(x, y, w, h, argb, bsize, bargb, rounding)` | Filled rectangle with a border. Note the argument order: fill colour, then border SIZE, then border colour. |
+| `texture(tex, x, y, w, h, angle, argb)` | A texture, rotated by `angle`. A **nil** `tex` draws nothing rather than raising - one icon png missing from disk used to raise inside `onD3DPresent` on every frame. |
+| `loadTexture(path)` / `releaseTexture(tex)` | A texture handle, or nil. The load is pcall-guarded: some malformed files raise rather than returning nil. |
+| `acquireFont(name, size, flags)` / `swapFont(old, ...)` / `releaseFont(font)` | Font handles. The native backend forwards straight to `akacross.render`, so the dedup and the refcount are the same ones. |
+| `measure(font, text)` / `height(font)` | Pixel width and line height. `measure` takes the **RAW** string, tags and all, and each backend decides what its renderer actually shows - which is what stops a width from describing a different string than the one drawn. |
+| `text(font, str, x, y, argb)` | Draw at a **final** position. Alignment stays with the caller, which already knows the width; see the `akacross.render` note. |
+| `register(name, impl)` | Install a backend. Every name in `CONTRACT` is checked and the missing ones are named, because a nil call inside a draw pass is the worst place to find out. Returns nil plus a message on refusal. |
+| `use(name)` -> `ok, changed` | Select a backend. An unknown name changes **nothing** - the caller keeps drawing with what it had. |
+| `backend()` / `list()` / `available(name)` | The active name, every registered name sorted, and a membership test. |
+| `can(what)` | Whether the ACTIVE backend can do something beyond the contract - today `'rounding'`. A backend declares these in a `caps` table; no table means no capabilities, and an unknown name is false. **Ask before offering a control**: extra arguments for things a backend cannot do are ignored rather than an error, which keeps one call site for both renderers, and this gate is what stops that being a setting that silently does nothing. |
+| `invalidate()` | For a BACKEND to call when handles it already handed out changed meaning without the backend changing. The imgui one calls it after a font atlas rebuild: same handle tables, but a face that measured zero a moment ago now has glyphs. Bumps `generation()`, because it is the same question a switch asks. |
+| `generation()` | Counts SWITCHES and invalidations. A font or texture handle belongs to the backend that made it, so a holder records this number when it acquires and reacquires when it differs. This module cannot do that for it: it does not know what anyone kept. |
+| `attach(drawPass, visible)` / `detach()` | Hand the backend the draw pass and the predicate that says whether the HUD belongs on screen. The pass follows a `use()` switch - the consumer attaches once, not once per backend. `visible` is a PREDICATE because mimgui polls subscription conditions from a worker thread: derive it once per present and let this read the result. |
+| `present()` | One present, offered to the backend. The consumer calls it from its own `onD3DPresent` on every present. The native backend runs the pass right there; the imgui backend ignores it and runs the pass from inside imgui's frame. |
+| `report()` | An array of lines: what is drawing, what it can do, whether a pass is attached, plus whatever the active backend adds through its own `report`. Exists because both failures this layer shipped were **silent** - a switch that faulted with nothing in the log, and an empty font index that made every string draw nothing while every layer reported success. |
+| `setup{...}` / `rebind()` | Native injection seam (test) and re-read from `_G`. Geometry and texture natives only - the font natives belong to `akacross.render`. |
+
+What is deliberately **not** in the contract: alignment (the caller has the
+width cached) and flag/tag parsing (that describes the CONFIG, and both
+backends read the same config through `akacross.render`).
+
+Host test: `luajit lib/akacross/test/draw_test.lua`.
+
+## akacross.draw_imgui (`require('akacross.draw_imgui')`)
+
+The ImDrawList backend for `akacross.draw`. Requiring it **registers** a
+backend named `imgui`; it does not select one. Geometry and textures become
+vertices in imgui's batched draw list - antialiased edges, real alpha blending,
+rounding available for free - instead of N native calls that each set up their
+own device state.
+
+**Rounding is the only visible difference, and that is not a shortfall in the
+implementation.** Every shape a HUD draws is an axis-aligned rectangle or an
+unrotated texture, so antialiasing has nothing to bite on - a square-cornered
+bar is the same pixels under both renderers. `renderDrawBox` cannot round a
+corner and `AddRectFilled` can, so that is what this backend declares in `caps`
+and what a consumer should offer while it is active. `boxBorder` gives the
+inner rect `rounding - bsize` and the ring `rounding - bsize/2`: rects inset by
+the border with the same radius do not have parallel curves, and the border
+reads visibly thicker at every corner than on the flats.
+
+**`boxBorder` is a ring plus a fill in the hole**, not a filled rect with
+another painted over it. hud.lua's default bar settles which: `fade` is 39%
+black and `outline` is 100% black, and 39% black over solid black is solid
+black - if the border were a filled backdrop, `fade` could not do anything and
+would not be a setting. It is one, and it works natively. The ring is `AddRect`
+stroked on a path inset by half the border, so it lays from the edge to exactly
+where the fill begins; the fill goes down first so the antialiased seam is
+covered by the opaque side.
+
+**Alpha travels.** A text run's border and shadow are drawn at the alpha of the
+run they belong to, not at a fixed opaque black - otherwise fading an element
+leaves ghostly glyphs inside an untouched black outline, which reads as broken
+rather than faded.
+
+**A rectangle with no extent draws nothing.** The natives get this free - D3D
+rasterises a zero-area quad as no pixels - but an antialiased path renderer
+does not: `AddConvexPolyFilled` expands the degenerate polygon by the AA fringe
+and leaves a coloured sliver. hud.lua's bar fill is `width * value / max`, so
+every bar at zero asks for exactly that, and got a nub in its own colour.
+
+**Text is in the draw list too**, as of the font work. The queue, the extra
+`onD3DPresent` handler and the dependency on MoonLoader's dispatch order are
+all gone: one renderer, and z-order is call order.
+
+What that cost, and what it changes:
+
+- **The family becomes a file** through `akacross.fonts`. GDI takes a family
+  name and always returns something; ImGui takes a path.
+- **Bold and italics pick a different file** (`arialbd.ttf`, `ariali.ttf`).
+  Border, shadow, underline and strikeout are *drawn* here - the border is the
+  run stamped at four diagonals, the shadow once below it, the other two are
+  rectangles. So one baked face serves every flag combination.
+- **The atlas is append-only.** `Fonts:Clear()` would destroy mimgui's own font
+  zero and every font any other module added, so a spec that stops being used
+  stays baked. Two things bound that: dedup by file and size, and dropping an
+  unreferenced spec *before* the next rebuild - which is what stops dragging a
+  size slider from 8 to 30 baking twenty-three faces instead of one. `MAX_FONTS`
+  is a backstop past which the closest baked face is reused.
+- **The bake happens in mimgui's before-frame hook.** ImGui sets
+  `Fonts->Locked` in NewFrame and clears it in EndFrame, so between the two is
+  not merely a good moment to add a font, it is the only one in a present.
+  Afterwards it calls `draw.invalidate()`, because every width a consumer
+  cached before the bake was measured against a face with no glyphs.
+- **The config size is not a pixel size, and two corrections are needed.** `renderCreateFont(family, 10, ...)`
+  hands 10 to GDI, which resolves it against a font it chose at a DPI it knows
+  about; ImGui's `size_pixels` is a pixel height stb_truetype scales the face
+  to directly. Baking at the config number made every string **60% of its
+  native width**. The ratio is not constant either (8→11, 10→16, 16→24 — 1.375,
+  1.6, 1.5), because GDI quantises to whatever it substituted, so there is no
+  factor to hardcode. The native font is built once per spec, its line height
+  read, and **that** is what ImGui bakes at.
+- **Matching cell heights still left text at ~80% of native width**, because a
+  config naming a family GDI must substitute for gets two different typefaces,
+  and a substituted system font is much wider than Arial at the same height.
+  GDI's substitute is its private choice, so nothing can be derived about it.
+  The second correction is therefore **measured**: the same string through both
+  renderers, and the ratio of widths scales the size. Learned once per family
+  and style from the first face baked for it. It converges in one step and
+  cannot oscillate - ImGui's width is linear in `size_pixels`, so scaling by
+  `native/imgui` makes the next measurement equal by construction. The cost is
+  one probe face per family and style left unreferenced in an append-only
+  atlas.
+- **Both corrections are applied at BAKE time, not when a font is acquired.**
+  Acquiring happens wherever a consumer builds its fonts - for hud.lua that is
+  inside initialisation, from a download callback, before a single frame. Baking
+  happens in mimgui's before-frame hook, inside a live renderer. An entry baked
+  before the native layer could answer is retried for a bounded number of
+  frames.
+
+  **Known limitation:** on at least one Wine/MoonLoader build the native layer
+  answers `renderGetFontDrawHeight` from an ordinary callback but returns 0
+  inside that hook, so the correction never engages and text renders at the
+  config size - about 60% of native width. An attempt to move the query into the
+  consumer's own present made it worse (see the note in the module header) and
+  was reverted; this is unresolved.
+- **Metrics still differ from GDI's** after that. Different rasteriser,
+  different hinting, and — when the config names a family GDI has to substitute
+  for — a different typeface entirely. Matching the cell height is as close as
+  is available; the residual is the face itself.
+
+Host test: `luajit lib/akacross/test/draw_imgui_test.lua` (fakes mimgui through
+`package.preload`).
+
+## akacross.fonts (`require('akacross.fonts')`)
+
+A Windows font **family name** to a `.ttf` **file**. `renderCreateFont` hands a
+family to GDI, which owns a font database and always returns something;
+`AddFontFromFileTTF` wants a path, so an ImDrawList backend needs a translation
+before it can draw a word.
+
+**The case that proves it:** hud.lua's default text config says `font =
+'Aerial'`. There is no such family. GDI has been substituting for it silently
+since the day it was written, and an exact-match resolver would leave the
+default configuration with no text at all.
+
+| Function | Description |
+|---|---|
+| `file(family, bold, italic)` -> `path, exact` | The file for a family and style. `exact` is false when the family was not found and a fallback was used, so a caller can say which font it actually got. |
+| `resolve(family, flags)` -> `path, exact` | The same, taking the summed flag bits `akacross.render` produces. Only BOLD and ITALICS pick a file - border and shadow are drawn effects, not faces. |
+| `list()` / `directory()` / `rescan()` | Indexed stems sorted, the directory being read, and a re-read. `rescan` says so, once, when the index comes up **empty** - that state means every family resolves to nil and every consumer silently draws nothing. |
+| `resolved()` / `report()` | Every family asked for and what it actually got, and that as lines. A family that did not resolve to itself is also logged once: GDI substituting silently is why hud.lua's default has said 'Aerial' for years without anyone noticing, and doing the same here would be the same mistake with the same shelf life. |
+| `setup{dir =, list =}` | Injection seam for the tests. |
+
+**Why the directory and not the registry.** `HKLM\...\Fonts` is the
+authoritative map, and reading it means `RegOpenKeyEx`/`RegEnumValue` through
+ffi. Microsoft's filenames are not unconventional - they are a convention
+(`arial`/`arialbd`/`ariali`/`arialbi`, `verdana`/`verdanab`/`verdanai`/`verdanaz`)
+- so this reads the Fonts directory, which cannot fault, and matches stems
+against it. Resolution falls through exact match, a short alias table of known
+misspellings, a longest-prefix match (which is what turns `consolas` into
+`consola`), then a chain of fonts every Windows install has, then the first
+file in the directory. **Nothing reasonable returns nil**: a HUD in the wrong
+face is a complaint, a HUD with no text is a bug report.
+
+Host test: `luajit lib/akacross/test/fonts_test.lua`.
+
+## akacross.player (`require('akacross.player')`)
+
+The local player's live state, read from the game. Every one of these was
+private to hud.lua, which is where they stayed because hud was a single file
+with nowhere else to put them - not because they are HUD facts. "Is the player
+sprinting, how much breath is left, what is in the clip, which way are they
+facing, what is this place called" is what every overlay in this set asks.
+
+| Function | Description |
+|---|---|
+| `sprintLevel()` / `waterLevel()` | Sprint energy and remaining breath as 0..100. The raw floats run 0..31.47 and 0..39.97; the divisors are named constants here rather than literals in a render pass. |
+| `wantedLevel()` | The star count. |
+| `ammoInClip(ped, weapon)` | Ammo in the CLIP, which `getAmmoInCharWeapon` does not give - that is the total. Walks `CPed -> m_aWeapons[slot].ammoInClip`. |
+| `convertSpeed(speed, isMPH)` | `getCarSpeed` returns a per-frame velocity, not km/h. `KMH_FACTOR`/`MPH_FACTOR` are the server's own, so a readout agrees with the one the game shows. |
+| `feedSprint(pressed, now)` / `isSprinting()` / `setSprintHold(s)` | Sprint is a key state, not a game flag, so it is sampled and held - the key is tapped in bursts and the ped keeps running between them. |
+| `direction(angle)` / `setCompass(points)` | A heading to a compass point. **The default table runs counter-clockwise**, because GTA's heading does: 23-67 degrees is north-WEST. |
+| `cameraHeading()` | Where the camera is looking, which is not where the ped is facing. |
+| `setCustomZones(t)` / `customZoneName(x,y,z)` | Boxes the game has no name for. Registered rather than hardcoded: the set is per-server and this module is not. |
+| `zoneOf(handle)` -> `zone, subZone` | The name a human would give the place. `'Interior'` wins over both - inside a building the world coordinates resolve to nonsense. |
+| `ADDR` | The addresses, each with the struct field it reads written beside it. |
+
+Every read is pcall-guarded and returns a sane zero: a null char pointer
+(not streamed in) must not fault the render pass that asked.
+
+**Not here:** `getZoneName`, `getSubZoneName`, `getVehicleName`, `findPlayer`
+and `formatNumber`. Those already live in `akacross.functions`, and a second
+home for a function that has one is how two different
+`formattedAddChatMessage` came to exist.
+
+## akacross.updater (`require('akacross.updater')`)
+
+The self-update cycle: check a version, stage the new script, prove it parses,
+then replace the running one.
+
+hud and reports had each grown their own copy, and they were not the same copy.
+hud's version pattern was `version: (.+)` - greedy to end of line, so it
+captured the trailing carriage return a Windows-written file carries. hud's
+batch downloader called back the moment MoonLoader reported
+`STATUS_ENDDOWNLOADDATA`, which fires *before* the handle is flushed and closed,
+so validating in that callback could read zero bytes; reports' copy had the
+settle wait. The shared implementation takes the safe half of each.
+
+| Function | Description |
+|---|---|
+| `new(cfg)` -> updater | `scriptPath`, `version` and `reload` are required. `versionUrl`/`scriptUrl` may be strings or functions (a beta toggle makes them functions). |
+| `updater:check(announce)` | Fetch the version file and compare. `announce` also reports the up-to-date case - what a user-typed command wants and a silent startup check does not. |
+| `updater:install()` | Stage to `<script>.new`, validate, install, reload. |
+| `updater:pendingVersion()` | The newest version the last check saw, or nil. |
+| `M.fetch(files, onComplete)` | The batch downloader, also usable on its own for assets. A file that exists is skipped unless `replace` is set. |
+
+Callbacks: `onAvailable(remote)` raises your prompt; `onBegin()` persists
+`updateInProgress` and fires **only once the bytes have been proven to parse**,
+because setting that flag for a 404 page leaves the mod claiming an update is
+running that never started; `onFail(why)`; `say(msg)` for chat.
+
+**The hazard it closes.** hud used to download straight over the live script and
+reload. Anything that is not the new script replaced a working install with
+rubbish, and the reload then failed on a file the user no longer had a copy of.
+
+## akacross.style (`require('akacross.style')`)
+
+The shared ImGui theme and the three layout helpers every settings panel in
+this set is built out of. Six scripts wear it now - driving, wanted, vstorage,
+fastmap, reports and hud - which is what makes them read as one family rather
+than six strangers by the same author.
+
+Every metric goes through `akacross.scale`, so `apply()` is re-run on a UI-scale
+change rather than merely re-read.
+
+| Function | Description |
+|---|---|
+| `apply()` | Install the theme. Cheap enough to re-run whenever the scale factor moves, and it **must** be re-run: every metric in it is in scaled pixels. |
+| `section(title)` | A titled divider - the caption in the accent colour, then a separator. The panels used a bare `imgui.Text` for headings, which rendered identically to the controls under them. Captions are uppercased and interned; the colour is built once. |
+| `labelled(text, tooltipFn)` / `endLabelled()` | Label in a fixed-width gutter, then the control, so every slider and combo in a panel starts at the same x. |
+| `toggle(label, id, cdata, column)` | A checkbox whose caption carries its own state ("Enable On" / "Enable Off"), laid out on a grid so a row of them lines up. |
+| `card(opts)` | The status card at the top of a settings window. See below. |
+| `ACCENT` | The palette's accent, as `{r, g, b}` floats, for anything that has to match it. |
+
+### `card(opts)` - the status card
+
+A settings window configures something that is running **right now**, and the
+facts that decide whether it is doing anything at all are otherwise scattered
+across the controls that set them, or not shown anywhere. autofps grew this
+first; it is here so the other six do not each grow their own.
+
+| Field | Description |
+|---|---|
+| `title` | **Required.** `function -> string`. The headline, in the accent colour - usually the master on/off state. |
+| `onClick` | Makes the headline clickable, which is what lets a mod drop a separate master toggle. |
+| `tooltip` | Shown when the headline is hovered. |
+| `right` | `function -> string`. Right-aligned and dim: a secondary fact - which config, which server, which character. |
+| `status` | `function -> string`. Second line, dim. The **one** thing worth saying about why the feature is or is not working. |
+| `height` | Design px; defaults to 54. |
+
+**Two rules for callers.**
+
+*Every callback runs once per frame*, so each must return an already-built
+string. Cache on the value that decides the text and return the cached string -
+formatting inside a callback allocates on every frame the window is open, which
+is the class of waste the widget layers in this codebase exist to avoid. The hud
+host suite holds a panel to 0.05 KB/frame and a single `..` in a status line was
+all of it.
+
+*Order the status line by how disabling the reason is*, not by the order the
+conditions happen to be written in. A user whose overlay is missing needs the
+one thing actually stopping it, and these gates are chains of four to six
+conjuncts that all fail identically from their side. `wanted.lua` is the
+reference: something else owning the feature, then permission, then the server,
+then merely not having data yet.
+
+It paints onto the window draw list rather than with `PushStyleColor`, so there
+is nothing left on ImGui's global style stack if the body below it throws.
+
+**Must be called inside a window**, between `Begin` and `End` - it reads
+`GetWindowDrawList` and the content region.
+
+## akacross.deps - self-heal
+
+`deps.selfHeal(cfg)` repairs a partly-missing `lib/`, and returns true when a
+repair has started (the caller must then `return`, having installed a stub
+`main`).
+
+This was **five near-identical copies** - hud, driving, wanted, vstorage and
+fastmap each carried 78 to 96 lines of it - and they had begun to drift: one
+checked for an empty file, another did not; the loop guard was spelled two
+different ways.
+
+| `cfg` | |
+|---|---|
+| `label`, `files`, `baseUrl`, `markerDir`, `reload` | Required. `files` are relative paths under `libDir` with forward slashes. |
+| `libDir`, `reinstallUrl`, `log` | Optional. |
+
+It runs **before the caller's first `require()`** and uses nothing but
+MoonLoader natives - the point is to repair the very files `require()` is about
+to look for. It does not go through `Installer:download` either, because that
+validates with `deps.validate` and `deps.lua` is itself one of the files a
+broken install may be missing.
+
+Two properties worth knowing:
+
+- **The loop guard.** A reload after a download that fixed nothing would cycle
+  forever. A marker file records what was attempted; if the same files are
+  still missing next pass, the mod reports and stays down.
+- **It bails when `lua_thread` is not a table.** That is a capability check, not
+  a test hook: the healer needs `lua_thread.create`, and outside the game the
+  backslash paths would report every file missing.
+
+**The one thing it cannot repair is itself.** Each entry keeps a ~12-line
+bootstrap that fetches `lib/akacross/deps.lua` alone and reloads. That
+duplication is irreducible - it is what makes the shared thing loadable.
 
 ## akacross.cursor (`require('akacross.cursor')`)
 

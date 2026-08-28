@@ -1,260 +1,555 @@
 --[[
-    autobind.hud - screen text elements (fonts, draw, drag) split out of
-    autobind.lua. Loaded with require() into the same Lua state.
+    autobind.hud - the draggable screen-text elements (fonts, draw, drag),
+    split out of autobind.lua. Loaded with require() into the same Lua state.
 
-    De-globalized: element definitions and myFonts/dragState/flagValues are
+    De-globalized: the element definitions and all runtime state are
     module-local. Consumers use the returned M table - the entry's
-    onD3DPresent calls hudM.drawElements/hudM.dragElements, settings code
-    calls hudM.createFonts, and ui/widgets calls hudM.createFont.
-    elementDragged stays in the entry (it needs imgui's `new`, which doesn't
-    exist at module load time).
+    onD3DPresent calls hudM.drawElements/hudM.dragElements, settings code calls
+    hudM.createFonts, and ui/widgets calls hudM.createFont.
+
+    WHAT 0.3.0 CHANGED, AND WHY
+
+    1. FONTS ARE REFCOUNTED, THROUGH akacross.render.
+
+       The old createFont called renderCreateFont and overwrote the handle. Six
+       imgui widgets in ui/widgets.lua call it - a flag checkbox, the font-name
+       box, the size InputInt, every entry in the size preset list - so holding
+       the InputInt's arrow key leaked one D3D font per repeat, forever, with
+       no way to get them back. badge.lua had already found and fixed this bug
+       in its own copy of the same code; the fix lives in the shared runtime
+       now, so there is one implementation and it is the one that is correct.
+
+       Deduping falls out of the same cache: five of the six elements ship on
+       "Arial 9, bold+border+shadow", so they now share ONE font object instead
+       of holding five identical ones, and toggling a checkbox off and back on
+       re-acquires the same handle rather than allocating.
+
+    2. THE PER-FRAME WORK IS GONE.
+
+       Both passes ran per element per frame: `pairs` over the config table,
+       `_str(value.align)` (a u8 conversion plus an ffi.string allocation),
+       plus - before 0.2.1 cached them - a string.format, a gsub and a native
+       text measurement. dragElements added two native key polls PER ELEMENT.
+
+       Now: the element list is an array built once; text, visibility, width
+       and the alignment factor refresh on a 250 ms tick (every value shown is
+       a whole-second countdown, an id or a count); the width is re-measured
+       only when the text actually CHANGES, so a steady countdown costs one
+       format and nothing else; height is cached per font handle by the shared
+       module. Position is deliberately NOT cached - dragging stays live.
+
+    3. DRAGGING IS ONE SLOT, NOT A FLAG PER ELEMENT.
+
+       The old loop polled isKeyJustPressed/wasKeyReleased inside the element
+       loop and kept a `dragging` boolean per element. One slot is both cheaper
+       (two native polls per frame instead of twelve) and better defined: the
+       hit test walks the draw order in REVERSE, so when two elements overlap
+       the one drawn on top is the one you grab, instead of whichever `pairs`
+       happened to reach first.
+
+       This also retires the `elementDragged` global. Nothing else ever read
+       it; hud owns the state and answers M.isDragging().
+
+    4. A FAILING ELEMENT NO LONGER TAKES THE HUD WITH IT.
+
+       Every textFunc calls natives (sampGetPlayerColor, sampGetPlayerCount,
+       sampGetPlayerIdByCharHandle). The entry wraps the whole pass in
+       safeCall, so one element raising killed the draw for all six. Each
+       element's text/visibility call is pcall'd here and a raising element
+       just goes quiet, with the reason logged once every 5 s rather than
+       sixty times a second. See docs/CRASH_ANALYSIS.md crash #6 - the
+       render-text path is exactly where this mattered.
+
+    INJECTION IS OPTIONAL. init() binds the config table and the screen/mouse
+    vectors, but every one of them falls back to the entry's global if the
+    entry never calls it - module files and the entry update independently, so
+    a newer hud.lua has to work under an older autobind.lua.
 ]]
 
-local M = { _VERSION = '0.2.1' }
+local M = { _VERSION = '0.3.0' }
 
-local myFonts = {}
-local dragState = {}
-local flagValues = {
-    BOLD = 0x1, 
-    ITALICS = 0x2,
-    BORDER = 0x4, 
-    SHADOW = 0x8,
-    UNDERLINE = 0x10,
-    STRIKEOUT = 0x20
+local render = require('akacross.render')
+
+-- ---------------------------------------------------------------------------
+-- Wiring
+-- ---------------------------------------------------------------------------
+local injected = {}
+
+--[[
+    init{elements =, screenRes =, mousePos =, log =} - all optional.
+
+    Called by the entry next to the other module inits. Anything omitted (or
+    the whole call, on an older entry) resolves from _G at use time instead.
+]]
+function M.init(opts)
+    if type(opts) ~= 'table' then return M end
+    injected.elements = opts.elements or injected.elements
+    injected.screenRes = opts.screenRes or injected.screenRes
+    injected.mousePos = opts.mousePos or injected.mousePos
+    injected.log = opts.log or injected.log
+    return M
+end
+
+local function elementsConfig() return injected.elements or Elements end
+local function screenVec() return injected.screenRes or screenRes end
+local function mouseVec() return injected.mousePos or mousePos end
+
+-- menu.Settings.window[0]: the settings window doubles as the element editor,
+-- so every element shows placeholder text while it is open. Read ONCE per
+-- pass rather than the two or three times per element the old textFuncs did.
+local function previewMode()
+    local m = menu
+    if type(m) ~= 'table' then return false end
+    local settings = m.Settings
+    return (settings and settings.window and settings.window[0]) and true or false
+end
+
+-- Rate-limited, so a native that raises every tick cannot fill the log.
+local LOG_INTERVAL = 5.0
+local function report(slot, err, now)
+    if now - slot.errStamp < LOG_INTERVAL then return end
+    slot.errStamp = now
+    local log = injected.log or debugMessage
+    if type(log) == 'function' then
+        pcall(log, ('hud: element %s failed: %s'):format(slot.key, tostring(err)), true, true)
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- The elements
+-- ---------------------------------------------------------------------------
+--[[
+    Each definition is `visible(cfg, preview)` and `text(cfg, preview)`.
+
+    `cfg` is the element's own config table, handed in rather than looked up:
+    the old bodies read the `Elements` global and indexed twice into it for
+    every colour, on every call.
+]]
+local defs = {}
+
+-- Draw order, and therefore hit-test order (reversed). An explicit list, not
+-- `pairs` over the config: hash order is arbitrary, and "which element did I
+-- just grab" should not be.
+local ORDER = {'OfferedTo', 'OfferedFrom', 'PedsCount', 'AutoFind', 'LastBackup', 'FactionBadge'}
+
+local PREVIEW_NAME = "Player_Name (ID)"
+
+local function nameAndId(namePtr, idPtr)
+    return string.format("%s (%d)", (_str(namePtr):gsub("_", " ")), idPtr[0])
+end
+
+local function namedTargetVisible(namePtr, idPtr)
+    return _str(namePtr) ~= "" and idPtr[0] ~= -1
+end
+
+-- Whole seconds remaining on a timer, floored at zero.
+local function secondsLeft(timer)
+    local left = math.ceil(timer.timer - (os.clock() - timer.last))
+    return left > 0 and left or 0
+end
+
+defs.OfferedTo = {
+    visible = function(cfg, preview)
+        return preview or namedTargetVisible(bodyguard.playerName, bodyguard.playerId)
+    end,
+    text = function(cfg, preview)
+        return string.format("{%06x}Offered To: {%06x}%s [%s] [%02d]",
+            cfg.colors.text, cfg.colors.value,
+            preview and PREVIEW_NAME or nameAndId(bodyguard.playerName, bodyguard.playerId),
+            formatNumber(bodyguard.price[0]),
+            secondsLeft(timers.Vest))
+    end
 }
 
-local pedCountOffset -- see PedsCount: 1 under real SAMPFUNCS+CLEO, else 0
+defs.OfferedFrom = {
+    visible = function(cfg, preview)
+        return preview or namedTargetVisible(accepter.playerName, accepter.playerId)
+    end,
+    text = function(cfg, preview)
+        return string.format("{%06x}Offered From: {%06x}%s [%s]",
+            cfg.colors.text, cfg.colors.value,
+            preview and PREVIEW_NAME or nameAndId(accepter.playerName, accepter.playerId),
+            formatNumber(accepter.price[0]))
+    end
+}
 
-local elements = {
-    OfferedTo = {
-        textFunc = function()
-            local offeredTo = string.format("%s (%d)", _str(bodyguard.playerName):gsub("_", " "), bodyguard.playerId[0])
-            local timeLeft = math.ceil(timers.Vest.timer - (os.clock() - timers.Vest.last))
-            return string.format("{%06x}Offered To: {%06x}%s [%s] [%02d]", Elements.OfferedTo.colors.text, Elements.OfferedTo.colors.value, menu.Settings.window[0] and "Player_Name (ID)" or offeredTo, formatNumber(bodyguard.price[0]), (timeLeft > 0 and timeLeft or 0) or 0)
-        end,
-        isVisible = function()
-            return (_str(bodyguard.playerName) and _str(bodyguard.playerName) ~= "" and bodyguard.playerId[0] and bodyguard.playerId[0] ~= -1) or menu.Settings.window[0]
+--[[
+    With real SAMPFUNCS.asi + CLEO.asi the streamed count runs one high, so
+    subtract 1; under SF.lua + RakLua it is already right. Detected via loaded
+    modules - isSampfuncsLoaded() cannot be used, because RakLua's
+    compatibility shim fakes it to true. Resolved on first use, not at module
+    load: getModuleHandle is not available to the plain-luajit smoke.
+]]
+local pedCountOffset
+defs.PedsCount = {
+    visible = function() return true end,
+    text = function(cfg)
+        if not pedCountOffset then
+            pedCountOffset = (getModuleHandle("SAMPFUNCS.asi") ~= 0 and getModuleHandle("CLEO.asi") ~= 0) and 1 or 0
         end
-    },
-    OfferedFrom = {
-        textFunc = function()
-            local offeredFrom = string.format("%s (%d)", _str(accepter.playerName):gsub("_", " "), accepter.playerId[0])
-            return string.format("{%06x}Offered From: {%06x}%s [%s]", Elements.OfferedFrom.colors.text, Elements.OfferedFrom.colors.value, menu.Settings.window[0] and "Player_Name (ID)" or offeredFrom, formatNumber(accepter.price[0]))
-        end,
-        isVisible = function()
-            return (_str(accepter.playerName) and _str(accepter.playerName) ~= "" and accepter.playerId[0] and accepter.playerId[0] ~= -1) or menu.Settings.window[0]
-        end
-    },
-    PedsCount = {
-        textFunc = function()
-            -- With real SAMPFUNCS.asi + CLEO.asi the streamed count runs one
-            -- high, so subtract 1; under SF.lua + RakLua it's already right.
-            -- Detected via loaded modules: isSampfuncsLoaded() can't be used
-            -- here because RakLua's compatibility shim fakes it to true.
-            -- Computed on first draw (getModuleHandle isn't available to the
-            -- plain-luajit smoke at module load).
-            if not pedCountOffset then
-                pedCountOffset = (getModuleHandle("SAMPFUNCS.asi") ~= 0 and getModuleHandle("CLEO.asi") ~= 0) and 1 or 0
-            end
-            local pedCount = sampGetPlayerCount(true) - pedCountOffset
-            return string.format("{%06x}Peds: {%06x}%d", Elements.PedsCount.colors.text, Elements.PedsCount.colors.value, pedCount)
-        end,
-        isVisible = function()
-            return true
-        end
-    },
-    AutoFind = {
-        textFunc = function()
-            local playerName = string.format("%s (%d)", _str(autofind.playerName):gsub("_", " "), autofind.playerId[0])
-            local timeLeft = math.ceil(timers.Find.timer - (os.clock() - timers.Find.last))
-            local locationText = menu.Settings.window[0] and " [Location]" or (_str(autofind.location) == "" and "" or (" [" .. _str(autofind.location) .. "]"))
-            return string.format("{%06x}Auto Find: {%06x}%s [%02d]%s", Elements.AutoFind.colors.text, Elements.AutoFind.colors.value, menu.Settings.window[0] and "Player_Name (ID)" or playerName, timeLeft < 0 and 0 or timeLeft, locationText)
-        end,
-        isVisible = function()
-            return (_str(autofind.playerName) and _str(autofind.playerName) ~= "" and autofind.playerId[0] and autofind.playerId[0] ~= -1 and Settings.autoFind[0]) or menu.Settings.window[0]
-        end
-    },
-    LastBackup = {
-        textFunc = function()
-            local lastBackup = string.format("%s (%d)", _str(backup.playerName):gsub("_", " "), backup.playerId[0])
-            return string.format("{%06x}Last Backup: {%06x}%s [%s]", Elements.LastBackup.colors.text, Elements.LastBackup.colors.value, menu.Settings.window[0] and "Player_Name (ID)" or lastBackup, menu.Settings.window[0] and "Location" or _str(backup.location))
-        end,
-        isVisible = function()
-            return (_str(backup.playerName) and _str(backup.playerName) ~= "" and backup.playerId[0] and backup.playerId[0] ~= -1) or menu.Settings.window[0]
-        end
-    },
-    FactionBadge = {
-        textFunc = function()
-            local okId, playerId = sampGetPlayerIdByCharHandle(ped)
-            if not okId then return "" end
+        return string.format("{%06x}Peds: {%06x}%d",
+            cfg.colors.text, cfg.colors.value, sampGetPlayerCount(true) - pedCountOffset)
+    end
+}
 
-            -- We are getting the local peds color not another players color should be safe
-            local playerColor = colors.stripAlpha(sampGetPlayerColor(playerId))
-            local badges = factions.badges[playerColor] or extraBadges[playerColor]
-
-            -- If there is no match just return "No Badge"
-            local displayBadges = badges and string.format("{%06x}%s", playerColor, badges) or "No Badge"
-            return displayBadges
-        end,
-        isVisible = function()
-            return (_str(Settings.mode) == "Faction" and true or false) or menu.Settings.window[0]
+defs.AutoFind = {
+    visible = function(cfg, preview)
+        return preview or (Automation.autoFind[0] and namedTargetVisible(autofind.playerName, autofind.playerId))
+    end,
+    text = function(cfg, preview)
+        local location
+        if preview then
+            location = " [Location]"
+        else
+            local where = _str(autofind.location)
+            location = where == "" and "" or (" [" .. where .. "]")
         end
+        return string.format("{%06x}Auto Find: {%06x}%s [%02d]%s",
+            cfg.colors.text, cfg.colors.value,
+            preview and PREVIEW_NAME or nameAndId(autofind.playerName, autofind.playerId),
+            secondsLeft(timers.Find), location)
+    end
+}
+
+defs.LastBackup = {
+    visible = function(cfg, preview)
+        return preview or namedTargetVisible(backup.playerName, backup.playerId)
+    end,
+    text = function(cfg, preview)
+        return string.format("{%06x}Last Backup: {%06x}%s [%s]",
+            cfg.colors.text, cfg.colors.value,
+            preview and PREVIEW_NAME or nameAndId(backup.playerName, backup.playerId),
+            preview and "Location" or _str(backup.location))
+    end
+}
+
+defs.FactionBadge = {
+    visible = function(cfg, preview)
+        return preview or _str(Settings.mode) == "Faction"
+    end,
+    text = function()
+        local okId, playerId = sampGetPlayerIdByCharHandle(ped)
+        if not okId then return "" end
+
+        -- The LOCAL ped's colour, never another player's, so the validated
+        -- id chokepoint is not needed here (docs/CRASH_ANALYSIS.md #6).
+        local playerColor = colors.stripAlpha(sampGetPlayerColor(playerId))
+        local badges = factions.badges[playerColor] or extraBadges[playerColor]
+        if not badges then return "No Badge" end
+        return string.format("{%06x}%s", playerColor, badges)
+    end
+}
+
+-- ---------------------------------------------------------------------------
+-- Slots: one live record per element, allocated once
+-- ---------------------------------------------------------------------------
+local slots = {}       -- key -> slot
+local order = {}       -- slots in ORDER, the array both passes walk
+local boundTo          -- the config table `order` was built from
+
+local function newSlot(key, cfg)
+    return {
+        key = key, def = defs[key], cfg = cfg,
+        font = nil, fontKey = nil,
+        text = nil, width = 0, height = 0, factor = 0,
+        visible = false,
+        stamp = -1,        -- last refresh, os.clock()
+        errStamp = -1,     -- last logged failure
     }
-}
-
-for name, element in pairs(elements) do
-    dragState[name] = {dragging = false, offsetX = 0, offsetY = 0}
 end
 
+local function slotFor(key, cfg)
+    local slot = slots[key]
+    if slot then
+        slot.cfg = cfg
+        return slot
+    end
+    slot = newSlot(key, cfg)
+    slots[key] = slot
+    return slot
+end
+
+--[[
+    Rebuild `order` from the config table. Cheap and idempotent: it returns
+    immediately unless the config table IDENTITY changed, which is what a full
+    config reload looks like from here. `force` is for createFonts, which is
+    also the "the user just reset everything" path.
+]]
+local function bindElements(force)
+    local cfg = elementsConfig()
+    if type(cfg) ~= 'table' then return false end
+    if boundTo == cfg and not force and #order > 0 then return true end
+
+    boundTo = cfg
+    for i = #order, 1, -1 do order[i] = nil end
+    for i = 1, #ORDER do
+        local key = ORDER[i]
+        local elementCfg = cfg[key]
+        if elementCfg and defs[key] then
+            order[#order + 1] = slotFor(key, elementCfg)
+        end
+    end
+    return #order > 0
+end
+
+-- ---------------------------------------------------------------------------
+-- Fonts
+-- ---------------------------------------------------------------------------
+--[[
+    Bring a slot's font in line with its config, holding exactly one reference.
+
+    The spec key short-circuits the common case: drawElements calls this only
+    when the slot has no font, and createFont is only reached from a settings
+    widget, but the widget fires on EVERY keystroke in the font-name box and
+    every repeat of the size arrows - and most of those leave the spec
+    unchanged (a name that is still being typed is not a font that exists).
+    swap() then hands back the same handle, having allocated nothing.
+]]
+local function syncFont(slot)
+    local cfg = slot.cfg
+    if not cfg then return nil end
+
+    local name = _str(cfg.font)
+    local size = cfg.size[0]
+    local flags = render.flags(cfg.flags)
+    local key = name .. '\0' .. size .. '\0' .. flags
+    if slot.font ~= nil and slot.fontKey == key then return slot.font end
+
+    local font = render.swap(slot.font, name, size, flags)
+    slot.font = font
+    slot.fontKey = (font ~= nil) and key or nil
+    slot.height = render.height(font)
+
+    -- Force a full refresh, TEXT INCLUDED. `stamp` alone is not enough: the
+    -- refresh only re-measures when the string changed, and changing the font
+    -- size does not change the string - so the element would keep the width it
+    -- was measured at in the old face, and both its alignment and its drag box
+    -- would stay wrong until the text happened to tick over.
+    slot.stamp = -1
+    slot.text = nil
+    return font
+end
+
+--- (Re)build one element's font. Called by ui/widgets on every font edit.
 local function createFont(name, element)
-    local flag_sum = 0
-
-    for flagName, flagValue in pairs(flagValues) do
-        if element.flags[flagName][0] then
-            flag_sum = flag_sum + flagValue
-        end
+    if not defs[name] then return nil end
+    bindElements()
+    local slot = slots[name]
+    if not slot then
+        if not element then return nil end
+        slot = slotFor(name, element)
+    elseif element then
+        slot.cfg = element
     end
-
-    myFonts[name] = renderCreateFont(_str(element.font), element.size[0], flag_sum)
+    return syncFont(slot)
 end
 
+--- (Re)build every element's font. Startup, config load and config reset.
 local function createFonts()
-    for name, element in pairs(Elements) do
-        createFont(name, element)
-    end
+    if not bindElements(true) then return end
+    for i = 1, #order do syncFont(order[i]) end
 end
 
-local function getAlignment(type, width)
-    local align = 0
-    if type == "center" then
-        align = width / 2
-    elseif type == "right" then
-        align = width
+-- ---------------------------------------------------------------------------
+-- Refresh
+-- ---------------------------------------------------------------------------
+--[[
+    Every value on screen is a whole-second countdown, a player name, an id or
+    a count, so re-deriving them sixty times a second buys nothing. 250 ms is
+    fast enough that a countdown never visibly skips (UI_OPTIMIZATION_PLAN
+    Phase C, item 9).
+
+    The width is the expensive half - a native measurement - and it is taken
+    only when the STRING changed. A ticking countdown changes the text once a
+    second; a name or a count usually does not change at all.
+]]
+local REFRESH = 0.25
+
+local function refresh(slot, now, preview)
+    if now - slot.stamp < REFRESH then return end
+    slot.stamp = now
+
+    local cfg, def = slot.cfg, slot.def
+    slot.factor = render.alignFactor(_str(cfg.align))
+
+    local ok, visible = pcall(def.visible, cfg, preview)
+    if not ok then
+        report(slot, visible, now)
+        slot.visible = false
+        return
+    end
+    if not visible then
+        slot.visible = false
+        return
     end
 
-    return align
+    local okText, text = pcall(def.text, cfg, preview)
+    if not okText then
+        report(slot, text, now)
+        slot.visible = false
+        return
+    end
+    if type(text) ~= 'string' or text == '' then
+        slot.visible = false
+        return
+    end
+
+    if text ~= slot.text then
+        slot.text = text
+        slot.width = render.measure(slot.font, render.plain(text))
+    end
+    slot.visible = true
 end
 
--- Element text/visibility/width refresh at 4 Hz instead of per frame (UI
--- plan Phase C): every displayed value is an integer countdown, name or
--- count, and the old path ran string.format + a gsub + a native text
--- measurement per element per frame. Position is NOT cached (dragging
--- stays perfectly live).
-local elementStateCache = {}
-local function getElementState(key, value)
-    local now = os.clock()
-    local cached = elementStateCache[key]
-    if not cached then
-        cached = { stamp = -1 }
-        elementStateCache[key] = cached
-    end
-    if now - cached.stamp > 0.25 then
-        cached.stamp = now
-        cached.visible = elements[key].isVisible()
-        local font = myFonts[key]
-        if cached.visible and font then
-            local text = elements[key].textFunc()
-            cached.text = text
-            cached.width = renderGetFontDrawTextLength(font, removeHexBrackets(text))
-            cached.height = renderGetFontDrawHeight(font)
-        end
-    end
-    return cached
-end
-
+-- ---------------------------------------------------------------------------
+-- Draw
+-- ---------------------------------------------------------------------------
 local function drawElements()
-    for key, value in pairs(Elements) do
-        if not value.enable[0] or not elements[key] then
-            goto continue
+    if not bindElements() then return end
+
+    -- Resolved on the first element that actually has work, so a HUD with
+    -- everything switched off costs one array walk and no calls at all.
+    local now, preview
+
+    for i = 1, #order do
+        local slot = order[i]
+        local cfg = slot.cfg
+        if cfg.enable[0] then
+            local font = slot.font or syncFont(slot)
+            if font ~= nil then
+                if not now then
+                    now = os.clock()
+                    preview = previewMode()
+                end
+                refresh(slot, now, preview)
+                if slot.visible then
+                    local pos = cfg.pos
+                    render.draw(font, slot.text, pos.x - slot.width * slot.factor, pos.y, -1)
+                end
+            end
         end
-
-        local font = myFonts[key]
-        if not font then
-            goto continue
-        end
-
-        local state = getElementState(key, value)
-        if not state.visible or not state.text then
-            goto continue
-        end
-
-        local align = getAlignment(_str(value.align), state.width)
-        renderFontDrawText(font, state.text, value.pos.x - align, value.pos.y, -1)
-
-        ::continue::
     end
 end
 
+-- ---------------------------------------------------------------------------
+-- Drag
+-- ---------------------------------------------------------------------------
+-- One slot at a time. The grab offset is stored against the element's LEFT
+-- edge, so the alignment factor only has to be applied once, on write-back.
+local dragSlot, dragOffsetX, dragOffsetY = nil, 0, 0
+
+--- Whether an element is being dragged right now. Replaces the old
+--- `elementDragged` global, which lived in the entry and nothing else read.
+function M.isDragging() return dragSlot ~= nil end
+
+-- Screen edges, matching the old margins exactly.
+local MARGIN_RIGHT, MARGIN_BOTTOM = 4, 3
+
+local function clampInto(value, limit)
+    if value < 0 then return 0 end
+    if value > limit then return limit end
+    return value
+end
+
+local function beginDrag(slot, mx, my)
+    dragSlot = slot
+    dragOffsetX = mx - (slot.cfg.pos.x - slot.width * slot.factor)
+    dragOffsetY = my - slot.cfg.pos.y
+end
+
+local function moveDrag(mx, my)
+    local slot = dragSlot
+    local cfg = slot.cfg
+    local res = screenVec()
+    local left = clampInto(mx - dragOffsetX, math.max(0, res.x - slot.width - MARGIN_RIGHT))
+    local top = clampInto(my - dragOffsetY, math.max(0, res.y - slot.height - MARGIN_BOTTOM))
+    cfg.pos.x = left + slot.width * slot.factor
+    cfg.pos.y = top
+end
+
+local function hitTest(mx, my)
+    -- Reverse of the draw order: the element on top is the one you grab.
+    for i = #order, 1, -1 do
+        local slot = order[i]
+        local cfg = slot.cfg
+        if cfg.enable[0] and slot.visible and slot.font ~= nil and slot.width > 0 then
+            local left = cfg.pos.x - slot.width * slot.factor
+            local top = cfg.pos.y
+            if mx >= left and mx <= left + slot.width
+               and my >= top and my <= top + slot.height then
+                return slot
+            end
+        end
+    end
+    return nil
+end
+
+--[[
+    Edit-mode drag. Called from onD3DPresent only while the settings window is
+    open, and always AFTER drawElements - which is what keeps width/height/
+    factor fresh here without this pass refreshing anything itself.
+]]
 local function dragElements()
-    if not isCursorActive() then return end
-
-    for key, value in pairs(Elements) do
-        if not value.enable[0] or not elements[key] then
-            goto continue
-        end
-
-        local font = myFonts[key]
-        if not font then
-            goto continue
-        end
-
-        local state = getElementState(key, value)
-        if not state.visible or not state.text then
-            goto continue
-        end
-
-        local width = state.width
-        local height = state.height
-        local align = getAlignment(_str(value.align), width)
-
-        local pos = value.pos
-
-        if isKeyJustPressed(VK_LBUTTON) and not elementDragged[0] then
-            if mousePos.x >= pos.x - align and mousePos.x <= (pos.x - align + width) and
-               mousePos.y >= pos.y and mousePos.y <= (pos.y + height) then
-                dragState[key].dragging = true
-                dragState[key].offsetX = mousePos.x - (pos.x - align)
-                dragState[key].offsetY = mousePos.y - pos.y
-                elementDragged[0] = true
-            else
-                elementDragged[0] = false
-            end
-        end
-
-        if dragState[key].dragging then
-            local newX = mousePos.x - dragState[key].offsetX + align
-            local newY = mousePos.y - dragState[key].offsetY
-
-            local left = newX - align
-            local top = newY
-            local maxLeft = math.max(0, screenRes.x - width - 4)
-            local maxTop = math.max(0, screenRes.y - height - 3)
-
-            if left < 0 then left = 0 end
-            if top < 0 then top = 0 end
-            if left > maxLeft then left = maxLeft end
-            if top > maxTop then top = maxTop end
-
-            pos.x = left + align
-            pos.y = top
-        end
-
-        if wasKeyReleased(VK_LBUTTON) then
-            if dragState[key].dragging then
-                dragState[key].dragging = false
-                elementDragged[0] = false
-            end
-        end
-
-        ::continue::
+    if not isCursorActive() then
+        dragSlot = nil
+        return
     end
+    if not bindElements() then return end
+
+    local mouse = mouseVec()
+    local mx, my = mouse.x, mouse.y
+
+    if dragSlot then
+        if dragSlot.cfg.enable[0] then
+            moveDrag(mx, my)
+        else
+            dragSlot = nil    -- switched off mid-drag
+        end
+        if wasKeyReleased(VK_LBUTTON) then dragSlot = nil end
+        return
+    end
+
+    -- Two native key polls per frame, not two per element per frame.
+    if not isKeyJustPressed(VK_LBUTTON) then return end
+
+    local slot = hitTest(mx, my)
+    if slot then beginDrag(slot, mx, my) end
 end
 
--- Entry-facing wiring points; the elements table stays module-private.
+-- ---------------------------------------------------------------------------
+-- Entry-facing surface; the element definitions stay module-private
+-- ---------------------------------------------------------------------------
 M.createFont = createFont
 M.createFonts = createFonts
-M.getAlignment = getAlignment
 M.drawElements = drawElements
 M.dragElements = dragElements
+
+--- left/center/right offset for a width. Kept for callers outside this module;
+--- everything in here works from the cached factor instead.
+function M.getAlignment(align, width)
+    return (width or 0) * render.alignFactor(align)
+end
+
+--- Release every font this module holds. For script teardown.
+function M.releaseFonts()
+    for i = 1, #order do
+        local slot = order[i]
+        if slot.font ~= nil then
+            render.release(slot.font)
+            slot.font, slot.fontKey, slot.height = nil, nil, 0
+        end
+    end
+end
+
+--- Diagnostics: what the element cache and the shared font cache are holding.
+function M.stats()
+    local enabled, visible = 0, 0
+    for i = 1, #order do
+        local slot = order[i]
+        if slot.cfg.enable[0] then enabled = enabled + 1 end
+        if slot.visible then visible = visible + 1 end
+    end
+    return {elements = #order, enabled = enabled, visible = visible, fonts = render.stats()}
+end
 
 return M

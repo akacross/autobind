@@ -10,9 +10,8 @@
     by the /version command are injected via M.init(core).
 ]]
 
-local M = { _VERSION = '0.4.0' }
+local M = { _VERSION = '0.4.1' }
 
-local wantedM = require('autobind.wanted') -- cached (entry loads it earlier); formatWantedString
 
 -- autobind.vest loads after this module in the entry sequence, so it can't
 -- be top-required here; resolved on first use (a cache hit - command
@@ -23,11 +22,15 @@ local function vest()
     return vestM
 end
 
--- autobind.camera also loads after this module; same lazy resolve.
-local cameraM
-local function camera()
-    cameraM = cameraM or require('autobind.camera')
-    return cameraM
+
+
+-- autobind.keybinds loads EARLIER in the entry sequence, but resolve it the
+-- same way so this file never depends on that ordering (/manual prints the
+-- player's actual shift keys, so it needs getKeybindKeys).
+local keybindsM
+local function keybinds()
+    keybindsM = keybindsM or require('autobind.keybinds')
+    return keybindsM
 end
 
 -- autobind.features loads after this module in the entry sequence, so it
@@ -94,7 +97,7 @@ local clientCommands = {
         desc = "Repeativly finds a player every 20 seconds",
         id = 5,
         func = function(cmd, params)
-            if not Settings.autoFind[0] then
+            if not Automation.autoFind[0] then
                 sampSendChat("/find " .. params)
                 return
             end
@@ -200,43 +203,6 @@ local clientCommands = {
             timers.Vest.timer = vest().setDonorGuardTime(AutoVest.donor[0])
         end
     },
-    camlock = {
-        cmd = "camlock",
-        desc = "Locks the camera view and blocks the Change Camera key",
-        id = 35,
-        func = function(cmd)
-            local locked = camera().setLocked(not Camera.locked[0])
-            formattedAddChatMessage(("Camera %s. (vehicle: %s, on foot: %s)"):format(
-                locked and "locked" or "unlocked",
-                camera().CAR_VIEWS[Camera.car[0]] or Camera.car[0],
-                camera().PED_VIEWS[Camera.ped[0]] or Camera.ped[0]
-            ), locked and clr_GREEN or clr_YELLOW)
-        end
-    },
-    cam = {
-        cmd = "cam",
-        desc = "Sets the vehicle camera view (0=bumper 1=near 2=mid 3=far 5=cinematic)",
-        id = 36,
-        func = function(cmd, params)
-            if not camera().setCarView(tonumber(params)) then
-                formattedAddChatMessage(("USAGE: /%s [0=bumper 1=near 2=mid 3=far 5=cinematic]"):format(cmd))
-                return
-            end
-            formattedAddChatMessage(("Vehicle camera set to %s."):format(camera().CAR_VIEWS[Camera.car[0]]), clr_GREEN)
-        end
-    },
-    camped = {
-        cmd = "camped",
-        desc = "Sets the on-foot camera view (1=near 2=mid 3=far)",
-        id = 37,
-        func = function(cmd, params)
-            if not camera().setPedView(tonumber(params)) then
-                formattedAddChatMessage(("USAGE: /%s [1=near 2=mid 3=far]"):format(cmd))
-                return
-            end
-            formattedAddChatMessage(("On-foot camera set to %s."):format(camera().PED_VIEWS[Camera.ped[0]]), clr_GREEN)
-        end
-    },
     vestall = {
         cmd = "vestall",
         desc = "Allows you to offer vests to all players, bypasses any skin/color restrictions",
@@ -279,117 +245,12 @@ local clientCommands = {
             sampSendChat("/usesprunk")
         end
     },
-    vstorage = {
-        cmd = "v",
-        alt = {"vstorage", "vst"},
-        desc = "Opens or spawns from vehicle storage via slot ID or partial vehicle name",
-        id = 13,
-        func = function(cmd, params)
-            if not VehicleStorage.enable[0] then
-                sampSendChat("/vst")
-                return
-            end
-
-            if not params or params == "" then
-                if VehicleStorage.menu[0] and (not VehicleStorage.chatInputText[0] and not VehicleStorage.chatInput[0]) then
-                    menu.VehicleStorage.window[0] = not menu.VehicleStorage.window[0]
-                else
-                    sampSendChat("/vst")
-                end
-                formattedAddChatMessage(string.format("USAGE: /%s [slot id/partial vehicle name]", cmd))
-                return
-            end
-
-            local playerName, playerId = updateCurrentPlayer(false)
-            if not playerName or not playerId then
-                formattedAddChatMessage("Current playing player not found!")
-                return
-            end
-    
-            VehicleStorage.Vehicles[playerName] = VehicleStorage.Vehicles[playerName] or {}
-            local vehsForPlayer = VehicleStorage.Vehicles[playerName]
-    
-            if #vehsForPlayer == 0 then
-                formattedAddChatMessage("Your vehicles are not yet populated! Spawning selected vehicle if valid...")
-                vehicles.spawning[0] = true
-
-                local possibleIndex = tonumber(params)
-                vehicles.currentIndex[0] = (possibleIndex and possibleIndex > 0) and (possibleIndex - 1) or -1
-                sampSendChat("/vst")
-                return
-            end
-
-            if params ~= "inf" then
-                local parsedIndex = tonumber(params)
-                if parsedIndex then
-                    if parsedIndex < 1 or parsedIndex > 20 then
-                        formattedAddChatMessage("Please pick a number between 1 and 20!")
-                        return
-                    end
-        
-                    local serverIndex = parsedIndex - 1
-        
-                    local foundNumeric = false
-                    for _, vehicleData in ipairs(vehsForPlayer) do
-                        if vehicleData.id == serverIndex then
-                            foundNumeric = true
-                            vehicles.spawning[0] = true
-                            vehicles.currentIndex[0] = serverIndex
-                            sampSendChat("/vst")
-                            break
-                        end
-                    end
-        
-                    if not foundNumeric then
-                        formattedAddChatMessage("No vehicle found at that slot or invalid slot used!")
-                    end
-                    return
-                end
-            end
-
-            local nameMatches = findVehiclesByName(vehsForPlayer, params)
-            local matchCount = #nameMatches
-    
-            if matchCount == 0 then
-                formattedAddChatMessage(("No vehicles found matching '%s'!"):format(params))
-                return
-            elseif matchCount == 1 then
-                local matchedVehicle = nameMatches[1]
-                vehicles.spawning[0] = true
-                vehicles.currentIndex[0] = matchedVehicle.id
-                sampSendChat("/vst")
-            else
-                formattedAddChatMessage(("Multiple matches for '%s' found:"):format(params))
-                for _, vData in ipairs(nameMatches) do
-                    local userSlot = (vData.id or 0) + 1
-                    formattedAddChatMessage(
-                        ("[Slot %d] Vehicle: %s, Status: %s, Location: %s"):format(
-                            userSlot,
-                            vData.vehicle,
-                            vData.status or "N/A",
-                            vData.location or "N/A"
-                        )
-                    )
-                end
-                formattedAddChatMessage(string.format("Use /%s [Slot ID] for the specific vehicle you want.", cmd))
-            end
-        end
-    },
-    resetvst = {
-        cmd = "resetvst", 
-        alt = {"rvst"},
-        desc = "Resets your vehicle storage, will populate vehicles again for the menu",
-        id = 14,
-        func = function(cmd)
-            resetVehicleStorage()
-        end
-    },
     autofarm = {
         cmd = "autofarm",
         desc = "Auto farm job, just type /farm while in harvest truck and drive!",
         id = 15,
         func = function(cmd)
-            Settings.autoFarm[0] = toggleBind("Auto Farm", Settings.autoFarm[0])
+            Automation.autoFarm[0] = toggleBind("Auto Farm", Automation.autoFarm[0])
         end
     },
     autopicklock = {
@@ -403,10 +264,10 @@ local clientCommands = {
                 formattedAddChatMessage(string.format("Fail: {%06x}Keeps trying to pick the lock on failure.", clr_GREY))
             elseif params:match("^success$") then
                 formattedAddChatMessage(string.format("Success: {%06x}Locks personal vehicle and picks the lock again. (Good for leveling up)", clr_GREY))
-                Settings.autoPicklockOnSuccess[0] = toggleBind("Auto Picklock On Success", Settings.autoPicklockOnSuccess[0])
+                Automation.autoPicklockOnSuccess[0] = toggleBind("Auto Picklock On Success", Automation.autoPicklockOnSuccess[0])
             elseif params:match("^fail$") then
                 formattedAddChatMessage(string.format("Fail: {%06x}Keeps trying to pick the lock on failure.", clr_GREY))
-                Settings.autoPicklockOnFail[0] = toggleBind("Auto Picklock On Fail", Settings.autoPicklockOnFail[0])
+                Automation.autoPicklockOnFail[0] = toggleBind("Auto Picklock On Fail", Automation.autoPicklockOnFail[0])
             else
                 formattedAddChatMessage(string.format("USAGE: /%s [success|fail]", cmd))
             end
@@ -613,39 +474,39 @@ local clientCommands = {
             if #params < 1 then
                 formattedAddChatMessage(string.format(
                     "Status: {%06x}%s{%06x}, Current Radio: {%06x}%s.", 
-                    Settings.noRadio[0] and clr_GREEN or clr_RED, 
-                    Settings.noRadio[0] and "On" or "Off",
+                    Radio.noRadio[0] and clr_GREEN or clr_RED, 
+                    Radio.noRadio[0] and "On" or "Off",
                     clr_WHITE,
                     clr_LIGHTBLUE, 
-                    Settings.noRadio[0] and getRadioStationName(currentRadio[0]) or "Radio Off"
+                    Radio.noRadio[0] and getRadioStationName(currentRadio[0]) or "Radio Off"
                 ))
                 formattedAddChatMessage(string.format("USAGE: /%s [channel|tgl|fav|list]", cmd))
                 return
             end
 
             if params:match("^tgl$") then
-                Settings.noRadio[0] = toggleBind("Radio", Settings.noRadio[0])
+                Radio.noRadio[0] = toggleBind("Radio", Radio.noRadio[0])
 
                 safeThread("thread:commands:1", function()
-                    if isCharInAnyCar(ped) and not Settings.noRadio[0] then
+                    if isCharInAnyCar(ped) and not Radio.noRadio[0] then
                         setRadioChannel(12)
                         wait(500)
                     end
     
-                    toggleRadio(Settings.noRadio[0])
+                    toggleRadio(Radio.noRadio[0])
 
-                    if Settings.noRadio[0] then
+                    if Radio.noRadio[0] then
                         wait(500)
-                        setRadioChannel(Settings.favoriteRadio[0])
-                        formattedAddChatMessage(string.format("Radio has been turned on, favorite channel set to {%06x}%s.", clr_LIGHTBLUE, getRadioStationName(Settings.favoriteRadio[0])))
+                        setRadioChannel(Radio.favoriteRadio[0])
+                        formattedAddChatMessage(string.format("Radio has been turned on, favorite channel set to {%06x}%s.", clr_LIGHTBLUE, getRadioStationName(Radio.favoriteRadio[0])))
                     end
                     return
                 end)
             elseif params:match("^fav%s*(%d*)") then
                 local newParams = params:match("^fav%s*(%d*)")
                 if #newParams < 1 then
-                    setRadioChannel(Settings.favoriteRadio[0])
-                    formattedAddChatMessage(string.format("Favorite radio channel has been set to {%06x}%s.", clr_LIGHTBLUE, getRadioStationName(Settings.favoriteRadio[0])))
+                    setRadioChannel(Radio.favoriteRadio[0])
+                    formattedAddChatMessage(string.format("Favorite radio channel has been set to {%06x}%s.", clr_LIGHTBLUE, getRadioStationName(Radio.favoriteRadio[0])))
                 else
                     local channel = tonumber(newParams)
                     if channel and channel >= 0 and channel <= 11 then
@@ -654,7 +515,7 @@ local clientCommands = {
                         -- Fix user tracks
                         if channel == 11 then channel = 24 end
 
-                        Settings.favoriteRadio[0] = channel
+                        Radio.favoriteRadio[0] = channel
 
                         setRadioChannel(channel)
                     else
@@ -675,8 +536,8 @@ local clientCommands = {
                 if channel and channel >= 0 and channel <= 11 then
                     formattedAddChatMessage(string.format("Radio channel has been set to {%06x}%s.", clr_LIGHTBLUE, getRadioStationName(channel)))
                     safeThread("thread:commands:2", function()
-                        if not Settings.noRadio[0] then
-                            Settings.noRadio[0] = true
+                        if not Radio.noRadio[0] then
+                            Radio.noRadio[0] = true
                             toggleRadio(true)
                             wait(500)
                         end
@@ -699,7 +560,7 @@ local clientCommands = {
         desc = "Calls secondary backup over department radio or portable radio",
         id = 25,
         func = function(cmd)
-            Settings.callSecondaryBackup[0] = toggleBind("Secondary Backup", Settings.callSecondaryBackup[0])
+            Faction.callSecondaryBackup[0] = toggleBind("Secondary Backup", Faction.callSecondaryBackup[0])
         end
     },
     playerradio = {
@@ -707,7 +568,7 @@ local clientCommands = {
         desc = "Allows player set radio stations to be played",
         id = 26,
         func = function(cmd)
-            Settings.AllowPlayerRadio[0] = toggleBind("Player Radio", Settings.AllowPlayerRadio[0])
+            Radio.AllowPlayerRadio[0] = toggleBind("Player Radio", Radio.AllowPlayerRadio[0])
         end
     },
     hzradio = {
@@ -716,7 +577,7 @@ local clientCommands = {
         desc = "Disable the horizon radio from being played",
         id = 26.5,
         func = function(cmd)
-            Settings.HZRadio[0] = toggleBind("Horizon Radio", Settings.HZRadio[0])
+            Radio.HZRadio[0] = toggleBind("Horizon Radio", Radio.HZRadio[0])
         end
     },
     loginmusic = {
@@ -725,48 +586,7 @@ local clientCommands = {
         desc = "Disables the horizon login music",
         id = 27,
         func = function(cmd)
-            Settings.LoginMusic[0] = toggleBind("Login Music", Settings.LoginMusic[0])
-        end
-    },
-    hidechargereporter = {
-        cmd = "hidechargereporter",
-        alt = {"hcr"},
-        desc = "Hides the first part of the charge reporter",
-        id = 28,
-        func = function(cmd)
-            Settings.Faction.hideChargeReporter[0] = toggleBind("Combined Charge Reporter", Settings.Faction.hideChargeReporter[0])
-        end
-    },
-    hidearrestreporter = {
-        cmd = "hidearrestreporter",
-        alt = {"har"},
-        desc = "Hides the first part of the arrest reporter",
-        id = 29,
-        func = function(cmd)
-            Settings.Faction.hideArrestReporter[0] = toggleBind("Combined Arrest Reporter", Settings.Faction.hideArrestReporter[0])
-        end
-    },
-    wanted = {
-        cmd = "wanted",
-        desc = "Displays the wanted list in the chat",
-        id = 30,
-        func = function(cmd)
-            if not Wanted.Enabled[0] or not wanted.lawyer[0] then
-                sampSendChat("/wanted")
-                return
-            end
-
-            sampAddChatMessage("__________WANTED LIST__________", clr_ORANGE)
-            if Wanted.List and #Wanted.List > 0 then
-                for _, entry in ipairs(Wanted.List) do
-                    local wantedString = wantedM.formatWantedString(entry, false, false)
-
-                    sampAddChatMessage(wantedString, clr_WHITE)
-                end
-            else
-                sampAddChatMessage("No current wanted suspects.", clr_WHITE)
-            end
-            sampAddChatMessage("________________________________", clr_ORANGE)
+            Radio.LoginMusic[0] = toggleBind("Login Music", Radio.LoginMusic[0])
         end
     },
     blankmessages = {
@@ -811,18 +631,18 @@ local clientCommands = {
             toggleSun(TimeAndWeather.enableSun[0])
         end
     },
-    fastmap = {
-        cmd = "fastmap",
-        desc = "Toggles the fast map",
-        id = 34,
-        func = function(cmd)
-            FastMap.Enable[0] = toggleBind("Fast Map", FastMap.Enable[0])
-        end
-    }
 }
 
 local function registerClientCommands()
     for _, command in pairs(clientCommands) do
+        -- A command belonging to a claim another script owns is not ours to
+        -- register. sampRegisterChatCommand does not arbitrate - and this
+        -- registrar UNREGISTERS first - so registering it anyway would steal
+        -- the command back from the mod that owns the feature behind it.
+        if command.claim and not coreM.owns(command.claim) then
+            goto nextCommand
+        end
+
         if sampIsChatCommandDefined(command.cmd) then
             sampUnregisterChatCommand(command.cmd)
         end
@@ -842,6 +662,8 @@ local function registerClientCommands()
         sampRegisterChatCommand(command.cmd, function(params)
             safeCall("cmd:/" .. command.cmd, command.func, command.cmd, params)
         end)
+
+        ::nextCommand::
     end
 end
 
@@ -853,7 +675,7 @@ local autobindCommands = {
         if #newParams < 1 then
             formattedAddChatMessage(string.format("%s | Type '/%s %s desc' to display the description of all commands.", cmd:upperFirst(), alias, cmd), clr_GREY)
             formattedAddChatMessage(string.format("/%s {%06x}cmds, detectmode, getskin, getanim, reload, debug, saveall, loadall", alias, clr_GREY))
-            formattedAddChatMessage(string.format("/%s {%06x}skins, names, bms, locker, charges, errors, changelog, perf", alias, clr_GREY))
+            formattedAddChatMessage(string.format("/%s {%06x}skins, names, bms, locker, errors, changelog, perf", alias, clr_GREY))
         elseif newParams:match("^desc$") then
             local commandDescriptions = {
                 {cmd = "", desc = "Opens the autobind main menu"},
@@ -867,7 +689,6 @@ local autobindCommands = {
                 {cmd = "names", desc = "Opens the names menu"},
                 {cmd = "bms", desc = "Opens the black market menu"},
                 {cmd = "locker", desc = "Opens the faction locker menu"},
-                {cmd = "charges", desc = "Opens the charges menu"},
                 {cmd = "detectmode", desc = "Delects the mode"},
                 {cmd = "saveall", desc = "Saves all configs"},
                 {cmd = "loadall", desc = "Loads all configs"},
@@ -909,10 +730,8 @@ local autobindCommands = {
             local commandsList = {}
             local commandCount = 0
             for _, command in pairs(clientCommands) do
-                if command.cmd ~= "wanted" then
-                    table.insert(commandsList, string.format("/%s", command.cmd))
-                    commandCount = commandCount + 1
-                end
+                table.insert(commandsList, string.format("/%s", command.cmd))
+                commandCount = commandCount + 1
             end
             table.sort(commandsList)
 
@@ -943,9 +762,7 @@ local autobindCommands = {
         elseif newParams:match("^desc$") then
             local sortedCommands = {}
             for _, command in pairs(clientCommands) do
-                if command.cmd ~= "wanted" then
-                    table.insert(sortedCommands, command)
-                end
+                table.insert(sortedCommands, command)
             end
             table.sort(sortedCommands, function(a, b) return a.id < b.id end)
 
@@ -1027,9 +844,6 @@ local autobindCommands = {
     end,
     ["names"] = function()
         menu.Names.window[0] = not menu.Names.window[0]
-    end,
-    ["charges"] = function()
-        menu.Charges.window[0] = not menu.Charges.window[0]
     end,
     ["skins"] = function()
         menu.Skins.window[0] = not menu.Skins.window[0]

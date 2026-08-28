@@ -7,13 +7,15 @@ Analysis of three SA-MP 0.3.7 client crash reports (`crash.txt`, `crash 2.txt`,
 > file** - "## Crash #6" (render-time fault, module `0x03F20000`) and
 > "## Crash #7 + #8" (render/D3D fault in a large `0x78xxxxxx` module,
 > first seen via `/ab testchat debug bodyguard`, and now on a plain **`/q`
-> quit** - dump #9, 2026-07-29, which reframes it as a fault **inside DXVK's
-> `d3d9.dll`** (D3D9->Vulkan, under Wine/Linux), not a testchat artifact). Neither
-> is part of the HQ-dispatch family
+> quit** - dump #9, which a real module list (2026-07-31) pins to
+> **`d3dx9_43.dll` = MoonLoader's D3DX renderer**, faulting as the DXVK device
+> tears down under Wine/Linux - not DXVK d3d9.dll, not a vendor driver, not a
+> testchat artifact). Neither is part of the HQ-dispatch family
 > below; each is a distinct signature and failure mode. See each section for
 > status: **#6 is now LIKELY RESOLVED** (2026-07-24, HUD/font rendering
-> reworked); **#7 + #8 + #9 remain OPEN** (now pinned to DXVK's `d3d9.dll`; likely
-> a `dxvk.conf` memory-defrag/async race - see the dump #9 update).
+> reworked); **#7 + #8 + #9 remain OPEN** (fault in MoonLoader's D3DX layer during
+> `/q` device teardown - see the dump #9 update). A **fourth family** - open.mp
+> `omp-client.dll` `__fastfail` at spawn - is tracked as "## Crash #10".
 
 ## b30 hardening - a real latent bug, but attribution now IN DOUBT
 
@@ -425,44 +427,58 @@ one machine hitting one deterministic driver fault.
 - `+01F0 -> 0x02BD3A4D` - **samp.dll + 0xB3A4D** (SA-MP's own textdraw/chat
   rendering; `Base 0x02B20000` is samp.dll).
 
-So the real path is **samp.dll -> game CFont -> DXVK `d3d9.dll` (D3D9->Vulkan) ->
-fault**, rasterizing text at screen center. On a `/q` that is almost certainly the
-**server's centered "logging out / quit" textdraw**. This is the same
-**CFont-at-screen-center** signature as **Crash #6** (which faulted in CFont at
-683x384) - so #6 and #7/#8/#9 are plausibly one underlying issue: *2D text handed
-to the display driver, driver faults.*
+Higher on the stack sit **gta_sa.exe CFont** (`0x0053EB17`), **samp.dll**
+(`0x02BD3A4D`), and the floats **960.0, 540.0** (screen center) - a
+2D-text-at-center signature like **Crash #6**. The first read took this as
+"samp textdraw -> driver." **The module list below corrects it:** those are
+higher/residual frames; the *faulting PC* is in MoonLoader's D3DX renderer, not
+samp and not the driver.
 
-**CONFIRMED (2026-07-29) - the faulting module is DXVK's `d3d9.dll`.** The first
-read of this dump ("~10.8 MB span rules out d3d9.dll -> vendor GPU driver") was
-**wrong**: it assumed Microsoft's ~2 MB `d3d9.dll`. This machine runs
-**GTA SA / SA-MP under Wine on Linux (CachyOS)** with **DXVK `v3.0-gplasync`** as
-its `d3d9.dll` (D3D9->Vulkan translation). That file is **7,790,606 bytes
-(7.79 MB)**; its loaded image maps directly onto the measured
-`0x78519000...0x78FA0000` (~10.8 MB) stack span, and its exported symbols
-(`dxvk::D3D9DeviceEx`, `DxvkContext`, `DxvkCsTypedCmd...`) confirm it. So the crash
-PC `0x78A277F1` executes **inside DXVK**, on the D3D9->Vulkan path for SA-MP's
-centered textdraw. GPU is an **NVIDIA RTX 3070**, driver **610.43.03** (a
-beta-branch Vulkan driver) - but the fault PC is in DXVK, not the NVIDIA ICD, so
-DXVK is mishandling/mistranslating something rather than the driver faulting
-directly. (`ECX = 0xF5F5F5F6` / `EAX = 0xC7FFFFFE` at the fault read like a
-dereference through freed/relocated memory, not a valid object.)
+**CORRECTED (2026-07-31) - a real module list arrived and overturns BOTH earlier
+reads.** `sampcmd.log` (2026-07-31 session) finally lists every loaded module with
+its base - the thing every crash dump above lacked. It kills both prior
+attributions of the fault at `0x78A277F1`:
 
-**Leading suspects - the user's `dxvk.conf` enables three experimental features
-at once**, each doing background work that can race the render or the `/q` device
-teardown:
+- **DXVK `d3d9.dll` loads at `0x79c20000`** (7.79 MB, up to `0x7A38E000`) - a clean
+  fit for its file size, and **~11 MB away from the fault**. So the fault is *not*
+  in DXVK d3d9.dll (the earlier "confirmed DXVK, matched by size" was a
+  coincidence), and not a Windows vendor driver (there is none here - it's
+  Wine/Vulkan).
+- **The "~10.8 MB single module" premise was the whole error.** On this Wine setup
+  `0x78xxxxxx`-`0x79xxxxxx` is a **dense stack of ~30 small modules** packed
+  `0x20000`-`0x60000` apart (ASIs, `.cleo` plugins, `d3dx9_43`, `lua51`,
+  `MoonLoader.asi`). A normal call chain threads through a dozen of them and
+  *looks* like one big module. It isn't.
+- **On the real layout, the fault + its entire immediate caller cluster land in
+  `d3dx9_43.dll` @ `0x78860000`** (`0x78A277F1`..`0x78A692F0` = offsets
+  `0x1C77F1`-`0x2092F0`) = **MoonLoader's Direct3D 9 / D3DX font+sprite renderer**
+  (every `render*` API routes through it). Frames just above map into
+  **`crashes.asi`** (the crash-handler ASI, expected on a crashing stack) and
+  `CLEO.asi`.
 
-- `dxvk.enableMemoryDefrag = true` - relocates GPU allocations in the background.
-  A glyph atlas / vertex buffer moved mid-draw is the cleanest explanation for a
-  pointer fault on the text path (and fits the poisoned `ECX`). **Top suspect.**
-- `dxvk.enableAsync = true` (with `numCompilerThreads = 0` = all cores) -
-  gplasync's async pipeline compilation, a known crash source, at max concurrency.
-- `dxvk.allowFse = true` - fullscreen-exclusive; releasing FSE during `/q`
-  teardown is a quit-specific race, fitting "crashes on `/q`."
+So the `/q` fault is a **MoonLoader D3DX-render fault**: a `render*` call
+rasterizing into `d3dx9_43.dll`, which sits on top of DXVK `d3d9.dll` ->
+winevulkan -> the NVIDIA Vulkan driver. DXVK / device teardown is still a plausible
+**trigger** (D3DX draws while the device is released on `/q`), but the faulting PC
+is the **D3DX layer**, not DXVK, not a GPU driver. (`ECX = 0xF5F5F5F6` /
+`EAX = 0xC7FFFFFE` still read like a dereference through freed/relocated memory -
+consistent with drawing against a resource freed during teardown.)
 
-**GTA SA is a 2001 game with a tiny, fixed shader/pipeline set and trivial VRAM
-use**, so async/gplasync (stutter hiding) and memory-defrag (VRAM-pressure relief)
-buy it essentially nothing here while adding exactly the background concurrency
-this fault needs - turning them off is close to pure upside for this title.
+**Who draws through D3DX at quit?** Any MoonLoader `render*` call. autobind's HUD
+uses `renderFontDrawText` (hud.lua:182) - but the clean-unload log (below) shows
+autobind terminated *before* this dump, so it was not autobind's live render; that
+points at another loaded script's D3DX draw (or MoonLoader.asi's own) firing during
+the teardown frame. **carbCrosshair renders via mimgui / `cimguidx9.dll`** (a
+different backend), so it is *not* on this path - though its per-frame ffi ped reads
+were separately gated on terminate/no-ped (2026-07-31, carbCrosshair.lua:766-819).
+
+**DXVK-config angle (now a *trigger* theory, not the fault site).** `dxvk.conf`
+enables `dxvk.enableMemoryDefrag`, `dxvk.enableAsync` (gplasync,
+`numCompilerThreads = 0`), and `dxvk.allowFse` - background work that can perturb
+the device mid-draw or during the `/q` fullscreen/device teardown. Cheap to rule
+out, and GTA SA gains ~nothing from async/defrag, but they no longer explain the
+fault *location* (that's D3DX). GPU/driver context: **NVIDIA RTX 3070**, driver
+**610.43.03** (a beta branch), DXVK **`v3.0-gplasync`** on Wine 11.0 (CachyOS).
 
 **autobind is exonerated by the log.** `moonloader.log` for this quit shows a
 **clean unload** immediately before the dump: `Textures released` ->
@@ -470,10 +486,11 @@ this fault needs - turning them off is close to pure upside for this title.
 `Script terminated. (02358DEC)`. That logged script pointer `02358DEC` is the
 same value sitting at `+0140`/`+0164` on the crash stack, tying the log to this
 dump. `onScriptTerminate` (autobind.lua:2228) ran to completion - autobind's Lua
-did not fault. autobind's own text uses `renderFontDrawText` (hud.lua:182) via
-**moonloader.asi's** font layer, which would leave moonloader frames on the
-stack, not gta_sa CFont + samp.dll. (The `02358DEC` on the stack is residual
-teardown data, not a live autobind call frame.)
+did not fault, and it terminated *before* the crash. (With the corrected fault site
+- d3dx9_43, MoonLoader's own renderer - "moonloader frames on the stack" no longer
+rules autobind in or out; the exoneration now rests purely on the clean,
+fully-logged unload. The `02358DEC` on the stack is residual teardown data, not a
+live autobind call frame.)
 
 **What this changes:**
 
@@ -486,6 +503,61 @@ teardown data, not a live autobind call frame.)
 
 **Next steps (revised for the DXVK/Linux reality, in order):**
 
+0. **Gate MoonLoader render callbacks on terminate / no-ped** (highest leverage now
+   the fault is D3DX, not DXVK). Every `render*` / `imgui.OnFrame` user should bail
+   once its `onScriptTerminate` fires and when there is no valid ped, so nothing
+   draws while the device is released on `/q`. Done for carbCrosshair (2026-07-31).
+
+   **The terminate half is now done everywhere it is ours to do (2026-08-20).**
+   The audit this step asked for was run as a one-command survey over every
+   script in the root that draws, and the answer was that carbCrosshair was the
+   *only* one gated - autobind included, with 12 draw sites. Eight scripts got
+   the gate:
+
+   | Script | Entry points gated |
+   |---|---|
+   | `autobind` | OnFrame + the real `onD3DPresent` + the bootstrap `onD3DPresent` |
+   | `fastmap` | OnFrame + `onD3DPresent` |
+   | `autofps` | `frameActive()` (covers both frames) + `onD3DPresent` |
+   | `autologin` | OnFrame (folded into the existing `window[0]` condition) |
+   | `wanted`, `badge`, `driving`, `reports` | OnFrame |
+
+   The pattern is carbCrosshair's, three parts: a file-local `terminating`
+   flag beside the script refs, `not terminating` in the OnFrame condition (or
+   an early `if terminating then return end` in `onD3DPresent`), and the flag
+   set as the **first** statement in `onScriptTerminate` - before any teardown
+   step, because every one of them can yield or fault and the renderer must not
+   still be drawing while it does.
+
+   **The flag must be a true upvalue.** Check it: `luajit -bl <script> | grep
+   'G\(GET\|SET\).*"terminating"'` must print nothing. A `terminating` that
+   resolved as a global would read nil in the condition, gate nothing, and look
+   exactly like a working fix.
+
+   Autobind's HUD is covered transitively rather than per-call: `drawElements`
+   and `dragElements` run inside `d3dPresentTick`, reached only through the
+   gated `onD3DPresent`, and the bootstrap `renderFontDrawText` calls sit inside
+   `drawBootstrapWindow`, reached only through the gated bootstrap handler.
+
+   **Two scripts deliberately not gated.** `admintools` is a protected build
+   (SHARED_RUNTIME.md section 3.3) - not ours to edit. `VehicleExplosionTimer`
+   is in no MANIFEST table, has no author header, and draws with
+   `renderFontDrawText` inside a `main()` loop with no `onScriptTerminate` at
+   all; it is exposed on `/q`, but gating it means adding a terminate handler to
+   an unowned 28-line script. Both are open.
+
+   **The no-ped half was NOT applied, and that is a judgement call, not an
+   oversight.** carbCrosshair bails on `not doesCharExist(PLAYER_PED)` because a
+   crosshair without a ped is meaningless. That does not generalise: `wanted`'s
+   overlay draws a suspect list that needs no ped and already runs
+   `guards = {spawned = false}`, so a blanket no-ped bail would suppress
+   overlays in states they are wanted in. Apply it per script, where the
+   renderer actually reads ped data.
+
+   **Still unverified against the crash itself.** This is the documented step 0
+   applied as specified, not a confirmed fix - the fault has never been
+   reproduced on demand, so nothing here proves it stops. Steps 1-2 and a real
+   `/q` are what would.
 1. **Edit `dxvk.conf`:** set `dxvk.enableMemoryDefrag = false` and
    `dxvk.enableAsync = false`, then hammer `/q` quit **and** normal play (dump #7
    hit mid-game, not just on quit). Both are all-downside for GTA SA; if the crash
@@ -501,4 +573,59 @@ teardown data, not a live autobind call frame.)
    driver/Wine layer.
 5. **Driver/Wine:** `610.43.03` is a beta branch - a stable NVIDIA driver (and/or
    a different Proton/Wine build) is worth a try, but lower priority since the
-   fault PC is in DXVK, not the NVIDIA ICD.
+   fault PC is in the D3DX / MoonLoader layer, not the driver.
+
+---
+
+## Crash #10 (`sampcmd.log`, 2026-07-31) - FOURTH family, open.mp client `__fastfail` at spawn
+
+A launcher/monitor dump (`sampcmd 2.1.0`, which injects `samp.dll` + `omp-client.dll`
+into `gta_sa.exe` and watches it with a gdb-lite debugger). Distinct from every
+family above: different module, different fault class, different timing. This dump
+also carried the **full loaded-module list** that corrected Crash #9.
+
+**Raw signature**
+
+| Field | Value |
+|---|---|
+| Fault | `0xC0000409` **STACK_BUFFER_OVERRUN / `__fastfail`** |
+| Faulting PC | **`omp-client.dll+0xC463E`** (= `0x793A463E`, inside `omp-client.dll` @ `0x792e0000`, 1.88 MB) |
+| When | **19.6 s after launch**, at spawn-in |
+| Server | `127.0.0.1:7777` (localhost), Horizon Roleplay |
+| Env | Wine 11.0 (CachyOS), Proton-cachyos-slr; SA-MP 0.3.7 **+ open.mp client** |
+
+**What `0xC0000409` means:** not a null-deref (`0xC0000005`). It is a deliberate
+`__fastfail` - omp-client's *own* code detected a smashed stack cookie / failed a
+bounds or CFG check and killed the process. The fault is in the **open.mp client**,
+not `samp.dll`, not `lua51.dll`, not autobind.
+
+**Timeline (cross-referenced with `moonloader.log`, same session):**
+
+- `18:23:03.777` autobind fully initialized (b52)
+- `18:23:18.83` autobind feature threads start (reacting to spawn)
+- `18:23:19.276-.277` gamestate 3, gangzone pool ptr read, fastmap init, "Set message
+  handlers for Horizon Roleplay"
+- **`18:23:20.000` crash** - ~0.7 s later
+
+So it fires right at **spawn-in**, while the server sends its RPC burst. autobind was
+active at the same moment (it also reacts to spawn), which makes it a **suspect by
+timing only** - the fault is in omp-client's compiled code, so autobind is not
+directly executing at the fault.
+
+**Leading theory:** omp-client mishandling a **spawn packet/RPC** from the server
+(server data -> fixed stack buffer -> overflow -> cookie smash -> `__fastfail`),
+independent of autobind. The heavy hook stack (open.mp client + **SAMPFUNCS** +
+MoonLoader + CLEO + ModLoader + ~13 ASIs) under Wine widens the surface; **SAMPFUNCS**
+deep-hooks samp's RPC path and is a known open.mp conflict.
+
+**Tests (in order):**
+
+1. **Drop `-omp` / `omp-client.dll`.** HRP is a SA-MP 0.3.7 server; plain `samp.dll`
+   should connect. If the crash stops, the faulting component is gone. Does not touch
+   autobind.
+2. **If open.mp is wanted:** remove **SAMPFUNCS.asi** (verify autobind's SF
+   integration still works) and update omp-client to the latest build.
+3. **Clear autobind:** one connect with autobind disabled confirms the timing
+   correlation is incidental (expected - the fault is in omp-client, not Lua).
+4. **Different server:** if only HRP triggers it, it is a specific packet omp-client
+   chokes on - worth an open.mp bug report with the module list + offset `+0xC463E`.

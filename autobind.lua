@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b47")
+script_version("1.8.32b53")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -21,8 +21,8 @@ script_url("https://gitlab.com/akacross/autobind/")
 -- lib/akacross/*). Third-party components shipped or required alongside it
 -- (mimgui, inicfg, lanes, carbJsonConfig, RakLua/SF.lua/sampapi, ...) remain
 -- under their own terms and are not relicensed here.
-
--- RakLua/SF.lua/sampapi are not managed by autobind and are not supported
+--
+-- RakLua/SF.lua/sampapi are not managed by this script and are not supported
 -- by me. They have too many compatibility issues, so users must install
 -- them themselves or run with SAMPFUNCS.asi + CLEO.asi.
 if not isSampfuncsLoaded() then
@@ -32,8 +32,8 @@ if not isSampfuncsLoaded() then
         pcall(require, 'sflua')
     end)
     if not ok then
-        print(("[autobind] SAMP compatibility libraries are missing or broken: %s"):format(tostring(err)))
-        print("[autobind] Run with SAMPFUNCS.asi + CLEO.asi. Script cannot continue.")
+        print(("[%s] SAMP compatibility libraries are missing or broken: %s"):format(thisScript().name, tostring(err)))
+        print(("[%s] Run with SAMPFUNCS.asi + CLEO.asi. Script cannot continue."):format(thisScript().name))
         return
     end
 end
@@ -45,6 +45,13 @@ local scriptDesc = thisScript().description
 local scriptUrl = thisScript().url
 local defaultBranch = "beta"
 local shortName = "ab"
+
+-- Exit gate. Set true in onScriptTerminate so the OnFrame draw callback stops
+-- before the D3D teardown. docs/CRASH_ANALYSIS.md step 0 (the #7/#8/#9 family):
+-- the fault fires on a plain /q quit, drawing into a device that is being
+-- released, so a renderer that keeps running through teardown is the exposure.
+-- carbCrosshair.lua:824 is the reference implementation.
+local terminating = false
 local workingDir = getWorkingDirectory()
 
 local versionTypes = {
@@ -76,25 +83,23 @@ local Files = {
     fawesome5 = Paths.fonts .. 'fa-solid-900.ttf',
     trebucbd = Paths.windowsFonts .. 'trebucbd.ttf',
     samsungSans = Paths.fonts .. 'SamsungSans-Medium.ttf',
-    mapIcons = Paths.assets .. 'sa_map_icons.png',
-    map = Paths.assets .. 'sa_map.png',
-    mapHD = Paths.assets .. 'sa_map_hd.png',
     skins = Paths.assets .. 'sa_skins.png',
-    -- DXT-compressed variants: ~zero decode cost vs 1.5-1.8s per PNG; the
-    -- texture loader prefers <name>Dds when the file exists. mapIcons is
-    -- DXT5+mips, atlas padded 4094x68 -> 4096x128 (power-of-two both dims,
-    -- else D3D9 rescales the mipmapped texture at load); ICONS_ATLAS.atlas
-    -- _sizes in fastmap matches the padded 4096x128.
-    mapDds = Paths.assets .. 'sa_map.dds',
-    mapHDDds = Paths.assets .. 'sa_map_hd.dds',
-    skinsDds = Paths.assets .. 'sa_skins.dds',
-    mapIconsDds = Paths.assets .. 'sa_map_icons.dds'
+    -- DXT-compressed variant: ~zero decode cost against the 1.5-1.8s a PNG
+    -- this size takes; the texture loader prefers <name>Dds when it exists.
+    skinsDds = Paths.assets .. 'sa_skins.dds'
+    -- The map atlases moved to the `fastmap` mod (resource/fastmap/). Only the
+    -- skins atlas is still autobind's, for the skins/names menus.
 }
 
 local configFilesNames = {
-    "settings", "family", "faction", "autovest", "elements", "currentplayerinfo", "windows", "lockers", "vehiclestorage", 
-    "timeandweather", "wanted", "charges", "fastmap", "keybinds", "camera"
+    "settings", "radio", "automation", "family", "faction", "autovest", "elements", "currentplayerinfo", "windows",
+    "lockers", "timeandweather", "keybinds"
 }
+-- gearbox/speedo moved to the `driving` mod (config/driving/), wanted/charges
+-- to `wanted`, camera to `camera`, and vehiclestorage to `vstorage`. Their old
+-- files under config/autobind/ are deliberately left on disk, not deleted: each
+-- mod COPIED them on first run, and a user who removes that mod should still find
+-- their settings here. autobind simply stops reading and writing them.
 for _, configName in ipairs(configFilesNames) do
     Files[configName] = Paths.settings .. configName .. ".json"
 end
@@ -160,15 +165,8 @@ local Urls = {
     changelog = branchPrefix .. "changelog.json",
     skins = branchPrefix .. "skins.json",
     names = branchPrefix .. "names.json",
-    charges = branchPrefix .. "charges.json",
-    mapImage = assetsUrl .. "sa_map.png",
-    mapHDImage = assetsUrl .. "sa_map_hd.png",
-    mapIcons = assetsUrl .. "sa_map_icons.png",
     skinImage = assetsUrl .. "sa_skins.png",
-    mapImageDds = assetsUrl .. "sa_map.dds",
-    mapHDImageDds = assetsUrl .. "sa_map_hd.dds",
-    skinImageDds = assetsUrl .. "sa_skins.dds",
-    mapIconsDds = assetsUrl .. "sa_map_icons.dds"
+    skinImageDds = assetsUrl .. "sa_skins.dds"
 }
 
 function updateBranchUrls()
@@ -179,15 +177,8 @@ function updateBranchUrls()
     Urls.changelog = branchPrefix .. "changelog.json"
     Urls.skins = branchPrefix .. "skins.json"
     Urls.names = branchPrefix .. "names.json"
-    Urls.charges = branchPrefix .. "charges.json"
-    Urls.mapImage = assetsUrl .. "sa_map.png"
-    Urls.mapHDImage = assetsUrl .. "sa_map_hd.png"
-    Urls.mapIcons = assetsUrl .. "sa_map_icons.png"
     Urls.skinImage = assetsUrl .. "sa_skins.png"
-    Urls.mapImageDds = assetsUrl .. "sa_map.dds"
-    Urls.mapHDImageDds = assetsUrl .. "sa_map_hd.dds"
     Urls.skinImageDds = assetsUrl .. "sa_skins.dds"
-    Urls.mapIconsDds = assetsUrl .. "sa_map_icons.dds"
 end
 
 local function safeRequire(moduleName)
@@ -286,15 +277,59 @@ local dependencies = {
     {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.1.1"},
     {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.5"},
     {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.2.0"},
-    {required = true, name = "akacross.functions", var = "extra_funcs", localFile = "akacross/functions.lua", version = "0.0.3"}, -- was missing from this manifest: fresh installs had nothing to download it and died at require()
+    {required = true, name = "akacross.functions", var = "extra_funcs", localFile = "akacross/functions.lua", version = "0.0.4"}, -- was missing from this manifest: fresh installs had nothing to download it and died at require()
     {required = true, name = "akacross.cursor", var = "cursorM", localFile = "akacross/cursor.lua", version = "0.2.2"}, -- refcounted cursor/input/player-lock owner; shared with autologin
+    -- UI scaling, promoted out of autobind/ui/scale.lua so the mods split off
+    -- from autobind size through one implementation. autobind/ui/scale.lua is
+    -- now a re-export of this, which makes the entry REQUIRED: without the file
+    -- the shim's require fails and every scaleM.* call site dies with it.
+    {required = true, name = "akacross.scale", var = "sharedScaleM", localFile = "akacross/scale.lua", version = "0.1.0"},
+    -- The window registry, promoted out of this entry (it was written against
+    -- these five pieces: the `menu` descriptors, buildWindowSizes,
+    -- clampWindowPositions, the cursorM.register loop and the render loop).
+    -- REQUIRED: without it there is no render loop and no window draws at all.
+    {required = true, name = "akacross.window", var = "windowM", localFile = "akacross/window.lua", version = "0.1.0"},
+    -- The config registry. autobind.core requires it directly (it replaced the
+    -- four hand-maintained load/save/reset/clear lists in there), so a missing
+    -- file means no config layer at all: REQUIRED.
+    {required = true, name = "akacross.config", var = "configM", localFile = "akacross/config.lua", version = "0.1.0"},
+    -- The shared roleplay facts (mute, identity, org, mode, lawyer). autobind
+    -- feeds it and every mod split out of autobind derives the same facts from
+    -- the same chat stream - see SPLIT_RP.md A3.
+    {required = true, name = "akacross.rp", var = "rpM", localFile = "akacross/rp.lua", version = "0.1.0"},
+    -- MoonLoader's D3D font layer: the refcounted font cache, the measurement
+    -- and the alignment convention that hud.lua, badge.lua, hud.lua (the mod)
+    -- and admintools each had a private copy of. REQUIRED: autobind.hud
+    -- top-requires it, so a missing file means the module fails to load and
+    -- the entry dies with it - the same contract akacross.scale/window/config
+    -- already have.
+    {required = true, name = "akacross.render", var = "renderM", localFile = "akacross/render.lua", version = "0.3.0"},
+    -- The SA-MP textdraw pool reader. OPTIONAL and guarded at its one call
+    -- site: it is new to the shared runtime, and an install whose
+    -- lib/akacross/ predates it must still start. Without it the object-loading
+    -- notice falls back to matching the server's colour tokens directly.
+    {required = false, name = "akacross.textdraw", var = "textdrawM", localFile = "akacross/textdraw.lua", version = "0.1.0"},
+    -- One owner per dialog across scripts, and the local dialog-id blocks.
+    -- Required: without it nothing drives the locker/storage dialogs at all.
+    {required = true, name = "akacross.dialog", var = "dialogM", localFile = "akacross/dialog.lua", version = "0.1.0"},
+    -- Cross-script ownership arbitration. autobind does not use it - it claims
+    -- nothing now that gearbox/speedo and the map/router have their own mods.
+    -- It stays in the manifest purely as the shipping vehicle: `driving` and
+    -- `fastmap` soft-require it and neither has a bootstrap of its own, so this
+    -- is what puts the file on disk. required = false: never block startup on it.
+    {required = false, name = "akacross.claims", localFile = "akacross/claims.lua"},
+    -- Same deal: the shared rebind editor is used by `driving` and `fastmap`,
+    -- not by autobind (which has its own, older one in autobind/keybinds.lua).
+    -- Listed so the bootstrap ships it; never required to start autobind.
+    {required = false, name = "akacross.keybinds", localFile = "akacross/keybinds.lua"},
+    -- Likewise the shared Interface tab (UI scale + the mod's own overlay
+    -- scale). autobind has its own settings UI and does not use it.
+    {required = false, name = "akacross.interface", localFile = "akacross/interface.lua"},
     {required = false, name = "autobind.modules", 
         localFiles = {
             "autobind/core.lua",
             "autobind/utils.lua",
             "autobind/errors.lua",
-            "autobind/fastmap.lua", 
-            "autobind/wanted.lua", 
             "autobind/keybinds.lua", 
             "autobind/commands.lua", 
             "autobind/capture.lua", 
@@ -644,6 +679,7 @@ end
 
 function onD3DPresent()
     -- bootstrap-only handler; replaced by the real one after init
+    if terminating then return end
     pcall(drawBootstrapWindow)
 end
 
@@ -655,9 +691,8 @@ startupStage("dependencies present - initializing")
 -- top of the script; the download phase stays SAMP-call-free regardless.)
 
 -- Modules split out of this file live in lib/autobind/ and load into this
--- same Lua state (most functions stay global transitionally; fastmap is
--- fully module-scoped - use fastmap.*). utils must load before the
--- dependency loop below: it provides compareVersions and
+-- same Lua state (most functions stay global transitionally). utils must load
+-- before the dependency loop below: it provides compareVersions and
 -- removeScriptPath, which the loop's version checks and error paths use.
 -- Self-owned code that ships with every release (autobind modules +
 -- akacross libs). updateScript re-downloads this whole set together with
@@ -688,8 +723,7 @@ local utils = require('autobind.utils')
 utils.init(core)
 local errors = require('autobind.errors') -- provides safeCall/captureError globals; logs to logs/autobind/errors-*.log and optionally reports to a Sentry-compatible API (config/autobind/errors.json)
 errors.init(core)
-local fastmap = require('autobind.fastmap') -- de-globalized: all access via fastmap.* (renderMap, fastmapIconSizesUpdate)
-local wantedM = require('autobind.wanted') -- de-globalized: use wantedM.*; NOT `wanted` - that's the entry's runtime state table (shadowing hazard)
+-- Wanted list + charges moved to the `wanted` mod (config/wanted/, SPLIT_RP.md B3).
 local keybindsM = require('autobind.keybinds') -- de-globalized: use keybindsM.* (locker-key setup/reset, decodeKeyLParam, renderKeybinds)
 local commandsM = require('autobind.commands') -- de-globalized: use commandsM.* (registrars, clientCommands table)
 commandsM.init(core)
@@ -698,8 +732,20 @@ local vestM = require('autobind.vest') -- de-globalized: use vestM.* (resetAccep
 local lockersM = require('autobind.lockers') -- NOT `lockers`: that's the entry's runtime state table (shadowing hazard)
 lockersM.init(core)
 local hudM = require('autobind.hud') -- de-globalized: use hudM.* (createFonts/createFont/drawElements/dragElements)
-local cameraM = require('autobind.camera') -- sticky camera; leaf, only requires memory. Entry owns the terminate unpatch.
 local scaleM = require('autobind.ui.scale') -- centralized resolution-aware UI scaling (leaf: only requires mimgui). See docs/RESPONSIVE_UI_PLAN.md
+
+--[[
+    Cross-script ownership (akacross.claims) is NOT wired here. autobind claims
+    nothing: gearbox/speedo went to `driving`, the map/router to `fastmap`, the
+    wanted list to `wanted` and vehicle storage to `vstorage`, and every one of
+    those was DELETED here rather than left to arbitrate. A deleted feature has
+    nothing to contend for.
+
+    Those mods declare `supersedes = {'autobind'}` and win by default against a
+    script that never claims, so nothing breaks if one is loaded. The module is
+    still shipped by the manifest above, because they need it and none of them
+    has an installer.
+]]
 local widgetsM = require('autobind.ui.widgets') -- before ui.style: pivotTypes there uses getImGuiFontIcon at load
 local styleM = require('autobind.ui.style')
 -- de-globalized (widgets + style): the exports are bound by name here so
@@ -707,7 +753,8 @@ local styleM = require('autobind.ui.style')
 local getImGuiFontIcon, createFontMenuElement = widgetsM.getImGuiFontIcon, widgetsM.createFontMenuElement
 local imguiRGBA, pivotTypes = styleM.imguiRGBA, styleM.pivotTypes
 local apply_custom_style, editColor, undoColor = styleM.apply_custom_style, styleM.editColor, styleM.undoColor
-local setupWindowDraggingAndSize = styleM.setupWindowDraggingAndSize -- needCursor is gone: akacross.cursor owns the cursor decision now
+-- setupWindowDraggingAndSize is no longer bound here: akacross.window places
+-- every window now (styleM still exports it for anything else that wants it).
 local customTitleBar, updateButtonColor = styleM.customTitleBar, styleM.updateButtonColor
 local menusM = require('autobind.ui.menus') -- de-globalized: use menusM.* (settings-tab and top-menu renderers)
 menusM.init(core)
@@ -776,8 +823,7 @@ startupStage("dependency loop done")
 for _, pin in ipairs({
     -- 0.2.1 pins deliberately step past the 0.2.0 depsync markers left by
     -- the b25 in-callback-rename bug, so affected installs retry
-    {name = "core",    mod = core,    file = "autobind/core.lua",    required = "0.3.1"},
-    {name = "fastmap", mod = fastmap, file = "autobind/fastmap.lua", required = "0.3.0"},
+    {name = "core",    mod = core,    file = "autobind/core.lua",    required = "0.3.5"},
     -- pinned for the b30 crash fix: guarantees the safe player-id helpers
     -- reach installs even if only the entry updated (see CRASH_ANALYSIS.md)
     {name = "utils",   mod = utils,   file = "autobind/utils.lua",   required = "0.2.1"},
@@ -788,7 +834,17 @@ for _, pin in ipairs({
     -- suppressing the pointer - it has to reach installs or the diagnostic
     -- advice in the changelog points at a command they do not have.
     {name = "ui.style", mod = styleM,   file = "autobind/ui/style.lua", required = "0.2.1"},
-    {name = "commands", mod = commandsM, file = "autobind/commands.lua", required = "0.4.0"},
+    -- commands 0.4.1 was pinned for /manual + /speedo, both of which moved to
+    -- the `driving` mod. The pin stays: it is still the floor this entry needs.
+    {name = "commands", mod = commandsM, file = "autobind/commands.lua", required = "0.4.1"},
+    -- hud 0.3.0 moved the fonts onto akacross.render (refcounted, so the
+    -- settings menu stops leaking a D3D font per keystroke) and took over the
+    -- drag state that `elementDragged` used to hold in this entry. The entry
+    -- calls hudM.init, which 0.2.1 does not have, and no longer declares
+    -- elementDragged, which 0.2.1 indexes - an install left on the old module
+    -- raises on every frame the elements editor is open (safeCall catches it,
+    -- so it is a dead drag and a full error log rather than a crash).
+    {name = "hud",      mod = hudM,      file = "autobind/hud.lua",      required = "0.3.0"},
 }) do
     local installedVersion = (pin.mod and pin.mod._VERSION) or "0.0.0"
     if compareVersions(installedVersion, pin.required) == -1 then
@@ -936,36 +992,67 @@ screenRes.x, screenRes.y = getScreenResolution()
 mousePos = imgui.ImVec2(0, 0)
 mousePos.x, mousePos.y = getCursorPos()
 
-chargeList = {Charges = {}}
-
 -- Config Tables
+--
+-- SPLIT_RP.md A2: Settings was a 26-key grab-bag read from 144 sites, mixing
+-- script infrastructure with per-feature toggles, and every mod split out of
+-- autobind would have inherited a copy of it. The feature toggles now live with
+-- their feature (Radio, Automation, AutoVest's frisk rules, Faction's backup),
+-- and what is left here is genuinely script-wide.
+--
+-- The moved keys stay below marked DEPRECATED for one release: cjc merges a
+-- config file into its table key by key, so deleting them outright would drop
+-- the user's saved values on the floor. core.migrateConfigs copies each one to
+-- its new home once (gated on configVersion), after which these are dead
+-- weight and can be deleted.
 Settings = {
+    configVersion = new.int(0),   -- schema version; see core.migrateConfigs
     enableDebugMessages = new.bool(false),
     checkForUpdatesAtStart = new.bool(true),
     updateInProgress = new.bool(false),
     lastVersion = new.char[32](""),
     fetchBeta = new.bool(false),
     autoReconnect = new.bool(true),
+    mode = new.char[32]("Civilian"),
+    blankMessagesAtConnection = new.bool(true),
+    -- DEPRECATED, migrated to Automation
     autoRepair = new.bool(true),
     autoFind = new.bool(true),
     autoPicklockOnFail = new.bool(true),
     autoPicklockOnSuccess = new.bool(false),
     autoFarm = new.bool(false),
+    -- DEPRECATED, migrated to Radio
     noRadio = new.bool(false),
     favoriteRadio = new.int(6),
-    callSecondaryBackup = new.bool(false),
-    notifySkins = new.bool(false),
-    notifyMaps = new.bool(false),
-    notifyMapIcons = new.bool(false),
-    mode = new.char[32]("Civilian"),
     AllowPlayerRadio = new.bool(true),
     HZRadio = new.bool(true),
     LoginMusic = new.bool(true),
+    -- DEPRECATED, migrated to Faction
+    callSecondaryBackup = new.bool(false),
+    -- DEPRECATED, migrated to AutoVest
     mustTargetToFrisk = new.bool(false),
     mustAimToFrisk = new.bool(true),
     friskOnlyInjured = new.bool(true),
-    blankMessagesAtConnection = new.bool(true),
     uiScale = new.float(1.0) -- user UI-scale multiplier (Phase 3 slider); 1.0 = auto resolution scaling only
+}
+
+-- Radio and audio: /radio, /playerradio, /hzradio, /loginmusic.
+Radio = {
+    noRadio = new.bool(false),
+    favoriteRadio = new.int(6),
+    AllowPlayerRadio = new.bool(true),
+    HZRadio = new.bool(true),
+    LoginMusic = new.bool(true)
+}
+
+-- The "do it for me" toggles, one per command: /autofind, /autofarm,
+-- /autopicklock, and auto-accepting repair offers.
+Automation = {
+    autoFind = new.bool(true),
+    autoFarm = new.bool(false),
+    autoPicklockOnFail = new.bool(true),
+    autoPicklockOnSuccess = new.bool(false),
+    autoRepair = new.bool(true)
 }
 
 Family = {
@@ -978,12 +1065,11 @@ Family = {
 
 Faction = {
     type = new.char[32](""),
+    callSecondaryBackup = new.bool(false),   -- SPLIT_RP.md A2, was Settings
     frequency = new.int(0),
     turf = new.bool(true),
     modifyRadioChat = new.bool(false),
     autoBadge = new.bool(true),
-    hideChargeReporter = new.bool(false),
-    hideArrestReporter = new.bool(false),
     showCades = new.bool(true),
     showCadesLocal = new.bool(false),
     showSpikes = new.bool(true),
@@ -1001,6 +1087,10 @@ Faction = {
 
 AutoVest = {
     autoGuard = new.bool(true),
+    -- frisk rules: who the frisk keybind is allowed to target (SPLIT_RP.md A2)
+    mustTargetToFrisk = new.bool(false),
+    mustAimToFrisk = new.bool(true),
+    friskOnlyInjured = new.bool(true),
     guardFeatures = new.bool(true),
     acceptFeatures = new.bool(true),
     price = new.int(200),
@@ -1085,14 +1175,9 @@ Windows = {
     positions = {
         Confirm = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
         Settings = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
-        VehicleStorage = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
         Skins = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
-        Charges = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
         Names = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
-        FastMap = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
-        Wanted = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
         ATM = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
-        MiniMap = imgui.ImVec2(screenRes.x - (screenRes.x * 0.5), screenRes.y - (screenRes.y * 0.5))
     },
     -- Persisted open/closed state per window. Each menu[name].window bool is a
     -- SHARED reference to the matching entry here (wired right after the menu
@@ -1102,14 +1187,9 @@ Windows = {
     -- deliberately omitted so it can't auto-reopen on launch.
     states = {
         Settings = new.bool(false),
-        Charges = new.bool(false),
         Names = new.bool(false),
         Skins = new.bool(false),
         ATM = new.bool(false),
-        VehicleStorage = new.bool(false),
-        Wanted = new.bool(true),
-        FastMap = new.bool(false),
-        MiniMap = new.bool(true)
     },
     colors = {
         titleBar = imgui.ImVec4(imguiRGBA.TWPURPLE.x, imguiRGBA.TWPURPLE.y, imguiRGBA.TWPURPLE.z, imguiRGBA.TWPURPLE.w),
@@ -1139,22 +1219,6 @@ Lockers = {
     }
 }
 
-VehicleStorage = {
-    Vehicles = {},
-    enable = new.bool(true),
-    menu = new.bool(true),
-    chatInput = new.bool(true),
-    chatInputText = new.bool(false),
-    ShowBackground = new.bool(true),
-    BackgroundColor = imgui.ImVec4(imguiRGBA.BLACK.x, imguiRGBA.BLACK.y, imguiRGBA.BLACK.z, imguiRGBA.BLACK.w),
-    ShowBorder = new.bool(true),
-    BorderColor = imgui.ImVec4(imguiRGBA.WHITE.x, imguiRGBA.WHITE.y, imguiRGBA.WHITE.z, imguiRGBA.WHITE.w),
-    BorderSize = new.float[1](2.0),
-    Pivot = imgui.ImVec2(0.5, 0.0),
-    Padding = imgui.ImVec2(8.0, 8.0),
-    Rounding = new.float[1](5.0)
-}
-
 TimeAndWeather = {
     hour = new.int(12),
     minute = new.int(0),
@@ -1167,72 +1231,12 @@ TimeAndWeather = {
     enableSun = new.bool(true)
 }
 
-Wanted = {
-    Enabled = new.bool(false),
-    List = {},
-    BackgroundColor = imgui.ImVec4(imguiRGBA.BLACK.x, imguiRGBA.BLACK.y, imguiRGBA.BLACK.z, imguiRGBA.BLACK.w),
-    ShowBackground = new.bool(true),
-    BorderColor = imgui.ImVec4(imguiRGBA.WHITE.x, imguiRGBA.WHITE.y, imguiRGBA.WHITE.z, imguiRGBA.WHITE.w),
-    ShowBorder = new.bool(true),
-    RefreshColor = clr_TEAM_GROVE_COLOR,
-    ShowRefresh = new.bool(true),
-    ShowPreview = new.bool(true),
-    AFKTextColor = clr_TWRED,
-    MostWantedColor = clr_TWRED,
-    ShowAFK = new.bool(true),
-    BorderSize = new.float[1](2.0),
-    Pivot = imgui.ImVec2(0.5, 1.0),
-    Padding = imgui.ImVec2(8.0, 8.0),
-    Rounding = new.float[1](5.0),
-    Stars = new.bool(true),
-    Ping = new.bool(false),
-    Timer = new.float[1](8.0),
-    Expiry = {
-        disconnected = new.float[1](10.0),
-        lawyerd = new.float[1](10.0),
-        processed = new.float[1](10.0),
-        cleared = new.float[1](10.0)
-    }
-}
+-- Wanted list + charges config moved to the `wanted` mod (config/wanted/).
 
-Charges = {
-    List = {}
-}
+-- FastMap/Gps config moved to the `fastmap` mod (config/fastmap/).
 
-FastMap = {
-    Enable = new.bool(false),
-    UseHD = new.bool(false),
-    FixedNorth = new.bool(true),
-    Waypoint = new.bool(false),
-    AutoWaypoint = new.bool(false),
-    WaypointPos = imgui.ImVec2(0, 0),
-    IconScale = new.float[1](2.0),
-    -- separate border-frame colors for the two map windows (editable in the
-    -- Fast Map settings tab); default to the theme accent.
-    BorderColor = imgui.ImVec4(imguiRGBA.TWPURPLE.x, imguiRGBA.TWPURPLE.y, imguiRGBA.TWPURPLE.z, 1.0),
-    MiniMapBorderColor = imgui.ImVec4(imguiRGBA.TWPURPLE.x, imguiRGBA.TWPURPLE.y, imguiRGBA.TWPURPLE.z, 1.0),
-    -- FastMap fills the screen minus this padding (px) on each edge.
-    EdgePadding = new.float[1](24.0),
-    -- MiniMap base size (design px at 1.0x UI scale); rendered size = base x factor.
-    MiniMapSize = new.float[2](350.0, 350.0),
-    IconSizes = {
-        Checkpoint = new.float[1](3.5),
-        Icon = new.float[1](2.5),
-        Vehicle = new.float[1](2.0),
-        Player = new.float[1](3.2),
-        MainPlayer = new.float[1](2.0),
-        Compass = new.float[1](3.8)
-    }
-}
-
--- Sticky camera (autobind.camera). `locked` blocks the Change Camera key and
--- pins the views below; while unlocked the module tracks whatever the player
--- is looking through, so locking freezes the live view.
-Camera = {
-    locked = new.bool(false),
-    car = new.int(2), -- 0=bumper 1=near 2=mid 3=far 5=cinematic
-    ped = new.int(2)  -- 1=near 2=mid 3=far
-}
+-- Camera config moved to the `camera` mod (config/camera.json).
+-- Gearbox/Speedo config moved to the `driving` mod (config/driving/).
 
 Keybinds = {
     Accept = {Toggle = new.bool(true), Keys = {VK_MENU, VK_V}, Types = {'KeyDown', 'KeyPressed'}},
@@ -1253,8 +1257,10 @@ Keybinds = {
     UseCrack = {Toggle = new.bool(true), Keys = {VK_F3}, Types = {'KeyPressed'}},
     ReloadWeapon = {Toggle = new.bool(true), Keys = {VK_R}, Types = {'KeyPressed'}},
     FirstAid = {Toggle = new.bool(true), Keys = {VK_F1}, Types = {'KeyPressed'}},
-    FastMap = {Toggle = new.bool(true), Keys = {VK_M}, Types = {'KeyPressed'}}
 }
+-- FastMap / GpsWaypoint / GpsClear moved to the `fastmap` mod (its own
+-- config/fastmap/keybinds.json). The old keys stay in config/autobind/keybinds.json
+-- until the user resets: unread, and dropped from the file on the next save.
 
 -- Default Configs
 DefaultSettings = deepCopyCdata(Settings)
@@ -1265,16 +1271,10 @@ DefaultElements = deepCopyCdata(Elements)
 DefaultCurrentPlayerInfo = deepCopyCdata(CurrentPlayerInfo)
 DefaultWindows = deepCopyCdata(Windows)
 DefaultLockers = deepCopyCdata(Lockers)
-DefaultVehicleStorage = deepCopyCdata(VehicleStorage)
 DefaultTimeAndWeather = deepCopyCdata(TimeAndWeather)
-DefaultWanted = deepCopyCdata(Wanted)
-DefaultCharges = deepCopyCdata(Charges)
-DefaultFastMap = deepCopyCdata(FastMap)
 DefaultKeybinds = deepCopyCdata(Keybinds)
-DefaultCamera = deepCopyCdata(Camera)
 
 -- Clear and Load Configs
-core.clearConfigs()
 core.loadAllConfigs()
 
 -- UI scaling (Phase 3): own all scaling ourselves. Disable mimgui's built-in
@@ -1308,15 +1308,6 @@ extraBadges = {
     [clr_YELLOW] = "PB",
     [clr_TWRED] = "MW",
     [clr_ORANGE] = "Prisoner"
-}
-
-statusVehicleColors = {
-    Stored = imguiRGBA["REALRED"],
-    Spawned = imguiRGBA["REALGREEN"],
-    Occupied = imguiRGBA["YELLOW"],
-    Damaged = imguiRGBA["ORANGE"],
-    Disabled = imguiRGBA["RED"],
-    Impounded = imguiRGBA["GREEN"]
 }
 
 turfNames = {
@@ -1512,14 +1503,11 @@ for name, faction in pairs(factionData) do
     end
 end
 currentGangZone = new.int(-1)
-radarTrace = nil
-centerPlayerOnMap = new.bool(false)
 turfAltColor = ffi.new("uint32_t[1]", 0xAA3333AA)
 
 autoCapture = new.bool(false)
 usingSprunk = new.bool(false)
 currentRadio = new.int(0)
--- factionChargeReporter/factionArrestReporter are now module-local in chat.lua
 
 timers = {
 	Vest = {timer = vestM.setDonorGuardTime(false), last = 0, sentTime = 0, timeOut = 5.0},
@@ -1582,22 +1570,6 @@ farmer = {
     harvestingCount = new.int(0)
 }
 farmerDefaults = deepCopyCdata(farmer)
-
-wanted = {
-    wantedTypes = {"disconnected", "lawyerd", "processed", "cleared"},
-    lawyer = new.bool(true),
-    listReceived = new.bool(false),
-    lastUpdate = new.float(0)
-}
-wantedDefaults = deepCopyCdata(wanted)
-
-vehicles = {
-    populating = new.bool(false),
-    spawning = new.bool(false),
-    currentIndex = new.int(-1),
-    initialFetch = new.bool(false)
-}
-vehiclesDefaults = deepCopyCdata(vehicles)
 
 family = {
     pointColor = ffi.new("uint32_t[1]", 0x8C0000FF),
@@ -1690,8 +1662,6 @@ lockers = {
 }
 lockersDefaults = deepCopyCdata(lockers)
 
-elementDragged = new.bool(false)
-
 -- update-check state (updateStatus/currentContent) is owned by core now;
 -- read it via core.getUpdateStatus()/core.getCurrentContent()
 
@@ -1736,10 +1706,8 @@ titleBar = function(message)
     return cached
 end
 
+-- skins only: the map atlases went with the `fastmap` mod.
 safeToCreateTextures = {
-    map = new.bool(false),
-    mapHD = new.bool(false),
-    mapIcons = new.bool(false),
     skins = new.bool(false)
 }
 
@@ -1770,7 +1738,9 @@ menu = {
 		window = new.bool(false),
         conditions = menuDefaultConditions,
         pos = Windows.positions.Settings,
-        size = imgui.ImVec2(588, 410),
+        -- 410 + SETTINGS_CARD_H: the status card at the top of
+        -- renderMainSettings is new height, not space taken from the pages.
+        size = imgui.ImVec2(588, 480),
         pivot = imgui.ImVec2(0.5, 0.5),
 		pageId = 1,
         dragging = new.bool(true),
@@ -1779,20 +1749,6 @@ menu = {
         overlay = new.bool(false),
         allowCursor = new.bool(true)
 	},
-    Charges = {
-        flags = menuDefaultFlags,
-        title = function() return titleBar("Charges") end,
-		window = new.bool(false),
-        conditions = menuDefaultConditions,
-        pos = Windows.positions.Charges,
-        size = imgui.ImVec2(575, 420),
-        pivot = imgui.ImVec2(0.5, 0.5),
-        dragging = new.bool(true),
-        titlebarHeight = new.int(30),
-        borderSize = new.float(1),
-        overlay = new.bool(false),
-        allowCursor = new.bool(true)
-    },
 	Names = {
         flags = menuDefaultFlags,
         title = function() return titleBar("Names") end,
@@ -1845,91 +1801,6 @@ menu = {
         _targetPlaceholder = new.char[32]("ID or Username..."),
         _targetFocus = new.bool(true)
     },
-    VehicleStorage = {
-        -- title scans the vehicle table; cache it at 2 Hz instead of every
-        -- frame (UI plan Phase C)
-        titleCache = { stamp = -1, text = "" },
-        title = function()
-            local cache = menu.VehicleStorage.titleCache
-            local now = os.clock()
-            if now - cache.stamp <= 0.5 then
-                return cache.text
-            end
-            cache.stamp = now
-
-            local vehicles = _str(CurrentPlayerInfo.name) ~= "" and VehicleStorage.Vehicles[_str(CurrentPlayerInfo.name)] or nil
-            if vehicles then
-                local spawnedVehicles = 0
-                for _, vehicle in pairs(vehicles) do
-                    if vehicle.status == "Spawned" or vehicle.status == "Occupied" or vehicle.status == "Damaged" then
-                        spawnedVehicles = spawnedVehicles + 1
-                    end
-                end
-
-                cache.text = ("%s - Vehicle Storage [%s/4] - (Slots Available: %s)"):format(shortName:upper(), spawnedVehicles, 20 - #vehicles)
-            else
-                cache.text = ("%s - Vehicle Storage"):format(shortName:upper())
-            end
-            return cache.text
-        end,
-        flags = menuDefaultOverlayFlags,
-		window = new.bool(false),
-        conditions = function() return VehicleStorage.enable[0] and menuDefaultConditions() end,
-        pos = Windows.positions.VehicleStorage,
-        size = imgui.ImVec2(338, 165),
-        pivot = VehicleStorage.Pivot,
-        dragging = new.bool(false),
-        titlebarHeight = new.int(-1),
-        borderSize = VehicleStorage.BorderSize,
-        overlay = new.bool(true),
-        allowCursor = new.bool(false)
-    },
-    Wanted = {
-        title = function() return titleBar("Wanted List") end,
-        flags = menuDefaultOverlayFlags,
-        window = new.bool(true),
-        conditions = function() return Wanted.Enabled[0] and wanted.lawyer[0] and menuDefaultConditions() and wanted.listReceived[0] end,
-        pos = Windows.positions.Wanted,
-        size = imgui.ImVec2(0, 0),
-        pivot = Wanted.Pivot,
-        dragging = new.bool(true),
-        titlebarHeight = new.int(-1),
-        borderSize = Wanted.BorderSize,
-        overlay = new.bool(true),
-        allowCursor = new.bool(false)
-    },
-    FastMap = {
-        flags = menuDefaultOverlayFlags,
-        title = function() 
-            return titleBar("Fast Map")
-        end,
-		window = new.bool(false),
-        conditions = function() return FastMap.Enable[0] and menuDefaultConditions() end,
-        pos = Windows.positions.FastMap,
-        size = imgui.ImVec2(0, 0), -- computed in buildWindowSizes: screen minus FastMap.EdgePadding
-        pivot = imgui.ImVec2(0.5, 0.5),
-        dragging = new.bool(true),
-        titlebarHeight = new.int(-1),
-        borderSize = new.float(12),
-        overlay = new.bool(true),
-        allowCursor = new.bool(true)
-	},
-    MiniMap = {
-        flags = menuDefaultOverlayFlags,
-        title = function() 
-            return titleBar("Mini Map")
-        end,
-		window = new.bool(true),
-        conditions = function() return FastMap.Enable[0] and menuDefaultConditions() and not menu.FastMap.window[0] end,
-        pos = Windows.positions.MiniMap,
-        size = imgui.ImVec2(0, 0), -- computed in buildWindowSizes: FastMap.MiniMapSize x UI factor
-        pivot = imgui.ImVec2(0.5, 0.5),
-        dragging = new.bool(true),
-        titlebarHeight = new.int(-1),
-        borderSize = new.float(6),
-        overlay = new.bool(true),
-        allowCursor = new.bool(false)
-    }
 }
 
 -- Make windows.json the master for each window's open state: point every
@@ -1943,27 +1814,67 @@ for name, stateBool in pairs(Windows.states) do
     end
 end
 
+-- ---------------------------------------------------------------------------
+-- Window registry (akacross.window)
+-- ---------------------------------------------------------------------------
+-- The `menu` table above stays the single source of truth: each entry IS the
+-- registry spec, so every menu[name].field reader elsewhere (ui/menus reads it
+-- 62 times) keeps working untouched. `open` is aliased onto the same
+-- Windows.states bool the loop above just wired in.
+--
+-- This replaces five pieces the entry used to own: buildWindowSizes,
+-- clampWindowPositions, setupWindowDraggingAndSize, the cursorM.register loop
+-- and the ~95-line render loop with its hand-counted PopStyleVar literals.
+-- The `style` and `draw` hooks are attached later, next to renderFunctions,
+-- because they need menusM and perfStats - the registry reads both at
+-- render time, so attaching them after registration is fine.
+windowRegistry = windowM.new{
+    screenRes = screenRes,
+    mousePos = mousePos,
+    log = function(msg) debugMessage(msg, true, true) end,
+    -- non-overlay windows get the same custom chrome as before
+    onTitleBar = customTitleBar
+}
+
+-- Screen-text elements (autobind.hud). Same injection shape as the window
+-- registry above: the module falls back to these as globals when an older
+-- entry never calls init, so the two files can update independently.
+hudM.init{
+    elements = Elements,
+    screenRes = screenRes,
+    mousePos = mousePos,
+    log = function(msg, chat, print_) debugMessage(msg, chat, print_) end
+}
+
 -- Resolution-aware window sizing (see docs/RESPONSIVE_UI_PLAN.md): scale the
 -- fixed-pixel default sizes and title-bar heights by the UI factor, then clamp
--- each to the screen so nothing can render off-screen or overflow. Wanted is
--- auto-sized (0,0) and left alone. The map overlays are handled specially below
--- (FastMap fills the screen minus padding; MiniMap = its base size x factor) -
--- all mutate size IN PLACE so customMapData.childSize (a reference) stays live.
--- Runs before the derived child-size constants below read these sizes.
+-- each to the screen so nothing can render off-screen or overflow. Sizes mutate IN PLACE, so anything holding a
+-- reference to one stays live. Each sizer captures its window's ORIGINAL
+-- size/titlebar once (_baseSize/_baseTitlebar) and always derives from those,
+-- so repeated rebuilds never compound.
 local scaledSizeWindows = {
-    Confirm = true, Settings = true, Charges = true, Names = true,
-    Skins = true, ATM = true, VehicleStorage = true
+    Confirm = true, Settings = true, Names = true,
+    Skins = true, ATM = true
 }
--- Wrapped as a rebuild callback (Phase 3): the slider/DPI can re-run this. It
--- captures each window's ORIGINAL size/titlebar once (data._baseSize etc.) and
--- always derives from those, so repeated rebuilds never compound.
-local function buildWindowSizes()
-    for name, data in pairs(menu) do
-        if scaledSizeWindows[name] and data.size then
-            data._baseSize = data._baseSize or { x = data.size.x, y = data.size.y }
-            data.size.x = scaleM.i(data._baseSize.x)
-            data.size.y = scaleM.i(data._baseSize.y)
-            scaleM.clampToScreen(data.size)
+
+-- Registration order is render order (and therefore z-order). It used to be
+-- `pairs(menu)`, i.e. whatever order the hash gave that session; fixing it puts
+-- the passive overlays underneath, the menus above them, and the update prompt
+-- on top.
+local windowOrder = {
+    "Settings", "Names", "Skins", "ATM",
+    "Confirm"
+}
+
+for _, name in ipairs(windowOrder) do
+    local data = assert(menu[name], "menu entry missing: " .. name)
+    data.open = data.window          -- the registry's name for the same cdata bool
+    data.sizer = function(size)
+        if scaledSizeWindows[name] and size then
+            data._baseSize = data._baseSize or { x = size.x, y = size.y }
+            size.x = scaleM.i(data._baseSize.x)
+            size.y = scaleM.i(data._baseSize.y)
+            scaleM.clampToScreen(size)
         end
         -- title-bar height feeds both the drag math and the title child region;
         -- keep it proportional to the (now scaled) title font. Overlays use -1.
@@ -1972,45 +1883,28 @@ local function buildWindowSizes()
             data.titlebarHeight[0] = scaleM.i(data._baseTitlebar)
         end
     end
-    -- FastMap: fill the whole screen minus a configurable edge padding (px).
-    local pad = FastMap.EdgePadding[0]
-    menu.FastMap.size.x = screenRes.x - pad * 2
-    menu.FastMap.size.y = screenRes.y - pad * 2
-    -- MiniMap: user base size (persisted, slider-editable) x UI factor.
-    menu.MiniMap.size.x = scaleM.i(FastMap.MiniMapSize[0])
-    menu.MiniMap.size.y = scaleM.i(FastMap.MiniMapSize[1])
-    scaleM.clampToScreen(menu.MiniMap.size)
+    windowRegistry:add(name, data)
 end
-buildWindowSizes()
-scaleM.onRebuild(buildWindowSizes)
 
--- #1 Keep saved window anchors on-screen. Positions are absolute px persisted
--- across sessions, so one saved at a larger resolution (or a window scaled up)
--- can strand a window off-screen with its titlebar unreachable. Clamp each
--- window's (scaled) rect fully into the screen, reusing the drag-clamp box math
--- (handleWindowDragging). Registered as a rebuild callback so it re-runs on
--- every UI-scale / resolution change (fires after buildWindowSizes so sizes are
--- current), plus once now for the freshly loaded positions.
-function clampWindowPositions()
-    for _, data in pairs(menu) do
-        local pos, size, pivot = data.pos, data.size, data.pivot
-        if pos and size and pivot then
-            local border = (data.borderSize and data.borderSize[0]) or 0
-            local w = size.x > 0 and size.x or 0
-            local h = size.y > 0 and size.y or 0
-            local boxX = pos.x - w * pivot.x
-            local boxY = pos.y - h * pivot.y
-            local maxX = math.max(border / 2, screenRes.x - w - border / 2)
-            local maxY = math.max(border / 2, screenRes.y - h - border / 2)
-            if boxX < border / 2 then boxX = border / 2 elseif boxX > maxX then boxX = maxX end
-            if boxY < border / 2 then boxY = border / 2 elseif boxY > maxY then boxY = maxY end
-            pos.x = boxX + w * pivot.x
-            pos.y = boxY + h * pivot.y
-        end
-    end
+-- windowOrder is hand-written, so a window added to `menu` without being listed
+-- there would simply never render. Fail loudly at load instead.
+for name in pairs(menu) do
+    assert(windowRegistry:get(name), "window missing from windowOrder: " .. name)
 end
-clampWindowPositions()
-scaleM.onRebuild(clampWindowPositions)
+
+-- Sizes, then the on-screen clamp: buildSizes() clamps as its last step, so one
+-- call is the old buildWindowSizes + clampWindowPositions pair. Positions are
+-- absolute px persisted across sessions, so one saved at a larger resolution -
+-- or a window that has since grown - would otherwise strand a window off-screen
+-- with its titlebar unreachable. Re-runs on every UI-scale / resolution change.
+windowRegistry:buildSizes()
+scaleM.onRebuild(function() windowRegistry:buildSizes() end)
+
+-- ui/menus.lua's "recenter the windows" button calls this global; keep it as
+-- the entry's name for the registry's clamp.
+function clampWindowPositions()
+    windowRegistry:clamp()
+end
 
 -- Apply a UI-scale / resolution change. MUST run on the render thread - it is
 -- invoked only from the OnFrame before-frame hook (uiScaleDirty). rebuildFontAtlas
@@ -2080,14 +1974,10 @@ initFunctions = {
         debugMessage("Weather/Time/Sun initialized", true, true)
     end,
     function()
-        -- match the game to the saved camera config (patches the Change Camera
-        -- readers only while locked; onScriptTerminate reverts them)
-        cameraM.applyState()
-        debugMessage("Camera initialized", true, true)
-    end,
-    function()
         keybindsM.setupLockerKeyFunctions()
         debugMessage("Locker Key Functions initialized", true, true)
+    end,
+    function()
     end,
     function()
         core.checkAutoFetches()
@@ -2116,16 +2006,16 @@ initFunctions = {
 
 function setupRadio()
     safeThread("thread:entry:2", function()
-        if isCharInAnyCar(ped) and not Settings.noRadio[0] then
+        if isCharInAnyCar(ped) and not Radio.noRadio[0] then
             setRadioChannel(12)
             wait(1000)
         end
 
-        toggleRadio(Settings.noRadio[0])
+        toggleRadio(Radio.noRadio[0])
 
-        if Settings.noRadio[0] then
+        if Radio.noRadio[0] then
             wait(1000)
-            setRadioChannel(Settings.favoriteRadio[0] or 0)
+            setRadioChannel(Radio.favoriteRadio[0] or 0)
         end
         return
     end)
@@ -2185,19 +2075,6 @@ startup.runMain = function()
         local _, gzPoolPtr = captureM.refreshGangZonePool() -- primes capture's module-owned cache
         debugMessage(string.format("Gangzone Pool Pointer: 0x%X", gzPoolPtr or 0), true, true)
 
-        radarTrace = ffi.cast("struct tRadarTrace*", 0xBA86F0)
-
-        if FastMap.AutoWaypoint[0] then
-            if FastMap.Waypoint[0] and FastMap.WaypointPos.x ~= 0 and FastMap.WaypointPos.y ~= 0 then
-                placeWaypoint(FastMap.WaypointPos.x, FastMap.WaypointPos.y, 0)
-                debugMessage("Waypoint placed at: " .. FastMap.WaypointPos.x .. ", " .. FastMap.WaypointPos.y, true, true)
-            end
-        else
-            FastMap.Waypoint[0] = false
-        end
-
-        debugMessage("Fast Map has initialized!", true, true)
-
         local ip, port = sampGetCurrentServerAddress()
         local servername = sampGetCurrentServerName()
         
@@ -2207,12 +2084,25 @@ startup.runMain = function()
 
         chatM.setMessageHandlers()
 
+        -- Detection lives in akacross.rp now (0.2.0+), so this and wanted and
+        -- anything else on the runtime get ONE answer instead of three
+        -- hand-rolled server-name matches that could disagree. Falls back to
+        -- the old inline match on an older copy of the module, because a mod
+        -- must not stop working because a shared file is behind.
+        local rpProfile
+        if rpM.detect then
+            rpProfile = rpM.detect(servername)
+        elseif servername and servername:find("Paraiso") then
+            rpProfile = rpM.profiles.prp
+        end
+        rpProfile = rpProfile or rpM.profiles.hrp
+        rpM.setup{script = scriptName, profile = rpProfile}
+        debugMessage("rp: profile set to " .. tostring(rpProfile.name), true, true)
+
         return
     end)
 
     local function mainTick()
-        displayRadar(not FastMap.Enable[0])
-
         local ok, result = safeCall("main:listenToFunctions", featuresM.listenToFunctions)
         if not ok then
             debugMessage("listenToFunctions error: " .. removeScriptPath(result), true, true)
@@ -2229,6 +2119,9 @@ end
 
 function onScriptTerminate(scr, quitGame)
 	if scr == script.this then
+        -- Close the exit gate first: every step below can yield or fault, and
+        -- the renderer must not still be drawing while it does.
+        terminating = true
         -- each step individually protected: one failing step must not skip
         -- config saving, and errors.shutdown goes LAST so anything captured
         -- during teardown still gets persisted
@@ -2261,14 +2154,6 @@ function onScriptTerminate(scr, quitGame)
             print("Commands Unregistered.")
         end)
 
-        -- MUST run: the sticky-camera lock patches the Change Camera readers to
-        -- `xor eax,eax / ret`. Leaving those bytes in place would keep the key
-        -- dead for the rest of the game session, long after autobind is gone.
-        safeCall("terminate:camera", function()
-            cameraM.shutdown()
-            print("Camera patches reverted.")
-        end)
-
         safeCall("terminate:configs", function()
             core.saveAllConfigs()
             print("Configs saved.")
@@ -2278,133 +2163,65 @@ function onScriptTerminate(scr, quitGame)
 	end
 end
 
-function fetchVehicleStorage()
-    formattedAddChatMessage("Your vehicle storage has been reset, populating vehicles...")
-    vehicles.initialFetch[0] = false
-    vehicles.populating[0] = true
-    sampSendChat("/vst")
-end
+-- ---------------------------------------------------------------------------
+-- Dialogs (akacross.dialog)
+-- ---------------------------------------------------------------------------
+-- One owner per LOGICAL dialog across scripts (SPLIT_RP.md A4). Two scripts that
+-- both know how to drive a dialog register the same logical name, claims
+-- resolves a single owner, and the loser stays completely passive - it neither
+-- sends a second dialog response nor hides the dialog from the owner. Two
+-- responses on one dialog is not a race that settles itself: the server reads
+-- the second as a fresh selection against the menu the first one opened.
+--
+-- `vehicleStorage` was the first real use of this and is gone with the feature
+-- (it is `vstorage`'s alone now). The locker dialogs below are the remaining
+-- contenders, and B4 is what will exercise it next.
+dialogM.setup{script = scriptName}
 
-function initializeVehicleStorage()
-    local playerName, playerId = updateCurrentPlayer(false)
-    if not playerName or not playerId then
-        formattedAddChatMessage("Current playing player not found!")
-        return
-    end
+-- Probes: they only read, so they run in every state and can never answer.
+dialogM.register("debug.points", {
+    observe = true,
+    match = function(d) return d.title:find("Horizon Roleplay Points") ~= nil end,
+    handle = function(d) debugMessage(d.text, false, true) end
+})
+dialogM.register("debug.turfs", {
+    observe = true,
+    match = function(d) return d.title:find("Horizon Roleplay Turfs") ~= nil end,
+    handle = function(d) debugMessage(d.text, false, true) end
+})
 
-    VehicleStorage.Vehicles = VehicleStorage.Vehicles or {}
-    VehicleStorage.Vehicles[playerName] = VehicleStorage.Vehicles[playerName] or {}
-
-    if VehicleStorage.Vehicles[playerName] then
-        if #VehicleStorage.Vehicles[playerName] < 1 then
-            fetchVehicleStorage()
+dialogM.register("locker.blackMarket", {
+    match = function() return true end,
+    handle = function(d)
+        local ok, handled = safeCall("dialog:BlackMarket", lockersM.handleLockerDialog, d.id, d.title, lockers.BlackMarket, {
+            mainWords = {{"Black Market"}}
+        })
+        if not ok then
+            debugMessage(string.format("onShowDialog locker error (Black Market): %s", removeScriptPath(handled)), true, true)
+            return nil
         end
+        return handled
+    end
+})
 
-        for _, vehicle in pairs(VehicleStorage.Vehicles[playerName]) do
-            if vehicle.status and vehicle.status ~= "Stored" and vehicle.status ~= "Disabled" and vehicle.status ~= "Impounded" then
-                vehicle.status = "Stored"
-            end
+dialogM.register("locker.faction", {
+    match = function() return true end,
+    handle = function(d)
+        local ok, handled = safeCall("dialog:FactionLocker", lockersM.handleLockerDialog, d.id, d.title, lockers.FactionLocker, {
+            mainWords = {{"LSPD", "FBI", "ARES"}, {"Equipment", "Weapons"}},
+            intermediateWords = {{"LSPD", "FBI", "ARES"}, {"Menu"}},
+            intermediateMenuIndex = 1
+        })
+        if not ok then
+            debugMessage(string.format("onShowDialog locker error (Faction Locker): %s", removeScriptPath(handled)), true, true)
+            return nil
         end
+        return handled
     end
-end
-
-function resetVehicleStorage()
-    local playerName, playerId = updateCurrentPlayer(false)
-    if not playerName or not playerId then
-        formattedAddChatMessage("Current playing player not found!")
-        return
-    end
-
-    VehicleStorage.Vehicles[playerName] = {}
-    fetchVehicleStorage()
-end
-
-function updateVehicleStorage(status, vehName)
-    local playerName, playerId = updateCurrentPlayer(false)
-    if not playerName or not playerId then
-        formattedAddChatMessage("Current playing player not found!")
-        return
-    end
-
-    if vehicles.currentIndex[0] ~= -1 then
-        if playerName and playerName ~= "" then
-            local currentIndex = vehicles.currentIndex[0] + 1
-            VehicleStorage.Vehicles[playerName] = VehicleStorage.Vehicles[playerName] or {}
-
-            if VehicleStorage.Vehicles[playerName][currentIndex] ~= nil then
-                VehicleStorage.Vehicles[playerName][currentIndex].status = status
-            else
-                print("Vehicle not found", playerName, currentIndex, status)
-            end
-        else
-            print("Current player not found")
-        end
-    else
-        if vehName then
-            print("Vehicles.currentIndex not found", vehName)
-        else
-            print("Vehicles.currentIndex not found")
-        end
-    end
-end
-
-function findVehiclesByName(vehList, partialName)
-    local results = {}
-    partialName = partialName:lower()
-    for _, vehData in ipairs(vehList) do
-        if vehData.vehicle and vehData.vehicle:lower():find(partialName, 1, true) then
-            table.insert(results, vehData)
-        end
-    end
-    return results
-end
+})
 
 function sampev.onShowDialog(id, style, title, button1, button2, text)
-    if title:find("Horizon Roleplay Points") then
-        debugMessage(text, false, true)
-    end
-
-    if title:find("Horizon Roleplay Turfs") then
-        debugMessage(text, false, true)
-    end
-
-    if title:find("Vehicle storage") and style == 2 then
-        local ok, newText = safeCall("dialog:VehicleStorage", featuresM.DialogVehicleStorage, id, style, title, button1, button2, text)
-        if not ok then
-            debugMessage(newText, false, true)
-            goto skipDialog
-        end
-
-        if newText ~= nil then
-            return newText
-        end
-    end
-    
-    local okBM, handledBM = safeCall("dialog:BlackMarket", lockersM.handleLockerDialog, id, title, lockers.BlackMarket, {
-        mainWords = {{"Black Market"}}
-    })
-    if not okBM then
-        debugMessage(string.format("onShowDialog locker error (Black Market): %s", removeScriptPath(handledBM)), true, true)
-        goto skipDialog
-    end
-    if handledBM ~= nil then 
-        return handledBM
-    end
-
-    local okFL, handledFL = safeCall("dialog:FactionLocker", lockersM.handleLockerDialog, id, title, lockers.FactionLocker, {
-        mainWords = {{"LSPD", "FBI", "ARES"}, {"Equipment", "Weapons"}},
-        intermediateWords = {{"LSPD", "FBI", "ARES"}, {"Menu"}},
-        intermediateMenuIndex = 1
-    })
-    if not okFL then
-        debugMessage(string.format("onShowDialog locker error (Faction Locker): %s", removeScriptPath(handledFL)), true, true)
-        goto skipDialog
-    end
-    if handledFL ~= nil then 
-        return handledFL
-    end
-
-    ::skipDialog::
+    return dialogM.dispatch(id, style, title, button1, button2, text)
 end
 
 function sampev.onSendDialogResponse(dialogId, button, listboxId, input)
@@ -2412,10 +2229,6 @@ function sampev.onSendDialogResponse(dialogId, button, listboxId, input)
         return false -- response to one of our shimmed local dialogs; keep it off the wire
     end
 
-    local vehicle, status, location = input:match("Vehicle: ([^|]+) | Status: ([^|]+) | Location: (.+)")
-    if vehicle and status and location and button == 1 then
-        vehicles.currentIndex[0] = listboxId
-    end
 end
 
 function sampev.onDisplayGameText(style, time, text)
@@ -2451,8 +2264,6 @@ end
 function sampev.onSendClientJoin()
     vestM.resetAccepterAndBodyguard()
 
-    wantedM.clearWantedList()
-
     CurrentPlayerInfo.welcomeMessage[0] = false
     backup.enable[0] = false
     statsCmdSent[0] = false
@@ -2469,7 +2280,7 @@ function sampev.onPlayerQuit(playerId, reason)
         bodyguard.playerId[0] = -1
     end
 
-    if Settings.autoFind[0] then
+    if Automation.autoFind[0] then
         if playerId == autofind.playerId[0] then
             formattedAddChatMessage("The player you were finding has disconnected, you are no longer finding anyone.")
             autofind.enable[0] = false
@@ -2572,22 +2383,34 @@ function sampev.onSetWeather(weatherId)
 end
 
 function sampev.onPlayAudioStream(url, position, radius, usePosition)
-    if url:match("^https://hzgaming.net/horizonfm/radio.pls$") and not Settings.HZRadio[0] then
+    if url:match("^https://hzgaming.net/horizonfm/radio.pls$") and not Radio.HZRadio[0] then
         return false
-    elseif url:match("^https://hzgaming.net/zhao/sounds%/%w+.mp3$") and not Settings.LoginMusic[0] then
+    elseif url:match("^https://hzgaming.net/zhao/sounds%/%w+.mp3$") and not Radio.LoginMusic[0] then
         formattedAddChatMessage("You have login music disabled, type /loginmusic to enable it.")
         return false
-    elseif isCharInAnyCar(ped) and not Settings.AllowPlayerRadio[0] then
+    elseif isCharInAnyCar(ped) and not Radio.AllowPlayerRadio[0] then
         return false
     end
 end
 
-function sampev.onShowTextDraw(id, data)
-    if data.text:match("~r~Objects loading...") then
-        isLoadingObjects[0] = true
-    end
+--[[
+    The server announces object streaming with a textdraw, which is the only
+    signal a client gets for it.
 
-    if data.text:match("~g~Objects loaded!") then
+    Matched on the STRIPPED text (akacross.textdraw). The patterns used to
+    carry the server's colour tokens - `~r~Objects loading...` - so a cosmetic
+    change server-side would silently stop the loading flag from ever being
+    set, and everything gated on it would start firing during a load. The words
+    are the signal; the colour is not.
+]]
+function sampev.onShowTextDraw(id, data)
+    if type(data) ~= 'table' or type(data.text) ~= 'string' then return end
+    -- guarded: see the manifest note on akacross.textdraw
+    local plain = textdrawM and textdrawM.strip(data.text) or data.text
+
+    if plain:find('Objects loading', 1, true) then
+        isLoadingObjects[0] = true
+    elseif plain:find('Objects loaded', 1, true) then
         isLoadingObjects[0] = false
     end
 end
@@ -2675,6 +2498,7 @@ local function d3dPresentTick()
 end
 
 function onD3DPresent()
+    if terminating then return end
     safeCall("callback:onD3DPresent", d3dPresentTick)
 end
 
@@ -2818,10 +2642,7 @@ fontData = {
 }
 
 imguiTextures = {
-    skins = nil,
-    map = nil,
-    mapHD = nil,
-    mapIcons = nil
+    skins = nil
 }
 
 -- Async texture loader (asset plan Phase 0+1). A lanes worker reads the
@@ -3000,11 +2821,9 @@ imgui.OnInitialize(function()
 
     apply_custom_style(Windows.colors.main)
 
-    -- always wanted early: base map + icons (MiniMap is on by default).
-    -- mapHD is requested by fastmap when the HD toggle is on; the skins
-    -- atlas is requested by the skins/names menus on first open.
-    waitAndLoadTexture("map")
-    waitAndLoadTexture("mapIcons")
+    -- Nothing is requested here any more: the map atlases went to the `fastmap`
+    -- mod, and the skins atlas is requested by the skins/names menus on first
+    -- open rather than paid for at startup.
 end)
 
 -- #4 Crisp fonts at scale: re-bake the atlas at the current factor so scaled
@@ -3053,7 +2872,6 @@ noBackground = imgui.ImVec4(0, 0, 0, 0)
 windowPadding = imgui.ImVec2(0, 0)
 windowMinSize = imgui.ImVec2(0, 0)
 windowSpacing = imgui.ImVec2(0, 0)
-paddingWanted = new.float[2](0, 0)
 mainWindowColor = new.float[4](1, 1, 1, 1)
 mainAltWindowColor = new.float[4](1, 1, 1, 1)
 titleBarWindowColor = new.float[4](1, 1, 1, 1)
@@ -3063,6 +2881,22 @@ textWindowColor = new.float[4](1, 1, 1, 1)
 
 button_size_small = scaleM.v2(75, 75)
 button_size_large = scaleM.v2(165, 75)
+--[[
+    The status card's vertical cost, in design pixels.
+
+    akacross.style.card paints a 54px card and leaves 10px under it. This whole
+    Settings window is a hand-positioned grid - SetCursorPos with literal
+    offsets rather than flowed layout - so nothing below the card moves out of
+    its way on its own; every absolute Y further down adds this, and the window
+    grows by it.
+
+    The side-button column is the one thing that does NOT add it: it is entered
+    straight after the card and follows the cursor the card leaves behind. Its
+    380px height plus the card lands exactly on the new window height, which is
+    where the 480 in menu.Settings.size comes from.
+]]
+SETTINGS_CARD_H = 70
+
 child_size1 = scaleM.v2(85, 380)
 child_size2 = scaleM.v2(515, 88)
 child_size_pages = scaleM.v2(513, 278)
@@ -3091,14 +2925,18 @@ confirmBtnSize = imgui.ImVec2(menu.Confirm.size.x / 3 - scaleM.f(6), scaleM.f(30
 -- offsets (-1, -6.5) are scaled to match.
 mainWidthSpacing = new.float(scaleM.f(1.0))
 mainHeightSpacing = new.float(scaleM.f(1.0))
-mainNumColumns = new.int(4)
+-- 5, not 4: the button strip (child_size2) is a fixed 2-row height and the
+-- layout code only ever opens three groups, so a 9th tab at 4 columns lands on
+-- a clipped, unclickable third row. Five columns keeps every tab inside the two
+-- rows the strip actually draws, with a spare slot left over.
+mainNumColumns = new.int(5)
 mainNumRows = new.int(2)
 mainButtonWidth = ((child_size2.x - (mainNumColumns[0] - 1) * mainWidthSpacing[0]) / mainNumColumns[0]) - scaleM.f(1)
 mainButtonHeight = ((child_size2.y - (mainNumRows[0] - 1) * mainHeightSpacing[0]) / mainNumRows[0]) - scaleM.f(6.5)
 mainButtonSize = imgui.ImVec2(mainButtonWidth, mainButtonHeight)
-mainPagesCursorPos = scaleM.v2(76, 30)
-mainPageRendersCursorPos = scaleM.v2(75, 105)
-mainBottomCursorPos = scaleM.v2(80, 385)
+mainPagesCursorPos = scaleM.v2(76, 30 + SETTINGS_CARD_H)
+mainPageRendersCursorPos = scaleM.v2(75, 105 + SETTINGS_CARD_H)
+mainBottomCursorPos = scaleM.v2(80, 385 + SETTINGS_CARD_H)
 
 -- Phase 2 inline sweep: pixel sizes/spacings scale; column/row counts, char
 -- buffers and icon strings do not. Child sizes derive from the already-scaled
@@ -3138,158 +2976,10 @@ keyEditorComboWidth = new.float(scaleM.f(50.0))
 keyEditorAddBtnSize = scaleM.v2(35, 0)
 keyEditorRemoveBtnSize = scaleM.v2(14, 18.5)
 
--- Charges
-chargeChildSize = imgui.ImVec2(menu.Charges.size.x - scaleM.f(20), menu.Charges.size.y - scaleM.f(30))
-chargeColumns = new.int(2)
-chargeColumnWidth = new.float(chargeChildSize.x / chargeColumns[0])
-chargeFrameBgClr = imgui.ImVec4(0.200, 0.216, 0.259, 1.00)
-chargeFrameBgActClr = imgui.ImVec4(0.200, 0.216, 0.259, 1.00)
-chargeFrameBgHoverClr = imgui.ImVec4(0.200, 0.216, 0.259, 1.00)
-chargeFrameCheckMarkClr = imgui.ImVec4(0.200, 0.216, 0.259, 1.00)
-chargeFrameTextClr = imgui.ImVec4(0.200, 0.216, 0.259, 1.00)
-chargeDisabledCheckBox = new.bool(false)
-chargeWinPadding = scaleM.v2(8, 4)
-
--- Vehicle Storage
-vehicleStorageBgClr = new.float[4](VehicleStorage.BackgroundColor.x, VehicleStorage.BackgroundColor.y, VehicleStorage.BackgroundColor.z, VehicleStorage.BackgroundColor.w)
-vehicleStorageBgAlpha = new.float[1](vehicleStorageBgClr[3] * 100)
-
-vehicleStorageBorderClr = new.float[4](VehicleStorage.BorderColor.x, VehicleStorage.BorderColor.y, VehicleStorage.BorderColor.z, VehicleStorage.BorderColor.w)
-vehicleStorageBorderAlpha = new.float[1](vehicleStorageBorderClr[3] * 100)
-
-vehicleStorageWinPadding = imgui.ImVec2(8, 4)
-
--- Wanted
-wantedRefreshClrs = colors.convertColor(Wanted.RefreshColor, true, false)
-wantedRefreshClr = new.float[3](wantedRefreshClrs.r, wantedRefreshClrs.g, wantedRefreshClrs.b)
-
-wantedAFKClrs = colors.convertColor(Wanted.AFKTextColor, true, false)
-wantedAFKClr = new.float[3](wantedAFKClrs.r, wantedAFKClrs.g, wantedAFKClrs.b)
-
-wantedBgClr = new.float[4](Wanted.BackgroundColor.x, Wanted.BackgroundColor.y, Wanted.BackgroundColor.z, Wanted.BackgroundColor.w)
-wantedBgAlpha = new.float[1](wantedBgClr[3] * 100)
-
-wantedBorderClr = new.float[4](Wanted.BorderColor.x, Wanted.BorderColor.y, Wanted.BorderColor.z, Wanted.BorderColor.w)
-wantedBorderAlpha = new.float[1](wantedBorderClr[3] * 100)
-
--- editColor buffers for the FastMap / MiniMap border colors (Fast Map tab)
-fastmapBorderClr = new.float[4](FastMap.BorderColor.x, FastMap.BorderColor.y, FastMap.BorderColor.z, FastMap.BorderColor.w)
-minimapBorderClr = new.float[4](FastMap.MiniMapBorderColor.x, FastMap.MiniMapBorderColor.y, FastMap.MiniMapBorderColor.z, FastMap.MiniMapBorderColor.w)
-
-mostWantedClrs = colors.convertColor(Wanted.MostWantedColor, true, false)
-mostWantedClr = new.float[3](mostWantedClrs.r, mostWantedClrs.g, mostWantedClrs.b)
-
-wantedPreviewPos = imgui.ImVec2((child_size_pages.x / 2) + scaleM.f(20), (child_size_pages.y / 2) + scaleM.f(38))
-wantedPreviewSize = scaleM.v2(225, 98)
-wantedPreviewPadding = scaleM.v2(4, 4)
-
-displayWanted = {}
-for _, state in ipairs({
-    {charges = 0, active = false, disconnected = true, demo = true, ping = 55, id = 25},
-    {charges = 0, active = false, processed = true, demo = true, ping = 56, id = 22},
-    {charges = 0, active = false, cleared = true, demo = true, ping = 57, id = 39},
-    {charges = 0, active = false, lawyerd = true, demo = true, ping = 58, id = 45},
-    {charges = 6, active = true, cleared = false, demo = true, ping = 59, id = 55},
-    {charges = 4, active = true, cleared = false, demo = true, ping = 60, id = 68}
-}) do
-    table.insert(displayWanted, {
-        name = "Player Name",
-        id = state.id,
-        charges = state.charges,
-        timestamp = -1,
-        active = state.active,
-        lawyerd = state.lawyerd or false,
-        disconnected = state.disconnected or false,
-        processed = state.processed or false,
-        cleared = state.cleared or false,
-        updated = state.active,
-        markedDeactivated = not state.active,
-        demo = state.demo,
-        ping = state.ping
-    })
-end
-
-mapOuterMarginSizeInTiles = 34 -- Max 34
-customMapData = {
-    FastMap = {
-        childSize = menu.FastMap.size,
-        zoom = new.float(2.0),
-        targetZoom = new.float(2.0),
-        minZoom = new.float(0.525),
-        maxZoom = new.float(3.0),
-        zooming = new.bool(false),
-        zoomAnchorWorldX = nil,
-        zoomAnchorWorldY = nil,
-        zoomAnchorCursorX = nil,
-        zoomAnchorCursorY = nil,
-        displayIconsOnEdge = new.bool(true),
-        sizes = {
-            Checkpoint = new.float(0),
-            Icon = new.float(0),
-            Vehicle = new.float(0),
-            Player = new.float(0),
-            MainPlayer = new.float(0),
-            Compass = new.float(0)
-        },
-        borderSizes = {
-            Checkpoint = new.float(1.5),
-            Vehicle = new.float(1.5),
-            Player = new.float(2.0),
-            MainPlayer = new.float(3.0),
-            Compass = new.float(2.0)
-        }
-    },
-    MiniMap = {
-        childSize = menu.MiniMap.size,
-        zoom = new.float(2.0),
-        targetZoom = new.float(2.0),
-        minZoom = new.float(0.525),
-        maxZoom = new.float(3.0),
-        zooming = new.bool(false),
-        zoomAnchorWorldX = nil,
-        zoomAnchorWorldY = nil,
-        zoomAnchorCursorX = nil,
-        zoomAnchorCursorY = nil,
-        displayIconsOnEdge = new.bool(true),
-        sizes = {
-            Checkpoint = new.float(0),
-            Icon = new.float(0),
-            Vehicle = new.float(0),
-            Player = new.float(0),
-            MainPlayer = new.float(0),
-            Compass = new.float(0)
-        },
-        borderSizes = {
-            Checkpoint = new.float(1.5),
-            Vehicle = new.float(1.5),
-            Player = new.float(2.0),
-            MainPlayer = new.float(3.0),
-            Compass = new.float(2.0)
-        }
-    }
-}
-
-fastmap.fastmapIconSizesUpdate("FastMap")
-fastmap.fastmapIconSizesUpdate("MiniMap")
-
-ignoreMapIcons = {
-    {x = 1099.5510253906, y = 1601.4969482422},
-    {x = 2695.6240234375, y = -1704.6879882813},
-    {x = 0, y = 999999},
-    {x = 999999, y = 0},
-    {x = -999999, y = 0},
-    {x = 0, y = -999999}
-}
-
-wasWaypointPlaced = new.bool(false)
 
 escapePressed = new.bool(false)
-isDragging = new.bool(false)
-lastMouseX = new.float(0)
-lastMouseY = new.float(0)
-baseSize = new.int(256)
-fastmapOceanOffsets = imgui.ImVec4(0.5833333333333334, 0.9166666666666666, 0.6666666666666666, 1.0)
 
+-- ATM
 atmBtnSize = scaleM.v2(90, 34)
 atmBtnSpacing = new.float(scaleM.f(15))
 atmDepositColor = imgui.ImVec4(0.18, 0.7, 0.38, 1)
@@ -3387,7 +3077,6 @@ sideMenuButtons = {
         textColor = Windows.colors.text,
         font = "medium",
         action = function()
-            core.clearConfigs()
             core.loadAllConfigs()
             notification.Notification(scriptName:upperFirst(), "All configurations reloaded successfully!", "success", 8.0)
         end
@@ -3409,10 +3098,6 @@ sideMenuButtons = {
 
             keybindsM.resetLockerKeyFunctions()
             keybindsM.setupLockerKeyFunctions()
-
-            vehicles.initialFetch[0] = false
-            vehicles.populating[0] = true
-            sampSendChat("/vst")
 
             core.checkAutoFetches()
 
@@ -3479,35 +3164,15 @@ topMenuButtons = {
         render = function(mode) menusM.renderGroups(mode) end,
         padding = topMenuButtonsPadding
     },
-    {
-        id = 6,
-        icon = getImGuiFontIcon("STAR") .. " Wanted",
-        tooltip = "Open Wanted",
-        render = function() wantedM.renderWanted() end,
-        padding = topMenuButtonsPadding
-    },
-    {
-        id = 7,
-        icon = getImGuiFontIcon("CAR") .. " VStorage",
-        tooltip = "Open Vehicle Storage",
-        render = function() menusM.renderVehicleStorage() end,
-        padding = topMenuButtonsPadding
-    },
-    {
-        id = 8,
-        icon = getImGuiFontIcon("MAP") .. " Fast Map",
-        tooltip = "Open Fast Map",
-        render = function() menusM.renderFastMapSettings() end,
-        padding = topMenuButtonsPadding
-    },
 }
 
 -- Phase 3 live rebuild: re-derive every scaled layout constant from its base
 -- literals at the current factor. Registered with scaleM so the UI-scale slider
 -- and the init-time DPI fold re-run it. Window sizes are handled by the
--- separately-registered buildWindowSizes() (fires first); this runs after, so
--- the child sizes derived from those window sizes are correct. State cdata
--- (NameBuffer, chargeDisabledCheckBox, ...) is deliberately NOT touched here.
+-- separately-registered windowRegistry:buildSizes() (registered earlier, and
+-- scaleM fires callbacks in registration order, so it runs first); this runs
+-- after, so the child sizes derived from those window sizes are correct. State cdata
+-- (NameBuffer, ...) is deliberately NOT touched here.
 -- IMPORTANT: this mirrors the inline definitions above - keep the two in sync;
 -- topMenuButtonsPadding is MUTATED in place because topMenuButtons[].padding
 -- holds the reference.
@@ -3537,10 +3202,13 @@ function rebuildScaledConstants()
     mainButtonWidth = ((child_size2.x - (mainNumColumns[0] - 1) * mainWidthSpacing[0]) / mainNumColumns[0]) - scaleM.f(1)
     mainButtonHeight = ((child_size2.y - (mainNumRows[0] - 1) * mainHeightSpacing[0]) / mainNumRows[0]) - scaleM.f(6.5)
     mainButtonSize = imgui.ImVec2(mainButtonWidth, mainButtonHeight)
-    mainPagesCursorPos = scaleM.v2(76, 30)
-    mainPageRendersCursorPos = scaleM.v2(75, 105)
-    mainBottomCursorPos = scaleM.v2(80, 385)
-    -- Skins / Names / Lockers / Keybinds / Charges inner panels
+    -- +SETTINGS_CARD_H on each: the status card at the top of
+    -- renderMainSettings pushes this whole hand-positioned grid down. The side
+    -- buttons need no offset - they follow the flowing cursor the card leaves.
+    mainPagesCursorPos = scaleM.v2(76, 30 + SETTINGS_CARD_H)
+    mainPageRendersCursorPos = scaleM.v2(75, 105 + SETTINGS_CARD_H)
+    mainBottomCursorPos = scaleM.v2(80, 385 + SETTINGS_CARD_H)
+    -- Skins / Names / Lockers / Keybinds inner panels
     skinImageSize = scaleM.v2(50, 80)
     skinBlankSize = scaleM.v2(58, 86)
     skinSpacing = new.float(scaleM.f(10.0))
@@ -3563,13 +3231,7 @@ function rebuildScaledConstants()
     keyEditorComboWidth = new.float(scaleM.f(50.0))
     keyEditorAddBtnSize = scaleM.v2(35, 0)
     keyEditorRemoveBtnSize = scaleM.v2(14, 18.5)
-    chargeChildSize = imgui.ImVec2(menu.Charges.size.x - scaleM.f(20), menu.Charges.size.y - scaleM.f(30))
-    chargeColumnWidth = new.float(chargeChildSize.x / chargeColumns[0])
-    chargeWinPadding = scaleM.v2(8, 4)
-    -- leaf constants (Wanted preview / ATM / font menu / side buttons / pages)
-    wantedPreviewPos = imgui.ImVec2((child_size_pages.x / 2) + scaleM.f(20), (child_size_pages.y / 2) + scaleM.f(38))
-    wantedPreviewSize = scaleM.v2(225, 98)
-    wantedPreviewPadding = scaleM.v2(4, 4)
+    -- leaf constants (ATM / font menu / side buttons / pages)
     atmBtnSize = scaleM.v2(90, 34)
     atmBtnSpacing = new.float(scaleM.f(15))
     fontMenuPadding = scaleM.v2(8, 4)
@@ -3590,23 +3252,12 @@ function rebuildScaledConstants()
 end
 scaleM.onRebuild(rebuildScaledConstants)
 
-chargeData = {
-    count = 0,
-    fine = 0,
-    time = 0
-}
-
 local renderFunctions = {
     Settings = {renderMenu = menusM.renderMainSettings, parameters = {}},
     Confirm = {renderMenu = menusM.renderConfirm, parameters = {}},
-    Charges = {renderMenu = menusM.renderChargeMenu, parameters = {}},
     Names = {renderMenu = menusM.renderNames, parameters = {}},
     Skins = {renderMenu = menusM.renderSkins, parameters = {}},
     ATM = {renderMenu = menusM.renderATM, parameters = {}},
-    VehicleStorage = {renderMenu = menusM.renderVStorageMenu, parameters = {}},
-    Wanted = {renderMenu = wantedM.renderWantedMenu, parameters = {}},
-    FastMap = {renderMenu = fastmap.renderMap, parameters = {"FastMap"}},
-    MiniMap = {renderMenu = fastmap.renderMap, parameters = {"MiniMap"}}
 }
 
 -- render labels precomputed: the dispatcher runs per window per frame and
@@ -3615,7 +3266,35 @@ for name, rf in pairs(renderFunctions) do
     rf.label = "render:" .. name
 end
 
-local wantedOverlayCache = { stamp = -1, sizeX = 0, sizeY = 0 }
+-- ---------------------------------------------------------------------------
+-- Window style + draw hooks (akacross.window)
+-- ---------------------------------------------------------------------------
+-- The registry counts what a `style` hook pushes and pops exactly that, so the
+-- old PopStyleVar(5) / PopStyleColor(2) / PopFont literals are gone: a push can
+-- no longer drift from a count written somewhere else and corrupt the ImGui
+-- stack for every window drawn after it. Same pushes, same order as before.
+for name, rf in pairs(renderFunctions) do
+    local data = menu[name]
+
+    data.draw = function()
+        local t0 = perfStats.enabled and os.clock() or nil
+        local ok, result = safeCall(rf.label, rf.renderMenu, table.unpack(rf.parameters))
+        if t0 then
+            local ms = (os.clock() - t0) * 1000
+            local prev = perfStats.windows[name]
+            perfStats.windows[name] = prev and (prev * 0.9 + ms * 0.1) or ms
+        end
+        if not ok then
+            debugMessage(string.format("%s error: %s", name, removeScriptPath(result)), true, true)
+        end
+    end
+
+    -- default chrome; the two overlays override below
+    data.style = function(p)
+        p:varVec2(imgui.StyleVar.WindowPadding, windowPadding)
+        p:varFloat(imgui.StyleVar.WindowBorderSize, data.borderSize[0])
+    end
+end
 
 -- /ab perf: UI performance monitor (docs/UI_OPTIMIZATION_PLAN.md Phase A).
 -- windows[name] = EMA render ms; allocKB = EMA of Lua heap growth per frame
@@ -3646,7 +3325,7 @@ local function renderPerfOverlay()
     imgui.End()
 end
 
-local mainFrame = imgui.OnFrame(function() return true end,
+local mainFrame = imgui.OnFrame(function() return not terminating end,
 function()
     -- before-frame hook (runs on the render thread, BEFORE NewFrame): the only
     -- safe place to re-bake the font atlas. Slider Apply / resolution change set
@@ -3692,13 +3371,6 @@ function(self)
 
                     end
 
-                    if key == "VehicleStorage" then
-                        menu[key].dragging[0] = false
-                    end
-
-                    if key == "FastMap" then
-                        centerPlayerOnMap[0] = false
-                    end
                 end
                 menuData.previous[key][0] = false
             end
@@ -3712,18 +3384,9 @@ function(self)
     else
         for key, state in pairs(menuData.states) do
             if not menuData.previous[key][0] and state[0] and menu[key].allowCursor[0] then
-                if key == "Settings" then
-                    paddingWanted[0] = Wanted.Padding.x
-                    paddingWanted[1] = Wanted.Padding.y
-                end
-
                 if key == "Skins" then
                 end
 
-                if key == "FastMap" then
-                    fastmap.fastmapIconSizesUpdate("FastMap")
-                    captureM.refreshGangZonePool()
-                end
             end
 
             if menuData.previous[key][0] and not state[0] and menu[key].allowCursor[0] then
@@ -3735,13 +3398,6 @@ function(self)
                     menu[key].update[0] = false
                 end
 
-                if key == "VehicleStorage" then
-                    menu[key].dragging[0] = false
-                end
-
-                if key == "FastMap" then
-                    centerPlayerOnMap[0] = false
-                end
             end
             menuData.previous[key][0] = state[0]
         end
@@ -3784,93 +3440,11 @@ function(self)
         imgui.End()
     end
 
-    for name, _ in pairs(menu) do
-        if menu[name].window[0] and menu[name].conditions() then
-            imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, windowPadding)
-            if name == "VehicleStorage" then
-                imgui.PushStyleColor(imgui.Col.WindowBg, VehicleStorage.ShowBackground[0] and VehicleStorage.BackgroundColor or noBackground)
-                imgui.PushStyleColor(imgui.Col.Border, VehicleStorage.ShowBorder[0] and VehicleStorage.BorderColor or noBackground)
-                imgui.PushStyleVarFloat(imgui.StyleVar.WindowBorderSize, VehicleStorage.BorderSize[0])
-                imgui.PushStyleVarFloat(imgui.StyleVar.WindowRounding, VehicleStorage.Rounding[0])
-                imgui.PushStyleVarFloat(imgui.StyleVar.FrameRounding, VehicleStorage.Rounding[0])
-                imgui.PushStyleVarFloat(imgui.StyleVar.ScrollbarSize, 10)
-            elseif name == "Wanted" then
-                imgui.PushFont(fontData.xlarge.ptr)
-                imgui.PushStyleColor(imgui.Col.WindowBg, Wanted.ShowBackground[0] and Wanted.BackgroundColor or noBackground)
-                imgui.PushStyleColor(imgui.Col.Border, Wanted.ShowBorder[0] and Wanted.BorderColor or (Wanted.ShowBackground[0] and Wanted.BackgroundColor or noBackground))
-                imgui.PushStyleVarFloat(imgui.StyleVar.WindowBorderSize, Wanted.BorderSize[0])
-                imgui.PushStyleVarFloat(imgui.StyleVar.WindowRounding, Wanted.Rounding[0])
-                imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, Wanted.Padding)
-                imgui.PushStyleVarVec2(imgui.StyleVar.WindowMinSize, windowMinSize)
-
-                -- rebuilt at 4 Hz instead of per frame (UI plan Phase C):
-                -- suspect lines + window measurement are the overlay's whole
-                -- per-frame cost; pings/counts changing 250 ms later is
-                -- imperceptible. The size lerp below still runs every frame.
-                local now = os.clock()
-                if now - wantedOverlayCache.stamp > 0.25 then
-                    wantedOverlayCache.stamp = now
-                    local textLines = {}
-                    if Wanted.List and #Wanted.List > 0 then
-                        for i, entry in ipairs(Wanted.List) do
-                            table.insert(textLines, wantedM.formatWantedString(entry, Wanted.Ping[0], Wanted.Stars[0]))
-                        end
-                    else
-                        textLines[1] = "No current wanted suspects."
-                    end
-                    wantedOverlayCache.sizeX, wantedOverlayCache.sizeY = imgui_funcs.calculateWindowSize(textLines, Wanted.Padding)
-                    renderFunctions.Wanted.parameters[1] = textLines
-                end
-
-                if menu.Wanted.size.x ~= wantedOverlayCache.sizeX then
-                    menu.Wanted.size.x = lerp(menu.Wanted.size.x, wantedOverlayCache.sizeX, 0.5)
-                end
-                if menu.Wanted.size.y ~= wantedOverlayCache.sizeY then
-                    menu.Wanted.size.y = lerp(menu.Wanted.size.y, wantedOverlayCache.sizeY, 0.5)
-                end
-            else
-                if name == "FastMap" then
-                    imgui.PushStyleColor(imgui.Col.WindowBg, noBackground)
-                    imgui.PushStyleColor(imgui.Col.Border, FastMap.BorderColor)
-                elseif name == "MiniMap" then
-                    imgui.PushStyleColor(imgui.Col.WindowBg, noBackground)
-                    imgui.PushStyleColor(imgui.Col.Border, FastMap.MiniMapBorderColor)
-                end
-                imgui.PushStyleVarFloat(imgui.StyleVar.WindowBorderSize, menu[name].borderSize[0])
-            end
-            setupWindowDraggingAndSize(name)
-            if imgui.Begin(name, menu[name].window, menu[name].flags) then
-                if not menu[name].overlay[0] then
-                    customTitleBar(name, menu[name].title())
-                end
-                local rf = renderFunctions[name]
-                local t0 = perfStats.enabled and os.clock() or nil
-                local ok, result = safeCall(rf.label, rf.renderMenu, table.unpack(rf.parameters))
-                if t0 then
-                    local ms = (os.clock() - t0) * 1000
-                    local prev = perfStats.windows[name]
-                    perfStats.windows[name] = prev and (prev * 0.9 + ms * 0.1) or ms
-                end
-                if not ok then
-                    debugMessage(string.format("%s error: %s", name, removeScriptPath(result)), true, true)
-                end
-            end
-            imgui.End()
-            if name == "VehicleStorage" then
-                imgui.PopStyleVar(5)
-                imgui.PopStyleColor(2)
-            elseif name == "Wanted" then
-                imgui.PopStyleVar(5)
-                imgui.PopStyleColor(2)
-                imgui.PopFont()
-            else
-                imgui.PopStyleVar(2)
-                if name == "FastMap" or name == "MiniMap" then
-                    imgui.PopStyleColor(2) -- WindowBg + Border
-                end
-            end
-        end
-    end
+    -- Style, place, draw, unwind - all eight windows, in registration order.
+    -- Each window's style/draw hooks were attached where renderFunctions is
+    -- defined; the registry owns the push/pop accounting and guarantees End()
+    -- and the style unwind even if a draw throws.
+    windowRegistry:render()
     if perfStats.enabled and perfT0 then
         perfStats.frameMs = perfStats.frameMs * 0.9 + (os.clock() - perfT0) * 1000 * 0.1
         perfStats.lastMem = collectgarbage("count")
@@ -3913,21 +3487,25 @@ cursorM.setup({
 })
 cursorM.attach(mainFrame)
 
-for name, data in pairs(menu) do
-    cursorM.register("autobind:" .. name, {
-        -- exactly the predicate that decides whether the window renders, so a
-        -- window can never hold the cursor while it is invisible
-        condition = function() return data.window[0] and data.conditions() end,
-        -- allowCursor is a live per-window setting, hence the closure
-        cursor = function() return data.allowCursor[0] end,
-        -- every window (overlays included) wants ImGui to keep receiving input:
-        -- imgui_funcs.handleWindowDragging drags overlays via imgui.IsMouseClicked
-        input = true,
-        -- no autobind window locks the player today (mimgui's LockPlayer was
-        -- never set either). Flip this to true per window if one ever should.
-        lock = false
-    })
-end
+-- One consumer per window, keyed "autobind:<name>" exactly as before. The
+-- registry uses its own visible() as the condition, which is the same predicate
+-- that decides whether the window renders, so a window can never hold the
+-- cursor while it is invisible. `input` is true for every window (overlays
+-- included) because handleWindowDragging drags them via imgui.IsMouseClicked,
+-- and no autobind window locks the player (no entry sets lockPlayer).
+windowRegistry:attachCursor(cursorM, "autobind")
+
+-- The shared roleplay facts are derived independently in every Lua state
+-- (SPLIT_RP.md A3). Log what THIS state derived, so it can be compared against
+-- autobind's own identity handling while the extracted mods are being built -
+-- the two must always agree, since they read the same chat lines.
+-- Registered once here rather than in the connect block, which runs again on
+-- every reconnect and would stack duplicate listeners.
+rpM.onIdentity(function(me)
+    debugMessage(("rp: name=%s mode=%s org=%s rank=%s lawyer=%s")
+        :format(tostring(me.name), tostring(me.mode), tostring(me.org),
+                tostring(me.rank), tostring(me.lawyer)), true, true)
+end)
 
 -- Every sampev handler (entry + modules) is now assigned; wrap them all so
 -- a handler error is captured/reported instead of killing the script.

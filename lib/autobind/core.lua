@@ -14,7 +14,7 @@
     so consumers must not hold a stale binding).
 ]]
 
-local M = { _VERSION = '0.3.1' }
+local M = { _VERSION = '0.3.5' }
 
 -- entry-script context, injected once via M.setup
 local Paths, Files, Urls
@@ -56,93 +56,204 @@ local currentContent = {
 function M.getUpdateStatus() return updateStatus end
 function M.getCurrentContent() return currentContent end
 
-local function clearConfigs()
-    if doesFileExist(Files.autovest) then
-        AutoVest.skins = {}
-        AutoVest.names = {}
+--[[
+    Cross-script ownership (akacross.claims)
+
+    A feature extracted into its own mod claims the same name autobind claims,
+    declares `supersedes = {'autobind'}`, and wins while it is loaded - so
+    autobind's copy goes quiet with nothing deleted and no flag to remember to
+    flip back. That is what makes running both side by side a safe way to
+    verify an extraction (docs/SPLIT_RP.md phase B).
+
+    Soft by design, and it degrades to OWNED: a missing claims module, an
+    unreadable registry or a throwing call must never silently disable a
+    feature in the only script running. autobind claims nothing it does not
+    implement, so "I own it" is the correct answer when there is nobody to
+    arbitrate with.
+]]
+local claimsM
+local claimsTried = false
+
+local function ensureClaims()
+    if claimsTried then return claimsM end
+    claimsTried = true
+    local ok, mod = pcall(require, 'akacross.claims')
+    if ok and type(mod) == 'table' and mod.setup then
+        claimsM = mod
+        pcall(mod.setup, {script = M.scriptName})
     end
-    
-    if doesFileExist(Files.lockers) then
-        for key in pairs(Lockers) do
-            if type(Lockers[key]) == "table" then
+    return claimsM
+end
+
+local function claim(...)
+    local c = ensureClaims()
+    if c then pcall(c.claim, ...) end
+end
+
+local function owns(name)
+    local c = ensureClaims()
+    if not c then return true end
+    local ok, result = pcall(c.owns, name)
+    if not ok then return true end
+    return result and true or false
+end
+
+--[[
+    Config registry (akacross.config)
+
+    Was four hand-maintained lists of the same names - clear, load, save, reset -
+    where adding a config meant editing four places and forgetting one was
+    silent. The entry's own b49 note records exactly that failure (gearbox.json
+    and speedo.json "would silently never persist"). Now each config is
+    registered once and all four operations derive from the registry, which is
+    also what every mod split out of autobind will use over its own directory.
+
+    Paths are unchanged: the set is opened on Paths.settings (config/<script>/),
+    the same directory Files.* is built from, so every existing .json is picked
+    up in place.
+]]
+local configM = require('akacross.config')
+local configSet
+
+-- Clear hooks exist to stop an on-disk list merging into a populated in-memory
+-- one. They receive the file's raw text and clear ONLY what that file will
+-- restore: clearing blind wipes entries the file does not contain, and the
+-- merge afterwards only restores what IS in it - so a keybind (or locker kit)
+-- added as a default in a later version came back EMPTY on any install whose
+-- config predates it. The old clearConfigs had that bug.
+local function mentions(raw, key)
+    return raw:find('"' .. tostring(key) .. '"', 1, true) ~= nil
+end
+
+--[[
+    Registration is lazy rather than done in M.setup for two reasons: the entry
+    defines the config tables AFTER it calls setup, and cjc snapshots each
+    table's DEFAULTS on first load to implement reset - so registering a table
+    that has already been mutated would bake the mutation in as its default
+    permanently. loadAllConfigs is the first thing to touch them, and nothing
+    has changed them by then.
+]]
+local function ensureSet()
+    if configSet then return configSet end
+
+    configSet = configM.open('autobind', {
+        dir = Paths.settings,
+        log = function(msg)
+            if debugMessage then debugMessage(msg, true, true) else print(msg) end
+        end
+    })
+
+    configSet:register('settings', Settings)
+    configSet:register('radio', Radio)
+    configSet:register('automation', Automation)
+    configSet:register('family', Family)
+    configSet:register('faction', Faction)
+    configSet:register('autovest', AutoVest, {clear = function(t, raw)
+        if mentions(raw, 'skins') then t.skins = {} end
+        if mentions(raw, 'names') then t.names = {} end
+    end})
+    configSet:register('elements', Elements)
+    configSet:register('currentplayerinfo', CurrentPlayerInfo)
+    configSet:register('windows', Windows)
+    configSet:register('lockers', Lockers, {clear = function(t, raw)
+        for key in pairs(t) do
+            if type(t[key]) == "table" and mentions(raw, key) then
                 for i = 1, 3 do
-                    Lockers[key]["Kit" .. i] = {}
+                    if mentions(raw, "Kit" .. i) then t[key]["Kit" .. i] = {} end
                 end
-                Lockers[key].Locations = {}
+                if mentions(raw, 'Locations') then t[key].Locations = {} end
+            end
+        end
+    end})
+    configSet:register('timeandweather', TimeAndWeather)
+    configSet:register('keybinds', Keybinds, {clear = function(t, raw)
+        for key in pairs(t) do
+            if type(t[key]) == "table" and mentions(raw, key) then
+                t[key].Keys = {}
+                t[key].Types = {}
+            end
+        end
+    end})
+
+    return configSet
+end
+
+-- Kept as a no-op for call-site compatibility: clearing is now part of load(),
+-- where it belongs (it must only run when the file exists, or the emptied table
+-- is what gets written out as the initial config).
+local function clearConfigs() end
+
+--[[
+    Config schema migrations (SPLIT_RP.md A2)
+
+    Settings.configVersion records which migrations have run. Each one is
+    one-shot and idempotent: re-running load (e.g. /loadall) re-checks the
+    version and does nothing.
+
+    v0 -> v1  The Settings grab-bag split. Feature toggles moved to Radio,
+              Automation, AutoVest (frisk rules) and Faction (backup). cjc
+              merges a file into its table key by key, so a user upgrading has
+              their values sitting in settings.json under the OLD names; the
+              deprecated keys are still declared in the entry purely so cjc
+              loads them and this can copy them across. Once every install has
+              run this, both the deprecated declarations and this migration can
+              go.
+
+    Runs AFTER load, so cjc has already captured the pristine defaults for
+    reset() - a factory reset should return the defaults, not the values
+    inherited from the old schema.
+]]
+local CONFIG_VERSION = 1
+
+local function migrateConfigs()
+    if not Settings.configVersion then return false end
+    if Settings.configVersion[0] >= CONFIG_VERSION then return false end
+
+    local moved = {
+        {Radio,      {'noRadio', 'favoriteRadio', 'AllowPlayerRadio', 'HZRadio', 'LoginMusic'}},
+        {Automation, {'autoFind', 'autoFarm', 'autoPicklockOnFail', 'autoPicklockOnSuccess', 'autoRepair'}},
+        {AutoVest,   {'mustTargetToFrisk', 'mustAimToFrisk', 'friskOnlyInjured'}},
+        {Faction,    {'callSecondaryBackup'}},
+    }
+
+    local copied = 0
+    for _, entry in ipairs(moved) do
+        local dest, keys = entry[1], entry[2]
+        for _, key in ipairs(keys) do
+            if dest and dest[key] ~= nil and Settings[key] ~= nil then
+                local okCopy = pcall(function() dest[key][0] = Settings[key][0] end)
+                if okCopy then copied = copied + 1 end
             end
         end
     end
-    
-    if doesFileExist(Files.wanted) then
-        Wanted.List = {}
+
+    Settings.configVersion[0] = CONFIG_VERSION
+    ensureSet():save()
+
+    if debugMessage then
+        debugMessage(("config: migrated %d settings to their feature configs (schema v%d)")
+            :format(copied, CONFIG_VERSION), true, true)
     end
-    
-    if doesFileExist(Files.charges) then
-        Charges.List = {}
-    end
-    
-    if doesFileExist(Files.keybinds) then
-        for key in pairs(Keybinds) do
-            if type(Keybinds[key]) == "table" then
-                Keybinds[key].Keys = {}
-                Keybinds[key].Types = {}
-            end
-        end
-    end
+    return true
 end
 
 local function loadAllConfigs()
-    cjc.load(Files.settings, Settings)
-    cjc.load(Files.family, Family)
-    cjc.load(Files.faction, Faction)
-    cjc.load(Files.autovest, AutoVest)
-    cjc.load(Files.elements, Elements)
-    cjc.load(Files.currentplayerinfo, CurrentPlayerInfo)
-    cjc.load(Files.windows, Windows)
-    cjc.load(Files.lockers, Lockers)
-    cjc.load(Files.vehiclestorage, VehicleStorage)
-    cjc.load(Files.timeandweather, TimeAndWeather)
-    cjc.load(Files.wanted, Wanted)
-    cjc.load(Files.charges, Charges)
-    cjc.load(Files.fastmap, FastMap)
-    cjc.load(Files.keybinds, Keybinds)
-    cjc.load(Files.camera, Camera)
+    ensureSet():load()
+    migrateConfigs()
 end
 
 local function saveAllConfigs()
-    Settings()
-    Family()
-    Faction()
-    AutoVest()
-    Elements()
-    CurrentPlayerInfo()
-    Windows()
-    Lockers()
-    VehicleStorage()
-    TimeAndWeather()
-    Wanted()
-    Charges()
-    FastMap()
-    Keybinds()
-    Camera()
+    ensureSet():save()
 end
 
 local function resetAllConfigs()
-    Settings("reset")
-    Family("reset")
-    Faction("reset")
-    AutoVest("reset")
-    Elements("reset")
-    CurrentPlayerInfo("reset")
-    Windows("reset")
-    Lockers("reset")
-    VehicleStorage("reset")
-    TimeAndWeather("reset")
-    Wanted("reset")
-    Charges("reset")
-    FastMap("reset")
-    Keybinds("reset")
-    Camera("reset")
+    ensureSet():reset()
+end
+
+-- The registry itself, for callers that need one config rather than all of them
+-- (M.configs():save('settings')).
+local function configs()
+    return ensureSet()
 end
 
 local function downloadFilesFromURL(urls, progress, callback)
@@ -175,11 +286,11 @@ end
 
 -- A texture is usable when EITHER its DDS variant or its PNG exists (the
 -- loader prefers the DDS).
+-- Only the skins atlas now: the map sets moved out with the `fastmap` mod,
+-- along with resource/autobind/sa_map*. Leaving them here would have autobind
+-- re-download 39 MB it no longer draws.
 local imageSets = {
-    { name = "Skins",     flag = "skins",    dds = "skinsDds",    png = "skins" },
-    { name = "Map",       flag = "map",      dds = "mapDds",      png = "map" },
-    { name = "Map HD",    flag = "mapHD",    dds = "mapHDDds",    png = "mapHD" },
-    { name = "Map Icons", flag = "mapIcons", dds = "mapIconsDds", png = "mapIcons" }
+    { name = "Skins", flag = "skins", dds = "skinsDds", png = "skins" }
 }
 
 local function checkImageFiles()
@@ -203,9 +314,6 @@ local function downloadImageFiles()
     -- failure the PNG is fetched as a fallback.
     local downloadList = {
         {name = "Skins", url = Urls.skinImageDds, path = Files.skinsDds, fallbackUrl = Urls.skinImage, fallbackPath = Files.skins, replace = false},
-        {name = "Map", url = Urls.mapImageDds, path = Files.mapDds, fallbackUrl = Urls.mapImage, fallbackPath = Files.map, replace = false},
-        {name = "Map HD", url = Urls.mapHDImageDds, path = Files.mapHDDds, fallbackUrl = Urls.mapHDImage, fallbackPath = Files.mapHD, replace = false},
-        {name = "Map Icons", url = Urls.mapIconsDds, path = Files.mapIconsDds, fallbackUrl = Urls.mapIcons, fallbackPath = Files.mapIcons, replace = false}
     }
     downloadFilesFromURL(downloadList, true, function(success, fileData)
         if success then
@@ -466,6 +574,10 @@ end
 -- Wiring points (entry via core.*, commands/menus via their init-kept core
 -- table). downloadFilesFromURL is internal-only and not exported.
 M.clearConfigs = clearConfigs
+M.configs = configs
+M.migrateConfigs = migrateConfigs
+M.claim = claim
+M.owns = owns
 M.loadAllConfigs = loadAllConfigs
 M.saveAllConfigs = saveAllConfigs
 M.resetAllConfigs = resetAllConfigs

@@ -19,13 +19,44 @@ the manual hooks; configs also save on script terminate.
 | `currentplayerinfo.json` | `CurrentPlayerInfo` | Cached identity: name, ID, server name/IP/port, welcome-message state |
 | `windows.json` | `Windows` | Theme colors (main palette used by `apply_custom_style`), per-window screen positions, and per-window open/closed state (a window left open reopens next launch; `Confirm` is deliberately excluded) |
 | `lockers.json` | `Lockers` | Per-locker (BlackMarket / FactionLocker): `maxKits`, kit item lists (`Kit1..N`), locations |
-| `vehiclestorage.json` | `VehicleStorage` | Feature enable, menu behaviour, per-character vehicle cache (slot, name, status, location) |
 | `timeandweather.json` | `TimeAndWeather` | Local time/weather overrides + server echoes, sun toggle |
 | `wanted.json` | `Wanted` | Overlay enable, colors (background/border/refresh/AFK/most-wanted), stars vs numbers, ping display, refresh timer, expiry times per removal type, pivot/padding/rounding |
 | `charges.json` | `Charges` | Charge list definitions for the charges menu |
-| `fastmap.json` | `FastMap` | Enable, HD map, fixed north vs rotation, waypoint behaviour, per-icon-type scales |
 | `keybinds.json` | `Keybinds` | Every bind: toggle, key list (up to 3 VKs), per-key type (`KeyDown` hold / `KeyPressed` tap) |
 | `camera.json` | `Camera` | Sticky camera: `locked` (blocks the Change Camera key), plus the pinned vehicle (`car`) and on-foot (`ped`) views |
+
+### No longer autobind's
+
+`fastmap.json`, `gps.json`, `gps_poi.json` and `gps_graph.bin` moved to
+`config/fastmap/`; `gearbox.json` and `speedo.json` to `config/driving/`;
+`wanted.json` and `charges.json` to `config/wanted/`; and `vehiclestorage.json`
+to `config/vstorage/`. Every one of those mods COPIES the old file on first run
+rather than moving it, so the originals are still under `config/autobind/` -
+autobind simply no longer reads or writes them, and they can be deleted by hand
+once the new mods are settled.
+
+`vehiclestorage.json` is the one that is not a byte copy, and it is worth
+knowing why if you go looking for it. Four of its keys were renamed
+(`enable`/`menu`/`chatInput`/`chatInputText` -> `Enabled`/`Menu`/`ChatOpen`/
+`ChatText`), so `vstorage` reads the old file through cjc into a throwaway
+table and maps it across rather than copying it.
+
+Its `Vehicles` table did not move into the new settings file at all. A vehicle
+list is not a setting - it changes on its own, off the chat stream - and one
+file holding every character on every server is parsed on load and rewritten
+whenever a colour changes. `vstorage` gives each pair a file of its own:
+
+    config/vstorage/<server>/<character>.json   {"vehicles": [ ... ]}
+
+Loaded lazily, on the first access after the character name is known, and
+written on a ten-second dirty timer rather than per change. An empty file means
+"this character owns nothing, and we have read the dialog that says so"; no
+file at all means "never asked".
+
+The `FastMap`, `GpsWaypoint`, `GpsClear`, `GearUp`, `GearDown`, `Clutch`,
+`ManualGearbox` and `Speedometer` entries inside `config/autobind/keybinds.json`
+are likewise unread; they disappear on the next save. Those binds are NOT
+carried over per key - the new mods start from their own defaults.
 
 ## Other persisted/downloaded data
 

@@ -21,7 +21,7 @@
 
 local lockersM = require('autobind.lockers')
 
-local M = { _VERSION = '0.3.1' }
+local M = { _VERSION = '0.3.2' }
 
 local scaleM = require('autobind.ui.scale') -- leaf module: safe to top-require regardless of entry load order
 
@@ -36,6 +36,9 @@ local function vest()
     vestM = vestM or require('autobind.vest')
     return vestM
 end
+
+-- leaf, so this is a cache hit by the time any bind can fire).
+
 
 local keyFunctions = {
     Accept = function()
@@ -57,10 +60,10 @@ local keyFunctions = {
         
         local targeting = getCharPlayerIsTargeting(h)
         for _, player in ipairs(getVisiblePlayers(5, "all")) do
-            if (isButtonPressed(h, gkeys.player.LOCKTARGET) and Settings.mustAimToFrisk[0]) or not Settings.mustAimToFrisk[0] then
-                if (targeting and Settings.mustTargetToFrisk[0]) or not Settings.mustTargetToFrisk[0] then
+            if (isButtonPressed(h, gkeys.player.LOCKTARGET) and AutoVest.mustAimToFrisk[0]) or not AutoVest.mustAimToFrisk[0] then
+                if (targeting and AutoVest.mustTargetToFrisk[0]) or not AutoVest.mustTargetToFrisk[0] then
                     local animId = sampGetPlayerAnimationId(player.playerId)
-                    if (animId == 746 and Settings.friskOnlyInjured[0]) or not Settings.friskOnlyInjured[0] then
+                    if (animId == 746 and AutoVest.friskOnlyInjured[0]) or not AutoVest.friskOnlyInjured[0] then
                         sampSendChat(string.format("/frisk %d", player.playerId))
                         break
                     end
@@ -101,7 +104,7 @@ local keyFunctions = {
         local backupPrimary = mode == "Faction" and "backup" or "fbackup"
         sampSendChat(string.format("/%s", backupPrimary))
 
-        if Settings.callSecondaryBackup[0] then
+        if Faction.callSecondaryBackup[0] then
             local x, y, z = getCharCoordinates(ped)
             local zoneName = getZoneName(x, y, z)
             local subZoneName = getSubZoneName(x, y, z)
@@ -175,11 +178,6 @@ local keyFunctions = {
     FirstAid = function()
         sampSendChat("/faid")
     end,
-    FastMap = function()
-        if FastMap.Enable[0] then
-            menu.FastMap.window[0] = not menu.FastMap.window[0]
-        end
-    end
 }
 
 local setLockerKeyFunctions -- forward declaration: setupLockerKeyFunctions calls it, defined below
@@ -310,12 +308,6 @@ local function createKeybinds()
                         break
                     end
                 end
-            end
-        end
-
-        if key == "FastMap" and #value.Keys > 0 then
-            if wasKeyReleased(value.Keys[#value.Keys]) then
-                menu.FastMap.window[0] = false
             end
         end
 
@@ -583,7 +575,6 @@ local keyEditors = {
     {label = "Reload Weapon", key = "ReloadWeapon", description = "Reloads your weapon."},
     {label = "First Aid", key = "FirstAid", description = "Types /faid."},
     {label = "Reconnect", key = "Reconnect", description = "Reconnects to the server."},
-    {label = "Fast Map", key = "FastMap", description = "Opens the fast map."}
 }
 
 local function renderKeybinds()

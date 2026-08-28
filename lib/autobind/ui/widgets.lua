@@ -4,7 +4,7 @@
     De-globalized: getImGuiFontIcon/createFontMenuElement are module-local,
     exported on M. ui.style top-requires this module for its load-time
     pivotTypes icons (this module is required before ui.style); earlier-
-    loading consumers (wanted, lockers, keybinds) bind lazily on first
+    loading consumers (lockers, keybinds) bind lazily on first
     render; the entry and ui/menus bind the M exports by name at load.
 ]]
 

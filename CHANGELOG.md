@@ -4,6 +4,85 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b53] - 2026-08-28 - the split lands
+
+Five features have left autobind. Each one is now its own MoonLoader script,
+with its own repository, config folder and release, and autobind no longer
+draws or drives any of them.
+
+| feature | now lives in |
+|---|---|
+| fast map + GPS router | [fastmap](https://gitlab.com/akacross/fastmap) |
+| wanted list + charges | [wanted](https://gitlab.com/akacross/wanted) |
+| vehicle storage | [vstorage](https://gitlab.com/akacross/vstorage) |
+| manual gearbox + speedometer | [driving](https://gitlab.com/akacross/driving) |
+| sticky camera | [camera](https://gitlab.com/akacross/camera) |
+
+Install the ones you want and they take over where autobind left off. Nothing
+else changes if you install none of them - those features are simply gone from
+autobind.
+
+### Removed
+- `autobind.fastmap` and `autobind.wanted` are no longer required by the entry.
+  Vehicle storage, gearbox/speedo and the camera menu section are gone from the
+  settings window along with the config sets behind them
+  (`vehiclestorage`, `wanted`, `charges`, `fastmap`, `camera`).
+- The map atlases are no longer autobind's. Only `sa_skins.dds` is, for the
+  skins and names menus.
+
+### Changed
+- **Config sets.** `Settings` was a 26-key grab-bag read from 144 sites, mixing
+  script infrastructure with per-feature toggles, and every mod split out of
+  autobind would have inherited a copy of it. Radio and automation toggles now
+  live in `radio.json` and `automation.json`. The moved keys stay in
+  `settings.json` marked DEPRECATED for one release, because carbJsonConfig
+  merges a file into its table key by key and deleting them outright would drop
+  saved values on the floor; `core.migrateConfigs` copies each one across once,
+  gated on `configVersion`.
+- **The config files of the split features are left on disk, deliberately.**
+  Each mod copies them on first run, so a user who removes a mod still finds
+  their settings under `config/autobind/`. autobind stops reading and writing
+  them rather than deleting them.
+- **`autobind.ui.scale` is a compatibility re-export of `akacross.scale`.** Not
+  a wrapper and no added behaviour: `require('autobind.ui.scale')` and
+  `require('akacross.scale')` return the same table, so autobind's ~290
+  `scaleM.*` call sites resolve unchanged while every mimgui mod scales through
+  one file.
+- **`akacross.imgui_funcs`: the black outline is drawn unconditionally.** It was
+  gated on SA-MP's chat display mode and tested `== 2` (FULL), so cycling chat
+  with F7 into LIGHT silently dropped the outline from every menu label and
+  tooltip. The gate is removed rather than corrected: every caller draws inside
+  one of autobind's own windows and never over the game world, so the chat
+  setting had no bearing on legibility. The per-frame chat-mode cache went with
+  it - it existed only to keep that branch off `sampGetChatDisplayMode`.
+
+### Fixed
+- **`autobind.hud` 0.3.0: the HUD settings menu leaked a Direct3D font per
+  keystroke.** The font widget fires on every character typed into the font-name
+  box and every repeat of the size arrows, and each one created a font that was
+  never released. Fonts move onto `akacross.render`, which reference-counts them
+  and frees a font when the last holder lets go. The module also takes over the
+  drag state the entry used to hold in `elementDragged`.
+- **HUD element text is re-derived at 4 Hz instead of 60 Hz.** Every value on
+  screen is a whole-second countdown, a player name, an id or a count, so
+  250 ms is fast enough that a countdown never visibly skips
+  (UI_OPTIMIZATION_PLAN phase C item 9). The expensive half is the native width
+  measurement, and it is taken with the text.
+- **The streamed-player count no longer runs one high under SAMPFUNCS.** With
+  real `SAMPFUNCS.asi` + `CLEO.asi` the count includes an extra entry; under
+  SF.lua + RakLua it is already correct. Detected from the loaded modules
+  rather than `isSampfuncsLoaded()`, which RakLua's compatibility shim fakes
+  to true.
+
+### Notes
+- `autobind.capture` still owns the gangzone pool cache. The `fastmap` mod runs
+  in its own Lua state and carries its own reader (`fastmap.capture`) rather
+  than depending on this feature.
+- autobind claims nothing through `akacross.claims`: every split feature was
+  deleted here rather than left to arbitrate, and a deleted feature has nothing
+  to contend for. The split mods declare `supersedes = {'autobind'}` and win by
+  default against a script that never claims.
+
 ## [1.8.32b47] - 2026-07-30 - refcounted cursor/input ownership
 
 Cursor, ImGui input capture and the player lock are no longer poked per-window

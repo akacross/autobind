@@ -1,6 +1,19 @@
 {
     "entries": [
         {
+            "version": "1.8.32b53",
+            "date": "08/28/26",
+            "changes": [
+                "Five features have left autobind and are separate scripts now: the fast map and GPS router (fastmap), the wanted list and charges (wanted), vehicle storage (vstorage), the manual gearbox and speedometer (driving), and the sticky camera (camera). autobind no longer draws or drives any of them - install the ones you want from their own releases and they take over where autobind left off.",
+                "Your settings for those features are NOT lost. Each mod copies them out of config/autobind/ on first run, and the old files are deliberately left on disk, so removing a mod leaves your settings where they have always been. autobind just stops reading and writing them.",
+                "Radio and automation settings moved out of settings.json into radio.json and automation.json. They are copied across once, automatically, the first time this version runs.",
+                "HUD elements no longer leak a Direct3D font. Typing in the font-name box or holding the size arrows used to create a new font per keystroke and never release the old one; fonts are reference-counted now and freed when nothing is using them.",
+                "HUD element text is re-derived four times a second instead of sixty. Every value on screen is a whole-second countdown, a name, an id or a count, so nothing visibly changes - there is just far less work per frame.",
+                "Menu labels and tooltips no longer restyle themselves when you cycle the SA-MP chat with F7. The black outline behind coloured text was gated on the chat display mode, which had no bearing on text drawn inside autobind's own windows.",
+                "UI scaling is shared code now, so autobind, fastmap, driving, wanted and vstorage all scale through one implementation and behave identically on the same screen."
+            ]
+        },
+        {
             "version": "1.8.32b47",
             "date": "07/30/26",
             "changes": [

@@ -134,6 +134,15 @@ truthy) instead of `[0]`: both checkbox labels permanently read "Enabled".
    (populate/spawn handlers) / charge updates.
 9. HUD `drawElements`: cache per-element formatted string + measured width; recompute on a
    250 ms timer (all displayed values are integer seconds/IDs) or value-hash change.
+   **Done in hud 0.2.1 (the timer) and finished in 0.3.0**, which removed the rest of the
+   per-frame work this item only half-covered: the alignment factor (an `_str` u8
+   conversion plus an ffi.string allocation per element per frame), the `pairs` walk over
+   the config table, and the two native key polls `dragElements` ran PER ELEMENT. The
+   value-hash half landed too - the width is re-measured only when the string actually
+   changes, so a steady countdown costs one `string.format` per second and nothing else.
+   Fonts moved to `akacross.render`, which also closes the D3D font leak the settings menu
+   had (one per keystroke in the font box); see
+   [API.md](API.md#akacrossrender-requireakacrossrender).
 
 **Phase D - chrome + rows (F4, F5)**
 10. Precompute per-window: titlebar child id, close-button label (constant), static titles;
