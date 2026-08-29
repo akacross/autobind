@@ -1,6 +1,15 @@
 {
     "entries": [
         {
+            "version": "1.8.32b54",
+            "date": "08/28/26",
+            "changes": [
+                "The faction badge is no longer drawn on top of itself. If you run the hud or badge scripts as well, all three used to draw their own badge in the same place because none of them checked. They agree on one owner now, and autobind's is the one that stands down - it comes back the moment the others are unloaded or switch theirs off.",
+                "The badge still appears in the settings preview while another script owns it, so you can still position it for when it is yours again.",
+                "Server detection is fixed for Horizon. The shared detection library defaults to the Horizon profile, so detecting Horizon looked to it like nothing had changed and anything waiting on that answer was never told. It affected any script relying on it; autobind carries the fixed library."
+            ]
+        },
+        {
             "version": "1.8.32b53",
             "date": "08/28/26",
             "changes": [

@@ -66,9 +66,65 @@
     a newer hud.lua has to work under an older autobind.lua.
 ]]
 
-local M = { _VERSION = '0.3.0' }
+local M = { _VERSION = '0.3.1' }
 
 local render = require('akacross.render')
+
+--[[
+    THE BADGE CLAIM (0.3.1).
+
+    FactionBadge draws the player's faction from their own colour - and so do
+    `badge.lua` and `hud`'s Badge row. All three drew, because none of them
+    asked. They arbitrate through akacross.claims now.
+
+    autobind claims it at a NEGATIVE priority, and that number is doing real
+    work. claims breaks a priority tie on script NAME ASCENDING, so autobind at
+    the default 0 would beat `badge` at the default 0 on the letter A - the
+    legacy copy quietly outranking the dedicated mod. The order wanted is:
+
+        hud      priority  10   the HUD that draws everything else
+        badge    priority   0   the dedicated mod
+        autobind priority -10   the copy the other two were extracted from
+
+    SOFT-REQUIRED. A missing claims.lua must never stop autobind loading, and
+    a script that cannot coordinate has to still work alone - claims resolves
+    everything to owned in that case, which is the right answer for the only
+    script running.
+]]
+local BADGE_CLAIM = 'badge.render'
+local BADGE_PRIORITY = -10
+
+local claims
+do
+    local ok, mod = pcall(require, 'akacross.claims')
+    claims = (ok and type(mod) == 'table' and mod.owns) and mod or nil
+end
+
+--- Do we own the badge? True when claims is absent, or when it is present but
+--- was never set up by the entry.
+local function ownsBadge()
+    if not claims then return true end
+    return claims.owns(BADGE_CLAIM)
+end
+
+--[[
+    Called by the entry once it knows its script name. Kept here rather than in
+    autobind.lua because the claim exists for THIS element and nothing else in
+    autobind claims anything - putting the setup next to the only thing that
+    reads it is what stops the two drifting apart.
+]]
+function M.setupClaims(scriptName)
+    if not (claims and claims.setup) then return false end
+    claims.setup{script = scriptName, priority = BADGE_PRIORITY}
+    claims.claim(BADGE_CLAIM)
+    return true
+end
+
+--- Re-read the registry, so a badge.lua or hud loaded mid-session is noticed.
+--- Ownership is cached per claim until this runs.
+function M.refreshClaims()
+    if claims and claims.refresh then claims.refresh() end
+end
 
 -- ---------------------------------------------------------------------------
 -- Wiring
@@ -224,7 +280,14 @@ defs.LastBackup = {
 }
 
 defs.FactionBadge = {
+    --[[
+        `preview` is the settings window forcing every element visible so it
+        can be positioned - it stays visible there even when another script
+        owns the badge, so the placement can still be set up for when it comes
+        back. Everywhere else, not ours to draw means not drawn.
+    ]]
     visible = function(cfg, preview)
+        if not preview and not ownsBadge() then return false end
         return preview or _str(Settings.mode) == "Faction"
     end,
     text = function()

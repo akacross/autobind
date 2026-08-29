@@ -4,6 +4,59 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b54] - 2026-08-28 - the badge stops drawing three times
+
+`FactionBadge` reads the player's colour and names their faction. So does
+`badge.lua`, and so does `hud`'s Badge row. None of the three asked whether
+another was already doing it, so running two or three of them stacked two or
+three badges in the same place.
+
+They arbitrate through `akacross.claims` now, on the claim `badge.render`:
+
+| script | priority |
+|---|---:|
+| hud | 10 |
+| badge | 0 (default) |
+| **autobind** | **-10** |
+
+### Why the priority is negative
+Resolution breaks a priority TIE on script name **ascending**. At the default
+0, `autobind` would beat `badge` on the letter A - the copy the other two were
+extracted from silently outranking the dedicated mod. -10 puts it last, which
+is where the legacy copy belongs.
+
+### Changed
+- `autobind.hud` 0.3.1 owns the claim, its setup and its refresh. It lives
+  beside the element that reads it rather than in the entry, because this is
+  the only claim autobind makes and splitting the two is how they drift apart.
+- The entry calls `hudM.setupClaims(scriptName)` at load and refreshes on a
+  2 s throttle from `mainTick`, so a `hud` or `badge.lua` loaded or unloaded
+  mid-session is noticed. `onScriptTerminate` drops the registry entry.
+- Both calls are **guarded**, and the `hud` pin moved to 0.3.1 with them.
+  `setupClaims` runs ~100 lines above the version-pin check that repairs a
+  stale module, so an install on 0.3.0 would have died on a nil field before
+  the pin could heal it - the guard degrades that to "does not arbitrate" and
+  the pin fixes it on the next launch.
+- `akacross.rp` 0.2.2: `setProfile` fires on the defaulted-to-known transition.
+  `state.profile` is seeded with the Horizon profile so accessors have
+  something to read before detection, so detecting Horizon handed it back the
+  table it already held, its `changed` test was false, and `onProfile`
+  listeners never ran. Any consumer driven purely by that listener was live on
+  Paraiso and inert on Horizon.
+
+### Not changed
+- **autobind's badge MAP.** `factions.badges` is derived live from
+  `factionData` as factions are captured, which is a different shape from
+  `akacross.badges`' static per-server lists. Folding them together would
+  change what the element displays, and that is a separate decision.
+
+### Tests
+- `lib/akacross/test/claims_test.lua` is new: 22 assertions over the
+  resolution order, driving the real module through its injectable
+  registry/find/codec seams. One section demonstrates the default-priority
+  trap *failing*, and another walks the hand-back order as each winner
+  unloads.
+
 ## [1.8.32b53] - 2026-08-28 - the split lands
 
 Five features have left autobind. Each one is now its own MoonLoader script,

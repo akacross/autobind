@@ -409,6 +409,58 @@ Each step verifiable in-game before the next, per the working rules.
    loaded - but that silently removes a row the user configured, so it wants
    asking about rather than assuming).
 
+   *Most of that list has since been taken:* `style`, `window`, `keybinds`,
+   `interface`, `functions`, `player` and `updater` in 1.4.38, `config` in
+   1.4.37 (see below), `rp` in 1.4.39, and **`claims` in 1.4.43**. Only
+   `downloads` still stands, for the reason above.
+
+   **`claims` came off the list once the question it was waiting on was
+   answered.** The objection was that a `badge.render` claim "would correctly
+   stop hud's Badge row drawing whenever badge.lua is loaded - but that
+   silently removes a row the user configured, so it wants asking about rather
+   than assuming". Asked and answered: hud claims it at priority 10, badge.lua
+   at the default, so hud wins where both are loaded. The silent-removal
+   objection is handled rather than accepted - hud claims it **only while the
+   Badge row is enabled**, so turning the row off releases the badge to the
+   dedicated mod instead of holding it down with nothing drawing.
+
+   autobind's `FactionBadge` joined in b54 at priority **-10**, completing the
+   order `hud (10) > badge (0) > autobind (-10)`. The negative is load bearing:
+   resolution breaks a priority TIE on script name ASCENDING, so autobind at
+   the default would beat `badge` at the default on the letter A - the copy the
+   other two were extracted from silently outranking the dedicated mod. That is
+   the one non-obvious thing about this module's ordering, and
+   `lib/akacross/test/claims_test.lua` asserts both the trap and the fix.
+
+   **`badges` (0.1.0) is the colour -> faction map, per server.** Three
+   scripts drew this badge from the same fact and each carried its own table:
+   badge.lua two (one per server), hud NINE SIGNED 32-BIT INTS (`-14269954` is
+   0xFF2641FE is clr_TEAM_BLUE_COLOR is Horizon's LSPD) that were Horizon-only
+   and missing PB/MW/Prisoner, and autobind a third as factionData +
+   extraBadges. Nobody could check one against another by reading it. Keyed
+   0xRRGGBB, looked up by rp profile id, and `lookup` on an unknown profile
+   returns nil rather than falling back - the two servers disagree about what a
+   colour means (Horizon's LSPD is 0x2641FE, Paraiso's 0x2B60DE), so a guess
+   draws a confident wrong faction rather than failing visibly.
+
+   **`rp` 0.2.2 fires on the defaulted->known transition.** `state.profile`
+   is seeded with `profiles.hrp` so accessors have something to read before
+   detection, which meant detecting Horizon handed `setProfile` the table it
+   already held, `changed` was false, and `onProfile` never fired. Any mod
+   driven purely by that listener was live on Paraiso and inert on Horizon;
+   `wanted` and `vstorage` escaped only because they also select at load and
+   treat `onProfile` as a correction. hud did not, and shipped a Horizon
+   profile that never ran (1.4.39-1.4.40). Going from defaulted to KNOWN is a
+   real event and is reported as one, `wasKnown` keeping it to a single fire.
+
+   **`rp` (1.4.39) is the one taken for an answer rather than for code.** hud
+   needs "which server is this" because its server-textdraw overrides are
+   matched by letter-size signatures that differ per server, and the one signal
+   that does not depend on the draws being identified is the server NAME. It
+   takes `attach`/`onProfile`/`profileId` and nothing else - explicitly passing
+   `claims = false` so it does not take the `rp.stats` claim it would never
+   use. See [HUD.md](HUD.md#the-server-textdraws-1439).
+
    **`config` was on that list and came off it (1.4.37).** The objection was
    that `hud` picks its config FILE at runtime while a Set maps one name to one
    filename - which is true, and the answer is to re-open the Set on a switch

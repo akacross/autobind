@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b53")
+script_version("1.8.32b54")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -735,17 +735,34 @@ local hudM = require('autobind.hud') -- de-globalized: use hudM.* (createFonts/c
 local scaleM = require('autobind.ui.scale') -- centralized resolution-aware UI scaling (leaf: only requires mimgui). See docs/RESPONSIVE_UI_PLAN.md
 
 --[[
-    Cross-script ownership (akacross.claims) is NOT wired here. autobind claims
-    nothing: gearbox/speedo went to `driving`, the map/router to `fastmap`, the
-    wanted list to `wanted` and vehicle storage to `vstorage`, and every one of
-    those was DELETED here rather than left to arbitrate. A deleted feature has
-    nothing to contend for.
+    Cross-script ownership (akacross.claims): autobind claims exactly ONE
+    thing, and only since b54.
 
-    Those mods declare `supersedes = {'autobind'}` and win by default against a
-    script that never claims, so nothing breaks if one is loaded. The module is
-    still shipped by the manifest above, because they need it and none of them
-    has an installer.
+    It claims nothing for the extractions - gearbox/speedo went to `driving`,
+    the map/router to `fastmap`, the wanted list to `wanted` and vehicle
+    storage to `vstorage`, and every one of those was DELETED here rather than
+    left to arbitrate. A deleted feature has nothing to contend for, and those
+    mods declare `supersedes = {'autobind'}` and win by default against a
+    script that never claims.
+
+    THE EXCEPTION IS THE FACTION BADGE, which was never extracted. `badge.lua`
+    and `hud` both draw the same badge off the same player colour, this element
+    still draws its own, and before b54 all three drew at once. So the HUD
+    module claims `badge.render` at a negative priority - it loses to both, and
+    the element goes quiet instead of stacking a third badge on screen. The
+    setup lives next to the element that reads it; see lib/autobind/hud.lua.
 ]]
+--[[
+    GUARDED, because this line runs BEFORE the version-pin check below.
+
+    The pin bumped to 0.3.1 for exactly this function, and the pin machinery
+    redownloads and reloads a stale module - but it does so ~100 lines further
+    down. An install carrying hud 0.3.0 would reach this call first and die on
+    `attempt to call field 'setupClaims' (a nil value)`, never getting far
+    enough to be repaired. The pin fixes the next launch; this stops the one
+    that discovers the problem from being the one that breaks.
+]]
+if hudM.setupClaims then hudM.setupClaims(scriptName) end
 local widgetsM = require('autobind.ui.widgets') -- before ui.style: pivotTypes there uses getImGuiFontIcon at load
 local styleM = require('autobind.ui.style')
 -- de-globalized (widgets + style): the exports are bound by name here so
@@ -844,7 +861,12 @@ for _, pin in ipairs({
     -- elementDragged, which 0.2.1 indexes - an install left on the old module
     -- raises on every frame the elements editor is open (safeCall catches it,
     -- so it is a dead drag and a full error log rather than a crash).
-    {name = "hud",      mod = hudM,      file = "autobind/hud.lua",      required = "0.3.0"},
+    -- 0.3.1 added setupClaims/refreshClaims, which the entry calls: the
+    -- FactionBadge element claims `badge.render` so it stops drawing a third
+    -- badge over hud's and badge.lua's. An install left on 0.3.0 has neither
+    -- function - the call above is guarded so it degrades to "does not
+    -- arbitrate" rather than failing, and this pin is what repairs it.
+    {name = "hud",      mod = hudM,      file = "autobind/hud.lua",      required = "0.3.1"},
 }) do
     local installedVersion = (pin.mod and pin.mod._VERSION) or "0.0.0"
     if compareVersions(installedVersion, pin.required) == -1 then
@@ -2102,10 +2124,27 @@ startup.runMain = function()
         return
     end)
 
+    --[[
+        Claim ownership is cached until the registry is re-read, so this is
+        what makes a badge.lua or hud loaded (or unloaded) mid-session take
+        effect on the FactionBadge element. Throttled rather than per frame
+        because resolving reads a file.
+    ]]
+    local CLAIM_REFRESH = 2.0
+    local lastClaimRefresh = -math.huge
+
     local function mainTick()
         local ok, result = safeCall("main:listenToFunctions", featuresM.listenToFunctions)
         if not ok then
             debugMessage("listenToFunctions error: " .. removeScriptPath(result), true, true)
+        end
+
+        local now = os.clock()
+        if (now - lastClaimRefresh) >= CLAIM_REFRESH then
+            lastClaimRefresh = now
+            -- Guarded for the same reason as setupClaims: this tick starts
+            -- before the pin has had a chance to repair a stale module.
+            if hudM.refreshClaims then hudM.refreshClaims() end
         end
 
         pumpTextureLoader()
@@ -2122,6 +2161,14 @@ function onScriptTerminate(scr, quitGame)
         -- Close the exit gate first: every step below can yield or fault, and
         -- the renderer must not still be drawing while it does.
         terminating = true
+        -- Drop our registry entry, so the badge goes back to whoever is left
+        -- rather than resolving against a dead claimant.
+        safeCall("terminate:claims", function()
+            local okClaims, claimsMod = pcall(require, 'akacross.claims')
+            if okClaims and type(claimsMod) == 'table' and claimsMod.shutdown then
+                claimsMod.shutdown()
+            end
+        end)
         -- each step individually protected: one failing step must not skip
         -- config saving, and errors.shutdown goes LAST so anything captured
         -- during teardown still gets persisted
