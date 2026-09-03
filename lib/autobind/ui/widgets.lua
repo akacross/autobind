@@ -36,6 +36,11 @@ end
 -- tables are file-scope constants, small-int labels are interned once, and
 -- the color editors reuse per-row float[3] buffers that only reconvert
 -- when the stored color actually changes.
+-- The size range hud.createFont will actually build. Named here because the
+-- clamp, the tooltip and the preset list below all have to agree on it.
+local FONT_SIZE_MIN, FONT_SIZE_MAX = 4, 72
+local FONT_SIZE_HINT = ("Font size, {DCDC64}%d{STANDART} to {DCDC64}%d{STANDART}. Values outside that are clamped."):format(FONT_SIZE_MIN, FONT_SIZE_MAX)
+
 local FONT_ALIGNMENTS = { "Left", "Center", "Right" }
 local FONT_ALIGNMENTS_LOWER = { "left", "center", "right" }
 local FONT_FLAG_NAMES = { "Bold", "Italics", "Border", "Shadow", "Underline", "Strikeout" }
@@ -111,8 +116,12 @@ local function createFontMenuElement(name, title, element, disableColor)
     imgui.NextColumn()
 
     imgui.PushItemWidth(scaleM.f(68))
+    -- CHANGED - was `align == "left" and 1 or align == "center" and 2 or 3`,
+    -- which mapped every unrecognised value (including an empty buffer) to
+    -- "Right" rather than to the default. A config written by an older build,
+    -- or hand-edited, silently re-aligned the element.
     local align = _str(element.align)
-    local currentAlignment = align == "left" and 1 or align == "center" and 2 or 3
+    local currentAlignment = align == "center" and 2 or align == "right" and 3 or 1
     if imgui.BeginCombo(ids.align, FONT_ALIGNMENTS[currentAlignment]) then
         for i = 1, #FONT_ALIGNMENTS do
             if imgui.Selectable(FONT_ALIGNMENTS[i], currentAlignment == i) then
@@ -147,13 +156,28 @@ local function createFontMenuElement(name, title, element, disableColor)
 
     imgui.PushItemWidth(scaleM.f(40))
     if imgui.BeginCombo(ids.size, intLabel(element.size[0])) then
+        --[[
+            CHANGED - the old test gated only the font REBUILD on 4..72; the
+            value InputInt had already written to element.size[0] stayed
+            whatever the user typed. So 500 (or 0, or a negative from holding
+            the step button down) was accepted into the element, saved to the
+            config on exit, and reloaded next session - while the element went
+            on rendering at its last good size, with nothing on screen to say
+            the number in the box was not the one in use.
+
+            Clamping in place makes the field agree with the element: the value
+            is corrected as it is entered, and the rebuild follows it.
+        ]]
         imgui.PushItemWidth(imgui.GetWindowWidth() * 0.65)
         if imgui.InputInt(ids.sizeCustom, element.size, 1) then
-            if element.size[0] >= 4 and element.size[0] <= 72 then
-                hudM.createFont(name, element)
-            end
+            local size = element.size[0]
+            if size < FONT_SIZE_MIN then size = FONT_SIZE_MIN end
+            if size > FONT_SIZE_MAX then size = FONT_SIZE_MAX end
+            element.size[0] = size
+            hudM.createFont(name, element)
         end
         imgui.PopItemWidth()
+        imgui_funcs.CustomTooltip(FONT_SIZE_HINT)
 
         imgui.SetCursorPosY(imgui.GetCursorPosY() + scaleM.f(2))
         imgui.Separator()
@@ -193,9 +217,21 @@ local function createFontMenuElement(name, title, element, disableColor)
         imgui.SameLine(scaleM.f(25))
         imgui.Text("Value")
         imgui.EndGroup()
-
-        imgui.Columns(1)
     end
+
+    --[[
+        CHANGED - Columns(1) used to sit INSIDE `if not disableColor`, so the
+        one row that passes disableColor = true (menus.lua's "Badge", the
+        FactionBadge element) left the window in the 7-column layout for good.
+        Column state belongs to the window, not to the call, so everything drawn
+        after that row - the rest of the Faction tab and whatever the window
+        draws below it - was laid out inside column 5 of 7 at a fraction of the
+        width it asked for.
+
+        The reset now runs on both paths, which is what "restore what I changed"
+        meant in the first place.
+    ]]
+    imgui.Columns(1)
     imgui.PopStyleVar()
 end
 

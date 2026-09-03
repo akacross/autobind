@@ -21,9 +21,10 @@ local featuresM = require('autobind.features') -- cached (entry loads it earlier
 local captureM = require('autobind.capture') -- cached (entry loads it earlier); handleCapture
 local vestM = require('autobind.vest') -- cached (entry loads it earlier); setDonorGuardTime
 local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); getKeybindKeys
+local commandsM = require('autobind.commands') -- cached (entry requires it ~50 lines earlier); clientCommands
 local rpM = require('akacross.rp') -- shared roleplay facts; observes the stream, never suppresses
 
-local M = { _VERSION = '0.4.2' }
+local M = { _VERSION = '0.4.3' }
 
 -- injected from autobind.lua via M.init (values come from core.setup)
 local shortName
@@ -531,7 +532,7 @@ local messageHandlersHRP = {
 
             safeThread("thread:chat:5", function()
                 wait(0)
-                formattedAddChatMessage(string.format("You can %s autoguard at any time by typing /%s.", bodyguard.enable[0] and "disable" or "enable", ClientCommands.autoguard.cmd), clr_LIGHTBLUE)
+                formattedAddChatMessage(string.format("You can %s autoguard at any time by typing /%s.", bodyguard.enable[0] and "disable" or "enable", commandsM.clientCommands.autoguard.cmd), clr_LIGHTBLUE)
                 return
             end)
         end
@@ -571,7 +572,24 @@ local messageHandlersHRP = {
                     return
                 end
 
-                if getCharArmour(ped) < 49 and sampGetPlayerAnimationId(ped) ~= 746 and ((accepter.enable[0] and not checkTimer(timers.Heal)) or (accepter.enable[0] and enteredPoint)) and not checkTimer(timers.Muted) then
+                --[[
+                    `family.enteredPoint[0]`, not a bare `enteredPoint`.
+
+                    That name has never been a global. It is a FIELD of the
+                    entry's `family` table (autobind.lua) and every other reader
+                    of it says so - capture.lua sets `family.enteredPoint[0]` on
+                    the way in and out of a point. This one site was written
+                    unqualified in the original upload and copied forward
+                    through every refactor since, so the second half of this
+                    condition read nil and was permanently FALSE: standing on a
+                    family point never accepted a vest, only the heal timer
+                    expiring did. Nothing threw, which is why it survived.
+
+                    The `[0]` is not optional. It is `new.bool(false)` cdata
+                    now, and a bare cdata is ALWAYS TRUTHY - dropping the index
+                    would swap this from never firing to always firing.
+                ]]
+                if getCharArmour(ped) < 49 and sampGetPlayerAnimationId(ped) ~= 746 and ((accepter.enable[0] and not checkTimer(timers.Heal)) or (accepter.enable[0] and family.enteredPoint[0])) and not checkTimer(timers.Muted) then
                     sampSendChat("/accept bodyguard")
                     wait(1000)
                 end

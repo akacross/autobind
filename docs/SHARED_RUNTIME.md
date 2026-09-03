@@ -12,6 +12,9 @@ implemented yet.
 
 ---
 
+**Every script in the folder, with what it is and where its doc lives:
+[MODS.md](MODS.md).**
+
 ## 1. Measured footprint today
 
 ### 1.1 autobind's dependency manager
@@ -106,7 +109,7 @@ One shared module replacing all three loaders. Tiered, so a 88-line script like
 
 ### 3.1 Tier 0 - resolve only  [IMPLEMENTED]
 
-[lib/akacross/deps.lua](../lib/akacross/deps.lua) `_VERSION 0.1.0`, 165 lines.
+[lib/akacross/deps.lua](../lib/akacross/deps.lua) `_VERSION 0.1.0`, 666 lines.
 
 ```lua
 local deps = require('akacross.deps')
@@ -298,11 +301,45 @@ mechanism that closes it.
 | 5 | Duplicate keybind: autobind's `FastMap` bind on VK_M and a standalone fastmap both firing | **Claims**, section 5. |
 | 6 | Both mods drawing the map in `onD3DPresent` -> double-draw | **Claims**, section 5. Must gate the *render hook*, not just the config flag. |
 | 7 | Cursor / input / player-lock | **Already solved** by `akacross.cursor`. No change. |
+| 7a | Escape opening the game's pause menu behind an open mod menu | **Already solved** by `akacross.window`, section 5a. Each mod used to answer this for itself, or not at all. |
 | 8 | Two mods loading the same 20 MB texture atlas twice | **Owner-of-record** claim + the loser reads through `script.find`-gated lazy load, or simply accepts the cost. Measure before optimising. |
 | 9 | `config/signature_cache.lua` written by whichever script inits the scanner first | Out of scope - belongs to `lib/signature_scanner`, flagged in MANIFEST section 7. |
 
 Note that 4, 5, 6 and 8 are all the same shape: *exactly one live script should
 own resource X*. That is one mechanism, not four.
+
+---
+
+## 5a. `akacross.window` - one answer for Escape
+
+Not a cross-script conflict like the rest of section 4 - each script gets its
+own Escape - but the same *drift* problem the window registry itself was built
+for. Every mod with a menu needs Escape to close it rather than open GTA's pause
+screen, and before the registry owned it the tally was: autofps, autologin,
+autobind, hud and reports each with their own copy, and driving, wanted,
+vstorage, fastmap, scriptHelper and admintools with nothing. Five
+implementations, six gaps, and the five did not agree - only autobind checked
+the lParam scan code, none of them checked whether chat had the key first.
+
+`akacross.window` 0.2.0 owns it. The API is in
+[API.md](API.md#akacrosswindow-requireakacrosswindow); the design decision worth
+recording here is **how a window declares that Escape applies to it**, because
+it is what let six mods gain the feature without annotating a single window:
+
+> A window takes Escape when it holds the cursor.
+
+Every window already had to declare that for `akacross.cursor` - `allowCursor`
+is what separates a menu from a click-through overlay - so the fact was already
+in the registry and nobody had to restate it. Windows that need something else
+say so with `escape` (opt in or out, or a predicate) and `onEscape` (do
+something other than close). Exactly one window in the tree uses the latter: the
+reports queue overlay, which is interactive only while armed and where Escape
+should leave the mode rather than hide the queue.
+
+Two mods keep their own implementation, deliberately: **autofps** and
+**autologin**. Neither uses the registry, both work, and autofps's dependency
+list is hard-fail - adding `akacross.window` to it would make an autofps-only
+install newly dependent on a file it never needed.
 
 ---
 

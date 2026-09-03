@@ -4,6 +4,48 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b55] - 2026-09-03 - one theme, one answer for Escape
+
+Two things autobind had its own copy of now come from the shared runtime, so
+they get fixed once for every mod instead of once per mod.
+
+### The theme
+`akacross.style` 0.7.0 is the theme. `autobind.ui.style` 0.3.0 stopped carrying
+a second copy of it: `apply_custom_style` is a one-line delegation kept only so
+the entry's call sites read unchanged, and the style module now takes autobind's
+accent as an argument (`deriveAccentColors`, `toAccent`) rather than hardcoding
+one. The pivot list and the colour editor come from `akacross.ui` with no local
+fallback. What is left in `autobind.ui.style` is what is genuinely autobind's -
+the `imguiRGBA` palette, its window chrome and `undoColor`.
+
+`titleBar()` and `packABGR` moved into the shared module with it.
+
+### Escape
+`akacross.window` 0.4.1 owns Escape (`escapeTarget`, `gameOwnsEscape`,
+`isEscapeScanCode`). Every mod with a menu needs Escape to close the menu
+rather than open GTA's pause screen; autobind was one of five scripts each
+answering that for itself. The dead `setupWindowDraggingAndSize` is gone with
+it - `akacross.window` places every window now.
+
+### Fixed
+- **Five dependency pins were below the file they ship.** The pin decides
+  whether an existing install redownloads a module: it refreshes only when the
+  installed `_VERSION` is *lower* than the pin, so a pin that lags the shipped
+  file leaves old installs satisfied and stranded on the old copy while running
+  a newer entry. `akacross.style` was pinned 0.4.0 against a 0.7.0 file,
+  `akacross.window` 0.4.0 against 0.4.1, `akacross.functions` 0.0.4 against
+  0.1.0, `akacross.rp` 0.1.0 against 0.2.2 and `akacross.textdraw` 0.1.0
+  against 0.2.0. All five now match.
+- **The release manifest was not the update set.** `update.json`'s `files` list
+  overrides the set the entry computes, and it was missing `akacross/style.lua`
+  and `akacross/ui.lua` - so an update pulled a new entry without them. It also
+  still listed `autobind/camera.lua`, which stopped being an autobind module
+  when the sticky camera became its own mod; it is dropped.
+
+### Changed
+- `autobind.ui.style` 0.3.2, `autobind.chat` 0.4.3, `akacross.imgui_funcs`
+  0.2.1, `akacross.pad` 0.3.2.
+
 ## [1.8.32b54] - 2026-08-28 - the badge stops drawing three times
 
 `FactionBadge` reads the player's colour and names their faction. So does

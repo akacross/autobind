@@ -1,6 +1,16 @@
 {
     "entries": [
         {
+            "version": "1.8.32b55",
+            "date": "09/03/26",
+            "changes": [
+                "The menu theme now comes from the shared akacross library instead of autobind's own copy of it, so a fix to the look of one script's menu is a fix to all of them. Nothing about how your menu looks changes - autobind still supplies its own accent colour.",
+                "Escape closing an open menu, rather than opening the game's pause screen, is now handled in one place shared by every script instead of each script answering it separately.",
+                "Fixed five libraries that would not update on existing installs. The updater only replaces a library when the copy you have is older than the version the script asks for, and five of those numbers had been left behind the files actually being shipped - so those installs kept running old libraries under a new script. They are corrected, and the affected libraries will refresh on your next update.",
+                "Fixed the update file list missing two libraries, which meant an update could install a new autobind alongside stale copies of them. It also stopped downloading autobind/camera.lua, which has not been part of autobind since the sticky camera became its own script."
+            ]
+        },
+        {
             "version": "1.8.32b54",
             "date": "08/28/26",
             "changes": [

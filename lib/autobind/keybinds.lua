@@ -368,6 +368,12 @@ scaleM.onRebuild(rebuildKeybindCardSizes)
 -- hover, active, text) - passed straight to imgui_funcs.CustomButton.
 local function ensureKeybindColors()
     if kbCol then return end
+    -- autofps cyan #3ACFDE, the accent the whole family opens on; 0.6/0.8 are
+    -- the resting and hot alphas the purple pair used. Built HERE rather than
+    -- at file scope: this module deliberately does not top-require mimgui, so
+    -- `imgui` is a global that only exists once the entry has published it.
+    local ACCENT_CHIP     = imgui.ImVec4(0x3A / 255, 0xCF / 255, 0xDE / 255, 0.6)
+    local ACCENT_CHIP_HOT = imgui.ImVec4(0x3A / 255, 0xCF / 255, 0xDE / 255, 0.8)
     imguiRGBA = imguiRGBA or require('autobind.ui.style').imguiRGBA
     kbCardBg = imgui.ImVec4(1, 1, 1, 0.045) -- faint raised panel over the dark window
     kbCol = {
@@ -375,7 +381,23 @@ local function ensureKeybindColors()
         off    = {imguiRGBA["DARKGREY"],  imguiRGBA["ALTRED"],   imguiRGBA["RED"],       imguiRGBA["LIGHTGREY"]},
         keycap = {imguiRGBA["DARKGREY"],  imguiRGBA["ALTRED"],   imguiRGBA["RED"],       imguiRGBA["WHITE"]},
         rebind = {imguiRGBA["YELLOW"],    imguiRGBA["ORANGE"],   imguiRGBA["ORANGE"],    imguiRGBA["BLACK"]},
-        hold   = {imguiRGBA["TWPURPLEALT"], imguiRGBA["TWPURPLE"], imguiRGBA["TWPURPLE"], imguiRGBA["WHITE"]},
+        --[[
+            hold/tap are a PAIR: the trigger type of the chord's last key, and
+            they have to read as two different things at a glance. That is why
+            both are fixed colours rather than following the accent picker -
+            same as on/off (green/red) and rebind (yellow) above.
+
+            The hold chip was TWPURPLE, which was autobind's accent before the
+            shared theme moved to cyan - so it was the one control left wearing
+            the old colour, sitting purple in a cyan window. It is the family
+            accent now, at the alphas the purple carried; tap keeps its orange,
+            so the pair is still one glance apart.
+
+            Built here rather than pulled from imguiRGBA because that table is
+            a chat/RP palette and has no cyan in it, and adding a UI accent to
+            a chat palette every other mod also loads is not where this belongs.
+        ]]
+        hold   = {ACCENT_CHIP, ACCENT_CHIP_HOT, ACCENT_CHIP_HOT, imguiRGBA["WHITE"]},
         tap    = {imguiRGBA["ORANGE"],    imguiRGBA["RED"],      imguiRGBA["RED"],       imguiRGBA["BLACK"]},
         remove = {imguiRGBA["DARKGREY"],  imguiRGBA["REALRED"],  imguiRGBA["RED"],       imguiRGBA["WHITE"]},
         add    = {imguiRGBA["DARKGREY"],  imguiRGBA["ALTRED"],   imguiRGBA["RED"],       imguiRGBA["LIGHTGREY"]},

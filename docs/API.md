@@ -460,6 +460,53 @@ and `formatNumber`. Those already live in `akacross.functions`, and a second
 home for a function that has one is how two different
 `formattedAddChatMessage` came to exist.
 
+## akacross.pad (`require('akacross.pad')`)
+
+Direct `CPad` / mouse access via FFI. There is no `akacross.peds` module; the
+mouse-sensitivity accessors live here.
+
+MoonLoader's `setGameKeyState` can only write `NewState`. Half of GTA's input
+API is edge-based (`BUTTON_IS_PRESSED` is `NewState && !OldState`), and
+`CPad::Update` opens each frame with `OldState = NewState`, so a held write
+yields one edge ever. `setKeyJustDown` writes both, which is why `sprint.lua`
+can tap once per frame with no released frame in between.
+
+Camera look is a separate path. `CCam::Process_*` multiplies
+`NewMouseControllerState` x/y by `m_fMouseAccelHorzntl` / `Vertical`.
+`lockPlayerControl` (what `akacross.cursor` uses) sets `DisablePlayerControls`,
+which stops stick look and leaves mouse look running. That is why a menu can
+still spin the camera, and why look has to be suppressed on the delta rather
+than on that flag.
+
+**Frame order is load-bearing.** `CGame::Process` runs `CPad::UpdatePads` then
+scripts then `TheCamera.Process`. Every write here has to come from the script
+thread (`main` / `wait(0)`). A render callback runs after the camera has
+already consumed the frame.
+
+| Function | Description |
+|---|---|
+| `getPad([i])` | Raw `CPad*`. Default pad 0. |
+| `getPadState(player, key)` / `getPadOldState(player, key)` | `NewState` / `OldState` for an `eButtonId`. |
+| `isButtonPressed(player, key)` | Down this frame and not just out of the frontend. The 00E1 opcode. |
+| `isButtonJustPressed(player, key)` | The real edge: down now, up last frame. |
+| `setKeyState(key, state[, pad])` | `setGameKeyState` without the opcode round trip. `NewState` only. |
+| `setKeyJustDown(key[, state[, pad]])` | `NewState` set, `OldState` cleared. One call per frame is one tap. |
+| `clearKey(key[, pad])` | Both states zero. |
+| `getMode([pad])` / `areControlsDisabled([pad])` | Control setup and `DisablePlayerControls`. |
+| `sprintButton([pad])` / `accelerateButton([pad])` | Which button those two reads consume under the current Mode. |
+| `getMouse()` / `getMouseTemp()` / `getMouseOld()` | `New` / `Temp` / `Old` `CMouseControllerState`. Temp is this frame's DirectInput read *before* anything zeroed New; the pair is how you tell "the mouse is not being read" from "something ate the delta". |
+| `clearMouseButtons()` | Zero the seven buttons; leaves x/y/z so look and the wheel still register. |
+| `lockMovement(state[, pad])` / `isMovementLocked([pad])` | Hold movement at zero for this frame. Call every frame with `true`, once with `false` to release. Leaves the camera stick, Start (pause) and mouse look alone. |
+| `lockCameraLook(state[, pad])` / `isCameraLookLocked()` | Zero the mouse delta, wheel and right stick for this frame. Prefer this over writing the accel pair to freeze look. |
+| `getMouseSensitivity()` | `m_fMouseAccelHorzntl`, `m_fMouseAccelVertical`. Vanilla horizontal is 0.0025. |
+| `setMouseSensitivity(h[, v])` | Write that pair. `CMenuManager` can save the horizontal to `gta_sa.set`, so this is a settings accessor, not a lock. Vertical defaults to `h * 0.6`. |
+| `scaleMouseDelta(mul)` | Multiply this frame's look delta by `mul`. Identity (`1`) is a no-op; NaN is ignored. Does **not** write the accel pair, so it cannot leak into `gta_sa.set` and it does not stack with itself as mul-squared. This is what `sensitivity.lua` uses. |
+| `shutdown()` | Release every lock this module took. Wired to script teardown automatically. |
+| `BUTTON` / `FIELD` / `PRESSED` / `MAX_PADS` | `eButtonId` map, the four fields past it, `255`, `2`. |
+
+`0.3.2` added `scaleMouseDelta`. Offsets are from gta-reversed (`Pad.h`,
+`ControllerState.h`); struct sizes are asserted at load.
+
 ## akacross.updater (`require('akacross.updater')`)
 
 The self-update cycle: check a version, stage the new script, prove it parses,
@@ -492,17 +539,38 @@ rubbish, and the reload then failed on a file the user no longer had a copy of.
 
 ## akacross.style (`require('akacross.style')`)
 
-The shared ImGui theme and the three layout helpers every settings panel in
-this set is built out of. Six scripts wear it now - driving, wanted, vstorage,
-fastmap, reports and hud - which is what makes them read as one family rather
-than six strangers by the same author.
+The shared ImGui theme and the layout helpers every settings panel in this set
+is built out of. Eight scripts wear it now - autobind, hud, fastmap, vstorage,
+wanted, driving, snipertoys and scriptHelper - which is what makes them read as
+one family rather than eight strangers by the same author.
 
 Every metric goes through `akacross.scale`, so `apply()` is re-run on a UI-scale
 change rather than merely re-read.
 
+### The accent is two colours, not one
+
+`apply` takes an accent pair, and the split is the difference between a theme
+that reads as designed and one that shouts:
+
+- **`accent`** is the LIVE mark - check marks, slider grabs, the active-tab
+  underline, section headings, the card edge. Small things, so it is bright.
+- **`accentDim`** is the RESTING FILL - tabs, headers, hover states, borders,
+  separators, selection. Large areas, so it is dark and desaturated.
+
+Feeding one colour to both paints a selected tab as a solid bar of pure accent
+with the label sitting on top of it. The family pair is `#3ACFDE` / `#1C6E78`.
+autobind, whose accent is a user setting, derives its dim as the picked colour
+at `0.52` brightness rather than carrying a fixed one.
+
+Both arguments are optional and both degrade: pass one colour and it fills both
+roles (the pre-0.5.0 behaviour), pass none and you get the shared purple pair.
+Accepts `{r, g, b}` floats or anything with `.x/.y/.z` (an `ImVec4` straight out
+of a colour picker). A hex integer is **not** accepted and falls back silently.
+
 | Function | Description |
 |---|---|
-| `apply()` | Install the theme. Cheap enough to re-run whenever the scale factor moves, and it **must** be re-run: every metric in it is in scaled pixels. |
+| `apply(accent, accentDim)` | Install the theme, writing the live `imgui.GetStyle()` - not a push/pop, and per Lua state, so it cannot leak between scripts. Must run on the render thread. Cheap enough to re-run whenever the scale factor moves, and it **must** be re-run: every metric in it is in scaled pixels. |
+| `titleBar(opts)` | A full-bleed title bar across the top of the current window, drawn on the window draw list in screen coordinates so window padding cannot inset it. The window needs `imgui.WindowFlags.NoTitleBar` or ImGui's own strip is still underneath. See below. |
 | `section(title)` | A titled divider - the caption in the accent colour, then a separator. The panels used a bare `imgui.Text` for headings, which rendered identically to the controls under them. Captions are uppercased and interned; the colour is built once. |
 | `labelled(text, tooltipFn)` / `endLabelled()` | Label in a fixed-width gutter, then the control, so every slider and combo in a panel starts at the same x. |
 | `toggle(label, id, cdata, column)` | A checkbox whose caption carries its own state ("Enable On" / "Enable Off"), laid out on a grid so a row of them lines up. |
@@ -544,6 +612,30 @@ then merely not having data yet.
 It paints onto the window draw list rather than with `PushStyleColor`, so there
 is nothing left on ImGui's global style stack if the body below it throws.
 
+### `titleBar(opts)` - the window bar
+
+autobind grew this; the rest of the set wore ImGui's stock grey strip, so the
+same window in two of this author's mods looked like two different programs.
+`akacross.window` 0.3.0 installs a default `onTitleBar` that calls it, so a
+window adopts the bar by adding `NoTitleBar` to its flags and nothing else.
+
+| Field | Description |
+|---|---|
+| `title` | **Required** string. May carry `{RRGGBB}` colour tokens. A title carrying a `###id` must be trimmed by the caller - the bar prints what it is given, and ImGui's own bar was what used to split it. |
+| `color` | `ImVec4` bar fill. **Defaults to the active accent**, which renders as a solid strip of it; every mod here passes the dark panel colour `#1A2029` instead and keeps the accent for what is live. |
+| `scaledHeight` | An ALREADY-scaled height, used as-is. Pass the same number given to `akacross.window` as `titlebarHeight`: the drag zone and the bar have to be one rectangle, and scaling one of them twice is how they drift. |
+| `height` | Design px, used when `scaledHeight` is absent. Default 30. |
+| `textColor` | `ImVec4` for the close glyph. Default white. |
+| `onClose` | With one, a close button is drawn at the right. Without, no button. |
+| `closeIcon` | The glyph for it. Defaults to a plain `X`, because a shared widget cannot see whether the CALLING mod merged an icon range into its own atlas - and a codepoint with no glyph behind it draws as `?`. hud and autobind pass the real one. |
+| `closeTip` | Tooltip, default `Close (ESC)`. |
+| `actions` | Extra square buttons immediately left of close. Each: `id`, `icon`, `tip`, `onClick`, `lit` (stays highlighted at rest, for a latched mode such as the cursor being released). |
+
+Returns the height it consumed, and leaves the cursor just below the bar.
+
+**Known deviation:** the title is inset to the left. autofps, the look this
+matches, centres it. Centring needs an `align` option here.
+
 **Must be called inside a window**, between `Begin` and `End` - it reads
 `GetWindowDrawList` and the content region.
 
@@ -581,6 +673,85 @@ Two properties worth knowing:
 **The one thing it cannot repair is itself.** Each entry keeps a ~12-line
 bootstrap that fetches `lib/akacross/deps.lua` alone and reloads. That
 duplication is irreducible - it is what makes the shared thing loadable.
+
+## akacross.window (`require('akacross.window')`)
+
+The registry every mod's menus and overlays are drawn through: descriptors,
+sizers, the on-screen clamp, drag handling, per-window style push/pop, and the
+cursor registration that pairs with `akacross.cursor`. Required by autobind,
+driving, fastmap, hud, reports, scriptHelper, vstorage and wanted.
+
+`window.new(cfg)` takes `screenRes` and `mousePos` (live vectors) and returns a
+registry. One registry per script - MoonLoader gives each script its own Lua
+state, so two mods drawing the same overlay is a coordination problem for
+`akacross.claims`, not something this module can see.
+
+| Function | Description |
+|---|---|
+| `new(cfg)` -> registry | `screenRes`, `mousePos` (required), `log`, `onError`, `onTitleBar`. |
+| `reg:add(name, spec)` | Register a window. Required: `open` (bool cdata), `pos`, `pivot`. |
+| `reg:get(name)` / `reg:names()` | Registry access. |
+| `reg:visible(name)` | The single predicate behind both render and cursor ownership. |
+| `reg:buildSizes()` | Run every sizer, then reclamp. Call on load and from `scaleM.onRebuild`. |
+| `reg:clamp()` | Keep every window on screen. |
+| `reg:render()` -> drawn | Style, place, draw and unwind every visible window. Also applies a pending Escape. |
+| `reg:attachCursor(cursorM, prefix)` | Register every window as a cursor/input consumer. |
+| `reg:escapeTarget()` | Which window Escape would close, or nil. |
+| `reg:closeEscapeTarget()` | Close it. Called for you by `render()`. |
+
+A window `spec` takes `conditions`, `size`, `sizer`, `draw`, `style`, `title`,
+`flags`, `dragging`, `titlebarHeight`, `borderSize`, `overlay`, `allowCursor`,
+`allowInput`, `lockPlayer`, `onOpen`, `onClose`, `escape` and `onEscape`. `open`
+is the persisted user toggle and `conditions` is everything else; both must
+pass, and they are kept separate because the cursor predicate has to give
+exactly the same answer as the render predicate.
+
+`allowInput` is optional. Without it, ImGui keeps receiving mouse and keyboard
+even on a click-through overlay (that is what dragging reads). Set it to the
+same bool as `allowCursor` to give look back to the game while the window stays
+open: releasing the pointer then also stops ImGui eating the mouse delta.
+
+The `style` hook receives a pusher (`color`, `varFloat`, `varVec2`, `font`) that
+counts what it pushed so the module can pop exactly that. The counts cannot
+drift because nobody writes them - which is the bug class this replaced.
+
+### Escape closes the menu
+
+GTA reads Escape as "open the pause menu", and it does that happily while one of
+our windows has the cursor, so the menu you were trying to leave ends up behind
+the game's. Every mod used to solve this for itself, or not at all: autofps,
+autologin, autobind, hud and reports each had their own copy and driving,
+wanted, vstorage, fastmap, scriptHelper and admintools had nothing.
+
+| Function | Description |
+|---|---|
+| `escapeKey(msg, wparam[, lparam])` -> handled | Call first thing in the script's `onWindowMessage`. Returns true when it took the key. Passing lParam is optional and only tightens which key counts (scan code 1). |
+| `escapeTick()` -> closed something | Once per frame. `reg:render()` calls it; call it yourself if you want the return value, which is the cue to recompute anything tracking what is open. |
+| `addEscape(armed, close)` | For a script with a menu that is not on a registry (`admintools`). `armed()` says whether there is something to close, `close()` closes it. |
+
+It has to be two halves. The message hook swallows the key so the game never
+sees it; the close runs on the next frame, because `onWindowMessage` fires
+outside the ImGui frame and dropping a window mid-build leaves both ImGui and
+the cursor manager a frame behind. A press expires after 0.5 s, so a script
+whose OnFrame only runs while its menu is open cannot bank one and use it to
+shut the next menu that opens.
+
+**Which window it acts on** is the last-registered visible one that takes the
+key, because `render()` draws in order and the last drawn is on top. Press it
+again and it takes the next. A window takes Escape when `escape` says so, and
+otherwise **when it holds the cursor** - a window with the mouse is a menu, a
+click-through overlay is not, and every window already had to declare which it
+was for the cursor manager. That default is what let six mods gain the feature
+without annotating a single window.
+
+`escape` overrides it: `false` to opt out, `true` to opt in, or a function asked
+each time. `onEscape` runs instead of clearing `open` - return true to say the
+key was spent. The one caller is the reports overlay, which is only interactive
+while armed, and where leaving the mode should disarm rather than hide the
+queue.
+
+Escape belongs to chat, a dialog, the SAMPFUNCS console and the pause menu
+before it belongs to us, so it is not taken while any of those is up.
 
 ## akacross.cursor (`require('akacross.cursor')`)
 

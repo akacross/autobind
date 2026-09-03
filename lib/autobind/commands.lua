@@ -892,8 +892,18 @@ local autobindCommands = {
             ::continue::
         end
     end,
+    --[[
+        The colour editors moved into the settings window, so this opens that
+        rather than toggling the separate floating window it used to raise.
+
+        Page 7, not 6: Colors was split off Display in b55 when six pickers
+        under four scale rows stopped fitting the body. The id has to follow
+        the pickers, or the one command named after them lands on the tab they
+        are no longer on.
+    ]]
     ["editcolors"] = function()
-        colorEditor[0] = not colorEditor[0]
+        menu.Settings.pageId = 7        -- topMenuButtons id 7 = Colors
+        menu.Settings.window[0] = true
     end,
     ["changelog"] = function(newParams, cmd, alias)
         formattedAddChatMessage("Fetching changelog...")

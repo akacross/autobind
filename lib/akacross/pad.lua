@@ -103,7 +103,7 @@
 
 local ffi = require 'ffi'
 
-local M = { _VERSION = '0.3.1' }
+local M = { _VERSION = '0.3.2' }
 
 if not pcall(ffi.typeof, 'acp_Pad') then
     ffi.cdef[[
@@ -544,6 +544,37 @@ end
 function M.setMouseSensitivity(horizontal, vertical)
     mouseAccelH[0] = horizontal
     mouseAccelV[0] = vertical or (horizontal * 0.6)
+end
+
+--[[
+    Per-frame look multiplier.
+
+    Cam.cpp multiplies this frame's mouse delta by m_fMouseAccelHorzntl /
+    Vertical. A script that wants "half speed while ADS" therefore has two
+    knobs, and only one of them is safe to turn every frame:
+
+        setMouseSensitivity(orig * mul)   writes the options-menu pair.
+                                          CMenuManager can save it to
+                                          gta_sa.set. Also fights the user if
+                                          they change Mouse Sensitivity while
+                                          the script is running.
+        scaleMouseDelta(mul)              writes NewMouseControllerState.x/y,
+                                          which TheCamera.Process consumes
+                                          later in the same tick and which
+                                          CPad::UpdateMouse overwrites next
+                                          frame. Nothing persists.
+
+    Call from the script thread (main / wait(0)), not a render callback: the
+    frame order in CGame::Process is UpdatePads -> Scripts -> World ->
+    TheCamera.Process, so a write here is what the camera actually sees. mul
+    of 1 is a no-op so the identity case does not touch memory; NaN is ignored
+    so a bad config cannot freeze look at 0*nan.
+]]
+---@param mul number
+function M.scaleMouseDelta(mul)
+    if type(mul) ~= 'number' or mul ~= mul or mul == 1 then return end
+    if mouseState.x ~= 0 then mouseState.x = mouseState.x * mul end
+    if mouseState.y ~= 0 then mouseState.y = mouseState.y * mul end
 end
 
 --- Release every lock this module took. Wired to script teardown below so a

@@ -28,15 +28,33 @@ local styleM = require('autobind.ui.style')
 local scaleM = require('autobind.ui.scale') -- Phase 2 inline sweep: scaleM.f() is a non-allocating scalar, safe on render paths
 local getImGuiFontIcon, createFontMenuElement = widgetsM.getImGuiFontIcon, widgetsM.createFontMenuElement
 local imguiRGBA, pivotTypes = styleM.imguiRGBA, styleM.pivotTypes
+-- The update button's colour follows the update state, which is the only cue
+-- that one is waiting. Bound here rather than read as a global: the entry
+-- binds it as a local of its own, and that is not visible from this module.
+local updateButtonColor = styleM.updateButtonColor
 local editColor, comparePivots, findPivotIndex = styleM.editColor, styleM.comparePivots, styleM.findPivotIndex
+-- The Display/Colors section: undoColor is autobind's own widget, and the
+-- accent editors re-apply the theme through apply_custom_style, which is now a
+-- one-line delegation into akacross.style.
+local undoColor, apply_custom_style = styleM.undoColor, styleM.apply_custom_style
+-- The x where a colour row's caption starts, so the swatches line up in a
+-- column. Same 195 vstorage and wanted use, for the same reason: these panels
+-- sit next to each other and a different gutter reads as a different program.
+local SWATCH_X = 195
 local setDonorGuardTime = require('autobind.vest').setDonorGuardTime -- cached (entry loads vest earlier)
 --[[
-    akacross.style, for its status card ONLY.
+    akacross.style - the theme, and its section/card helpers.
 
-    Deliberately not `styleM` and never `.apply()`: this script has its own
-    theme (autobind.ui.style) and applying the shared one would repaint every
-    window in the mod. `card` reads the shared accent and paints onto the
-    window draw list; it touches nothing else.
+    Bound as `sharedStyleM` rather than `styleM` because `styleM` is
+    autobind.ui.style, which is still a real module: it owns the imguiRGBA
+    palette, the window chrome and undoColor. What it no longer owns is a
+    theme. Since ui/style.lua 0.3.0 its apply_custom_style is a one-line call
+    into THIS module, which takes autobind's accent as an argument.
+
+    That is also why `section` now draws in the user's accent instead of the
+    shared purple: the heading colour is derived when apply() runs, so there is
+    one accent per mod and it reaches the frame and the headings inside it
+    alike. Before, this window wore two.
 ]]
 local sharedStyleM = require('akacross.style')
 
@@ -87,14 +105,14 @@ local applyUIScale = false
 local function renderAutoBind()
     imgui.PushFont(fontData.medium.ptr)
 
-    imgui.Text(string.format('%s:', scriptName:upperFirst()))
+    sharedStyleM.section(scriptName:upperFirst())
     imgui.Indent()
     imgui.Checkbox(string.format('Auto Repair (/%s)', clientCommands.repairnear.cmd), Automation.autoRepair)
     imgui_funcs.CustomTooltip('Auto Repair will automatically accept repair requests.')
 
     imgui.Unindent()
 
-    imgui.Text("Frisk:")
+    sharedStyleM.section("Frisk")
     imgui.Indent()
     imgui.Checkbox('Target', AutoVest.mustTargetToFrisk)
     imgui_funcs.CustomTooltip('Must be targeting a player to frisk. (Green Blip above the player)')
@@ -106,12 +124,12 @@ local function renderAutoBind()
     imgui_funcs.CustomTooltip('Only frisk players that are injured.')
     imgui.Unindent()
 
-    imgui.Text("Peds:")
+    sharedStyleM.section("Peds")
     imgui.Indent()
     createFontMenuElement("PedsCount", "Peds", Elements.PedsCount, false)
     imgui.Unindent()
 
-    imgui.Text("Auto Find:")
+    sharedStyleM.section("Auto Find")
     imgui.Indent()
 
     imgui.Checkbox(string.format("Autofind %s", Automation.autoFind[0] and "Enabled" or "Disabled"), Automation.autoFind)
@@ -120,20 +138,53 @@ local function renderAutoBind()
     createFontMenuElement("AutoFind", "Auto Find", Elements.AutoFind, false)
     imgui.Unindent()
 
-    imgui.Text("Display:")
-    imgui.Indent()
-    imgui.PushItemWidth(scaleM.f(160))
+    imgui.PopFont()
+end
+
+--[[
+    THE DISPLAY TAB.
+
+    This was the tail of renderAutoBind - the UI-scale slider and the colour
+    editors sat underneath that page's feature toggles, so "how the mod looks"
+    and "what the mod does" shared one scroll. It is a tab of its own now, which
+    is also how the settings reach it: /ab editcolors opens this page directly
+    rather than the Autobind page with a scroll to the bottom.
+
+    Its own PushFont/PopFont pair, because it is no longer inside
+    renderAutoBind's.
+]]
+local function renderDisplay()
+    imgui.PushFont(fontData.medium.ptr)
+
+    --[[
+        DISPLAY - the UI section, in the shape every other mod in the runtime
+        already uses.
+
+        vstorage, wanted and driving all lay their UI options out with
+        akacross.style's labelled()/endLabelled() gutter and group the colours
+        under their own heading. autobind used none of those: the scale slider
+        set its own PushItemWidth, its two buttons hung off a SameLine after it,
+        and the colours lived in a SEPARATE floating "Color Editor" window
+        opened by /ab editcolors - raw imgui.Begin, never registered with
+        akacross.window, positioned at a hard-coded unscaled ImVec2(10, 610)
+        that lands off-screen below 720p, and with a manual "Re-Apply Style"
+        button because nothing re-applied on change.
+
+        It is one section here now, laid out like its siblings.
+    ]]
+    sharedStyleM.section("Display")
+
     -- UI-scale slider (Phase 3/4): a multiplier on top of the automatic
-    -- resolution scaling. Changes are STAGED (applyUIScale) and committed by the
-    -- Apply button, so the constants rebuild once on Apply rather than on every
-    -- drag frame. Persisted via Settings.uiScale (saved on exit).
-    if imgui.SliderFloat("UI Scale", Settings.uiScale, 0.5, 5.0, "%.2fx") then
+    -- resolution scaling. Changes are STAGED (applyUIScale) and committed by
+    -- Apply, so the constants rebuild once rather than on every drag frame.
+    -- Persisted via Settings.uiScale (saved on exit).
+    sharedStyleM.labelled("UI scale")
+    if imgui.SliderFloat("##abUiScale", Settings.uiScale, 0.5, 5.0, "%.2fx") then
         applyUIScale = true
     end
-    imgui.PopItemWidth()
+    sharedStyleM.endLabelled()
     imgui_funcs.CustomTooltip("Multiplier on top of automatic resolution scaling.\n1.00x = auto only, higher = larger. Click Apply to commit (saved on exit).")
 
-    imgui.SameLine()
     -- Flag the change; the entry commits it on the render thread (before-frame):
     -- recompute + font-atlas re-bake + style. Must NOT do the mimgui work here.
     if imgui.Button("Apply UI Scale") then
@@ -145,6 +196,7 @@ local function renderAutoBind()
             formattedAddChatMessage("UI Scale is already applied.", clr_YELLOW)
         end
     end
+    imgui_funcs.CustomTooltip("Commit the scale above: rebuilds the layout constants and re-bakes the fonts.")
 
     imgui.SameLine()
     -- recenter the openable menu windows (overlays keep their user-set HUD
@@ -161,7 +213,81 @@ local function renderAutoBind()
         formattedAddChatMessage("Menu window positions reset.", clr_GREEN)
     end
     imgui_funcs.CustomTooltip("Recenter the autobind menu windows (use if one is stuck off-screen).")
-    imgui.Unindent()
+
+    --[[
+        Whether a menu left open when you quit comes back open next launch.
+
+        sharedStyleM.toggle is the runtime's state-carrying checkbox - it
+        appends On/Off to the caption, which is the convention the sibling mods
+        use for anything whose state you want to read without hunting for the
+        tick. Its `id` argument is the ImGui id, so the caption can change with
+        the state without the widget losing identity.
+
+        The change takes effect at the NEXT launch by construction: the restore
+        happens once at startup (see Settings.restoreOpenWindows in the entry),
+        so the note says so rather than leaving the user to wonder why nothing
+        moved.
+    ]]
+    sharedStyleM.toggle("Reopen menus on launch", "abRestoreWins",
+        Settings.restoreOpenWindows)
+    imgui_funcs.CustomTooltip("On: a menu left open when you quit comes back open next launch.\nOff: autobind always starts with every menu closed.\nWhich windows were open is still recorded either way, so turning this\nback on restores what you had. Applies from the next launch.")
+
+    imgui.PopFont()
+end
+
+--[[
+    COLORS - the accent, and the chrome derived from it.
+
+    Its own tab since b55. It was the second half of Display, and at the
+    window's 480px design height the last picker ("Text") sat under the fold
+    behind a scrollbar - on the one page whose whole job is to be looked at
+    while you change it. Four rows of scale and window options above six
+    colour rows is more than the page holds, and they are two different jobs
+    anyway: one decides how big the UI is, the other what colour it is.
+
+    Every editor re-applies the theme on change instead of leaving it to a
+    button, because akacross.style 0.3.0 takes the accent as an argument:
+    `main` IS the accent the whole window is themed from, so an edit that did
+    not re-apply left the picker and the window disagreeing until the user
+    found the button. Re-applying only when an editor actually returns true
+    keeps it off the idle path.
+]]
+local function renderColors()
+    imgui.PushFont(fontData.medium.ptr)
+
+    sharedStyleM.section("Colors")
+
+    local COLORS = {
+        {buf = mainWindowColor,     key = "main",     label = "Accent",
+         tip = "The colour the whole window theme is built from."},
+        {buf = titleBarWindowColor, key = "titleBar", label = "Title bar",
+         tip = "The bar across the top of every autobind window."},
+        {buf = mainAltWindowColor,  key = "mainAlt",  label = "Secondary",
+         tip = "Buttons that are not the primary action."},
+        {buf = hoveredWindowColor,  key = "hovered",  label = "Hovered",
+         tip = "Fill under the pointer."},
+        {buf = activeWindowColor,   key = "active",   label = "Active",
+         tip = "Fill while a control is held down."},
+        {buf = textWindowColor,     key = "text",     label = "Text",
+         tip = "Caption colour on the chrome above."},
+    }
+
+    for i = 1, #COLORS do
+        local c = COLORS[i]
+        -- Caption in the gutter, swatch at SWATCH_X - the order vstorage and
+        -- wanted use. AlignTextToFramePadding because the caption is plain text
+        -- next to a frame-height control; without it the label rides high.
+        imgui.AlignTextToFramePadding()
+        imgui.Text(c.label)
+        imgui_funcs.CustomTooltip(c.tip)
+        imgui.SameLine(scaleM.f(SWATCH_X))
+        if editColor("##abClr_" .. c.key, c.buf, Windows.colors[c.key], "", true) then
+            apply_custom_style(Windows.colors.main)
+        end
+        imgui_funcs.CustomTooltip(c.tip)
+        -- the undo arrow only appears once a colour differs from its default
+        undoColor(Windows.colors[c.key], DefaultWindows.colors[c.key], c.key, true)
+    end
 
     imgui.PopFont()
 end
@@ -245,11 +371,11 @@ local function renderGuard()
 
     imgui.NewLine()
 
-    imgui.Text("Offered To:")
+    sharedStyleM.section("Offered To")
     imgui.Indent()
     createFontMenuElement("OfferedTo", "Vest To", Elements.OfferedTo, false)
     imgui.Unindent()
-    imgui.Text("Offered From:")
+    sharedStyleM.section("Offered From")
     imgui.Indent()
     createFontMenuElement("OfferedFrom", "Vest From", Elements.OfferedFrom, false)
     imgui.Unindent()
@@ -259,7 +385,7 @@ end
 
 local function renderGroups(mode)
     if mode == "Faction" then
-        imgui.Text("Settings:")
+        sharedStyleM.section("Settings")
         imgui.Indent()
 
         if imgui.Checkbox(string.format("Auto Capture (/%s)", clientCommands.autocap.cmd), autoCapture) then
@@ -293,23 +419,23 @@ local function renderGroups(mode)
 
         imgui.Unindent()
 
-        imgui.Text('Radio Chat:')
+        sharedStyleM.section('Radio Chat')
         imgui.Indent()
         imgui.Checkbox('Modify [WIP]', Faction.modifyRadioChat)
         imgui_funcs.CustomTooltip("Modify the radio chat to your liking.")
         imgui.Unindent()
 
-        imgui.Text("Last Backup:")
+        sharedStyleM.section("Last Backup")
         imgui.Indent()
         createFontMenuElement("LastBackup", "Last Backup", Elements.LastBackup, false)
         imgui.Unindent()
 
-        imgui.Text("Badge:")
+        sharedStyleM.section("Badge")
         imgui.Indent()
         createFontMenuElement("FactionBadge", "Badge", Elements.FactionBadge, true)
         imgui.Unindent()
     elseif mode == "Family" or mode == "Civilian" then
-        imgui.Text("Families:")
+        sharedStyleM.section("Families")
         imgui.Indent()
 
         if imgui.Checkbox(string.format('Auto Cap (/%s)', clientCommands.autocap.cmd), autoCapture) then
@@ -439,114 +565,262 @@ local CARD = {
     tooltip = 'The roleplay mode this script is running in. Change it on the Autobind page.',
 }
 
+--[[
+    THE SETTINGS WINDOW BODY.
+
+    WHAT THIS REPLACED. Four children at literal SetCursorPos offsets - a
+    column of five UNLABELLED square icon buttons, a 5x2 grid of tab buttons
+    with its own column/row/spacing arithmetic, a fixed-size page child, and a
+    one-button strip along the bottom - plus a dozen scaled layout constants in
+    the entry that all had to be rebuilt by hand on every UI-scale change.
+
+    It is what hud looked like before 1.4.38, and this is the same rebuild:
+    a status card, a real tab bar over a MEASURED body, and a labelled footer.
+    driving, wanted, vstorage, fastmap, reports and hud all draw this shape.
+
+    The tab bodies themselves are untouched - renderAutoBind, renderGuard,
+    lockersM.renderLockers, keybindsM.renderKeybinds and renderGroups are the
+    same functions the old grid called. Only the chrome around them changed.
+]]
+
+--[[
+    Tab captions, built once rather than concatenated per button per frame.
+
+    The Factions/Families tab is the exception: its caption follows the roleplay
+    mode. It therefore carries an explicit `###` id, because ImGui keys a tab on
+    its LABEL - a caption that changes would be a brand new tab, and switching
+    mode would silently drop the user back to the first one.
+]]
+local tabCaptionCache = {}
+
+local function tabCaption(button, mode)
+    local dynamic = type(button.icon) == 'function'
+    local key = dynamic and (button.id .. '\0' .. tostring(mode)) or button.id
+    local cached = tabCaptionCache[key]
+    if cached then return cached end
+    local icon = dynamic and button.icon(mode) or button.icon
+    cached = ('%s###abTab%d'):format(icon, button.id)
+    tabCaptionCache[key] = cached
+    return cached
+end
+
+--[[
+    ImGuiTabItemFlags_SetSelected, so `/ab lockers` can still open its tab.
+
+    commands.lua sets menu.Settings.pageId to jump straight to a page; under
+    the old custom buttons that WAS the selection. A real tab bar owns its own
+    selection, so the id becomes a REQUEST that is honoured for one frame.
+
+    Read off the enum rather than hard-coded, with the literal as the fallback
+    for a mimgui too old to carry it - a wrong value here would silently pin
+    the window to one tab, so it is worth the pcall.
+]]
+local TAB_SET_SELECTED = 2
+do
+    local ok, lib = pcall(function() return require('mimgui.imgui').lib end)
+    if ok and lib then
+        local okFlag, value = pcall(function() return lib.ImGuiTabItemFlags_SetSelected end)
+        if okFlag and type(value) == 'number' then TAB_SET_SELECTED = value end
+    end
+end
+
+--[[
+    The page the next frame should switch to, or nil. Consumed once.
+
+    `lastDrawnPage` is what makes an EXTERNAL write to menu.Settings.pageId
+    still work: commands.lua sets it directly (`/ab lockers` -> page 3), and
+    under the old custom buttons that assignment WAS the selection. A real tab
+    bar owns its selection, so a pageId that no longer matches the tab actually
+    being drawn is read as "someone asked for this page" and honoured once.
+]]
+local pendingPage = nil
+local lastDrawnPage = nil
+
+local settingsBody = imgui.ImVec2(0, 0)
+
+--[[
+    Height for a tab body: MEASURED, never guessed.
+
+    GetContentRegionAvail is already past the title bar, the card and the tab
+    bar by the time this runs inside a tab item, so the only thing to reserve
+    is the footer - one button row, the spacing above it and the window padding
+    below. The old code reserved nothing and hard-coded 278px instead, which is
+    why the page had dead space under it at one scale and clipped at another.
+]]
+local function bodySize()
+    local avail = imgui.GetContentRegionAvail()
+    local st = imgui.GetStyle()
+    local footer = imgui.GetFrameHeightWithSpacing() + st.ItemSpacing.y + st.WindowPadding.y
+    settingsBody.x = 0
+    settingsBody.y = math.max(avail.y - footer, scaleM.i(120))
+    return settingsBody
+end
+
+--[[
+    The footer, which is what the unlabelled side column became.
+
+    Every one of those five buttons was a bare glyph whose tooltip was the only
+    thing that said what it did. They are captioned buttons now, in the order
+    they are actually used, and the Update one keeps its status-driven colour
+    because that colour is the only indication an update is waiting.
+]]
+local FOOTER = {
+    {name = 'Save',   icon = 'SAVE',   label = 'Save',   tip = 'Write every configuration file.'},
+    {name = 'Reload', icon = 'SYNC',   label = 'Reload', tip = 'Re-read every configuration file, discarding unsaved changes.'},
+    {name = 'Reset',  icon = 'ERASER', label = 'Reset',  tip = 'Load the default configuration for every feature.'},
+}
+
+local footerCaptionCache = {}
+local function footerCaption(entry)
+    local cached = footerCaptionCache[entry.name]
+    if cached then return cached end
+    cached = ('%s %s'):format(getImGuiFontIcon(entry.icon), entry.label)
+    footerCaptionCache[entry.name] = cached
+    return cached
+end
+
+--- The side-button action of the same name, so the behaviour is not copied.
+local function sideAction(name)
+    for _, button in ipairs(sideMenuButtons or {}) do
+        if button.name == name then return button.action end
+    end
+end
+
+local function runAction(name)
+    local action = sideAction(name)
+    if type(action) ~= 'function' then return end
+    local ok, result = pcall(action)
+    if not ok then
+        logToFile(('Error in %s action: %s'):format(name, removeScriptPath(result)), 'error')
+    end
+end
+
+local drawFails = 0
+
 local function renderMainSettings()
     imgui.SetCursorPosY(scaleM.f(30))
     sharedStyleM.card(CARD)
 
+    local mode = _str(Settings.mode)
+
+    -- Someone wrote pageId behind the tab bar's back; honour it once.
+    if pendingPage == nil and menu.Settings.pageId ~= lastDrawnPage then
+        pendingPage = menu.Settings.pageId
+    end
+
+    --[[
+        Guarded INSIDE Begin/End rather than around it: an error thrown by a
+        page must not skip the EndChild/EndTabItem/EndTabBar that balance it.
+        Bounded reporting, because a page that faults faults every frame.
+    ]]
+    --[[
+        The font is pushed OUTSIDE the pcall for the same reason the Begins
+        are: a page that throws must not skip the PopFont that balances it, or
+        every frame after the first leaks a font-stack entry.
+
+        It also has to be pushed at all - the icon glyphs are merged into these
+        faces, not into ImGui's default one, so anything drawn outside a
+        PushFont renders every icon as the '?' fallback. That is what the old
+        side buttons were doing with their per-button PushFont.
+    ]]
     imgui.PushFont(fontData.medium.ptr)
-    if imgui.BeginChild("##SideButtons", child_size1, false) then
-        for i, button in ipairs(sideMenuButtons) do
-            if button.font then
-                imgui.SetCursorPosY(cursor_positions_y_buttons1[i])
-                imgui.PushFont(fontData[button.font].ptr)
-                local icon = button.icon
-                if type(icon) == "function" then
-                    icon = icon()
-                end
-                if imgui_funcs.CustomButton(icon, button.color, button.hoveredColor, button.activeColor, button.textColor, button_size_small) then
-                    local ok, result = pcall(button.action)
-                    if not ok then
-                        logToFile("Error in side menu action function: " .. removeScriptPath(result), "error")
+    local ok, err = pcall(function()
+        if imgui.BeginTabBar('##abTabs') then
+            for i = 1, #topMenuButtons do
+                local button = topMenuButtons[i]
+                local flags = (pendingPage == button.id) and TAB_SET_SELECTED or 0
+                if imgui.BeginTabItem(tabCaption(button, mode), nil, flags) then
+                    -- The bar owns the selection; pageId follows it so the rest
+                    -- of the script can still ask which page is open.
+                    menu.Settings.pageId = button.id
+                    lastDrawnPage = button.id
+                    if imgui.BeginChild('##abBody' .. button.id, bodySize(), false) then
+                        if button.render then
+                            local okPage, result = pcall(button.render, mode)
+                            if not okPage then
+                                logToFile('Error in render page function: ' .. removeScriptPath(result), 'error')
+                            end
+                        end
                     end
+                    imgui.EndChild()
+                    imgui.EndTabItem()
                 end
-                imgui.PopFont()
-                imgui_funcs.CustomTooltip(button.tooltip)
             end
+            imgui.EndTabBar()
+        end
+    end)
+    pendingPage = nil
+    if not ok then
+        drawFails = drawFails + 1
+        if drawFails <= 3 then
+            logToFile('settings window error: ' .. removeScriptPath(err), 'error')
         end
     end
-    imgui.EndChild()
+
+    -- Outside every child, so it cannot be scrolled away from.
+    imgui.Separator()
+    for i = 1, #FOOTER do
+        if i > 1 then imgui.SameLine() end
+        if imgui.Button(footerCaption(FOOTER[i])) then runAction(FOOTER[i].name) end
+        imgui_funcs.CustomTooltip(FOOTER[i].tip)
+    end
+
+    -- The update button keeps its status colour: it is the only thing that
+    -- says an update is waiting without opening the menu.
+    imgui.SameLine()
+    -- coreM, not `core`: the module table is handed in by M.init and kept
+    -- module-local. `core` is the entry's own name for it and is not visible
+    -- from here.
+    local updateIcon = updateStatusIcons[coreM.getUpdateStatus()](true) or 'Update'
+    if imgui_funcs.CustomButton(updateIcon .. ' Update', updateButtonColor(),
+            Windows.colors.hovered, Windows.colors.active, Windows.colors.text,
+            nil) then
+        menu.Confirm.update[0] = true
+        menu.Confirm.window[0] = true
+    end
+    imgui_funcs.CustomTooltip('Check for and install updates.')
+
+    --[[
+        The roleplay mode, which was a lone button in a child of its own along
+        the bottom. Same button, same cycle, now next to the rest of the footer
+        instead of in a strip that existed only to hold it.
+    ]]
+    imgui.SameLine()
+    if imgui.Button(mode ~= '' and mode or 'N/A') then
+        if mode == 'Civilian' then
+            copy(Settings.mode, 'Faction')
+        elseif mode == 'Faction' then
+            copy(Settings.mode, 'Family')
+        else
+            copy(Settings.mode, 'Civilian')
+        end
+    end
+    imgui_funcs.CustomTooltip('The roleplay mode this script runs in. Cycles Civilian - Faction - Family.')
+
+    --[[
+        The leaf. It was the first of the five side buttons and the only one
+        that was not a config action, so it has no place among Save/Reload/
+        Reset - but it is a feature someone wrote on purpose, and dropping it
+        silently while tidying the chrome would be deleting it by accident.
+
+        Kept at the end of the row, still icon-only, still with its tooltip.
+        It is not a mystery button any more: everything beside it is captioned,
+        so this reads as the decoration it is.
+    ]]
+    imgui.SameLine()
+    if imgui_funcs.CustomButton(getImGuiFontIcon('CANNABIS'), Windows.colors.main,
+            Windows.colors.hovered, Windows.colors.active, imguiRGBA['GREEN'], nil) then
+        runAction('Logo')
+    end
+    imgui_funcs.CustomTooltip('Click me!')
+
     imgui.PopFont()
+end
 
-    imgui.SetCursorPos(mainPagesCursorPos)
-    imgui.PushFont(fontData.medium.ptr)
-    if imgui.BeginChild("##Pages", child_size2, false) then
-        for i, button in ipairs(topMenuButtons) do
-            if button.id == 1 then
-                imgui.BeginGroup()
-            elseif button.id == mainNumColumns[0] + 1 then
-                imgui.SetCursorPosY(mainButtonSize.y + mainHeightSpacing[0])
-                imgui.BeginGroup()
-            elseif button.id == mainNumColumns[0] * 2 + 1 then
-                imgui.SetCursorPosY(mainButtonSize.y * 2 + mainHeightSpacing[0] * 2)
-                imgui.BeginGroup()
-            end
-
-            local isActive = menu.Settings.pageId == button.id
-            local selectedColor = isActive and Windows.colors.main or Windows.colors.mainAlt
-            
-            local icon = type(button.icon) == "function" and button.icon(_str(Settings.mode)) or button.icon
-            if imgui_funcs.CustomButton(icon, selectedColor, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, mainButtonSize) then
-                menu.Settings.pageId = button.id
-            end
-            
-            if not isActive then
-                if type(button.tooltip) == "function" then
-                    imgui_funcs.CustomTooltip(button.tooltip(_str(Settings.mode)))
-                else
-                    imgui_funcs.CustomTooltip(button.tooltip)
-                end
-            end
-
-            if (button.id == mainNumColumns[0] or button.id == mainNumColumns[0] * 2) or button.id == #topMenuButtons then
-                imgui.EndGroup()
-            end
-
-            if (i % mainNumColumns[0]) ~= 0 then
-                imgui.SameLine(nil, mainWidthSpacing[0])
-            end
-        end
-    end
-    imgui.EndChild()
-    imgui.PopFont()
-
-    imgui.SetCursorPos(mainPageRendersCursorPos)
-    if imgui.BeginChild("##PageRenders", child_size_pages, false) then
-        for _, button in ipairs(topMenuButtons) do
-            if button.id == menu.Settings.pageId and button.render then
-                imgui.SetCursorPos(button.padding)
-                imgui.PushFont(fontData.medium.ptr)
-                imgui.BeginGroup()
-                local ok, result = pcall(button.render, _str(Settings.mode))
-                if not ok then
-                    logToFile("Error in render page function: " .. removeScriptPath(result), "error")
-                end
-                imgui.EndGroup()
-                imgui.PopFont()
-                break
-            end
-        end
-    end
-    imgui.EndChild()
-
-    imgui.SetCursorPos(mainBottomCursorPos)
-    if imgui.BeginChild("##BottomSettings", child_size_bottom, false) then
-        local mode = _str(Settings.mode) or "N/A"
-
-        imgui.PushFont(fontData.medium.ptr)
-        if imgui.Button(mode) then
-            if mode == "Civilian" then
-                copy(Settings.mode, "Faction")
-            elseif mode == "Faction" then
-                copy(Settings.mode, "Family")
-            elseif mode == "Family" then
-                copy(Settings.mode, "Civilian")
-            end
-        end
-        imgui_funcs.CustomTooltip("Changes the mode of autobind")
-
-        imgui.PopFont()
-    end
-    imgui.EndChild()
+--- Ask for a page by id. commands.lua calls this through menu.Settings.pageId;
+--- the tab bar honours it on the next frame it draws.
+function M.requestPage(id)
+    pendingPage = id
 end
 
 local function renderConfirm()
@@ -963,10 +1237,102 @@ end
 
 local renderATMTargetInput -- forward declaration: renderATM calls it, defined below
 
+-- --------------------------------------------------------------------------
+-- ATM helpers (NEW)
+-- --------------------------------------------------------------------------
+-- Disabled button colours. Local constants rather than imguiRGBA keys: these
+-- are a widget state, not one of the mod's palette entries, and they never
+-- scale, so there is nothing for rebuildScaledConstants to own.
+local ATM_DISABLED_BG   = imgui.ImVec4(0.24, 0.24, 0.26, 1)
+local ATM_DISABLED_TEXT = imgui.ImVec4(0.55, 0.55, 0.58, 1)
+local ATM_AMOUNT_HINT   = "{C86464}Enter a whole amount above 0."
+
+--[[
+    The amount the three buttons act on, or nil when the box does not hold one.
+
+    Whole numbers only, and no sign or exponent: the field feeds a chat command
+    the server parses, and "1e3", "-50" and "12.5" are all things it would take
+    badly. Parsing here, once, is also what keeps the three call sites from
+    disagreeing about what counts as valid - they each had their own copy of
+    the test, which is how all three ended up with the same nil crash.
+]]
+local function atmAmount()
+    local raw = _str(menu.ATM.inputAmount):trim()
+    if raw == "" or raw:find("%D") then return nil end
+    local n = tonumber(raw)
+    if not n or n <= 0 then return nil end
+    return n
+end
+
+--[[
+    Resolve a typed name to a connected player, at most once per 250 ms.
+
+    Single slot, invalidated by the query changing as well as by age, so editing
+    the box re-resolves on the next frame instead of showing the previous name's
+    verdict for a quarter second.
+]]
+local atmTarget = {query = nil, stamp = 0, result = {}}
+local function atmTargetLookup(query)
+    local now = os.clock()
+    if atmTarget.query == query and now - atmTarget.stamp < 0.25 then
+        return atmTarget.result
+    end
+    local wanted = query:lower():gsub("_", " ")
+    local found = {}
+    for i = 0, 500 do
+        if sampIsPlayerConnected(i) then
+            local name = sampGetPlayerNickname(i)
+            if name and name:lower():gsub("_", " ") == wanted then
+                found.id, found.name = i, name:gsub("_", " ")
+                break
+            end
+        end
+    end
+    atmTarget.query, atmTarget.stamp, atmTarget.result = query, now, found
+    return found
+end
+
+-- One send button, greyed and inert when the amount is not usable. Kept next to
+-- atmAmount so the disabled look and the guard cannot drift apart.
+local function atmSendButton(label, enabled, color, hovered, active)
+    if not enabled then
+        imgui_funcs.CustomButton(label, ATM_DISABLED_BG, ATM_DISABLED_BG,
+            ATM_DISABLED_BG, ATM_DISABLED_TEXT, atmBtnSize)
+        return false
+    end
+    return imgui_funcs.CustomButton(label, color, hovered, active,
+        imguiRGBA["WHITE"], atmBtnSize)
+end
+
+--[[
+    CHANGED - the ATM body used to open its font scope outside the child and
+    close it inside (and vice versa for the medium font), call EndChild only on
+    the BeginChild success path, and allocate its child size every frame.
+
+    Three separate faults, one visible symptom:
+
+    1. EndChild inside the `if`. BeginChild pushes a window whatever it returns,
+       so it must always be matched - every other BeginChild in this file and in
+       lockers.lua already pairs it outside the branch; this was the one outlier.
+       When the child was clipped the parent's End() closed the child instead,
+       corrupting the window stack for every window drawn after the ATM.
+    2. Fonts crossing the child boundary. ui/style.lua's titlebar already
+       documents this: ImGui 1.92 snapshots stack sizes at Begin*/End* and
+       complains if they moved inside the scope. Pushing `large` before
+       BeginChild and popping it after, then pushing `medium` inside and popping
+       it after EndChild, trips that check in both directions, every frame.
+    3. PushFont(large) with no pop at all when BeginChild returned false, so the
+       font stack grew by one per frame and the rest of the UI drew large.
+
+    Both fonts are now pushed and popped wholly inside the child, and EndChild
+    is unconditional.
+]]
 local function renderATM()
-    imgui.PushFont(fontData.large.ptr)
-    if imgui.BeginChild("##atm_content", imgui.ImVec2(menu.ATM.size.x, menu.ATM.size.y - scaleM.f(35)), false) then
-        imgui.SetCursorPos(imgui.ImVec2(0, 0))
+    local shown = imgui.BeginChild("##atm_content", atmChildSize, false)
+    if shown then
+        imgui.PushFont(fontData.large.ptr)
+        imgui.SetCursorPosX(0)
+        imgui.SetCursorPosY(0)
 
         local cashText = string.format("{%06x}Cash:{STANDART} ${FFFFFF}%s", clr_REALGREEN, formatNumber(menu.ATM.handBalance[0]))
         imgui.SetCursorPosX((menu.ATM.size.x - imgui_funcs.calcTextSize(cashText).x) / 1.5)
@@ -993,31 +1359,47 @@ local function renderATM()
         imgui.SetCursorPosX(scaleM.f(30))
         renderATMTargetInput()
 
+        --[[
+            CHANGED - each button used to do `tonumber(_str(...)) > 0` on the
+            raw field. tonumber returns nil for an empty or non-numeric box, and
+            `nil > 0` throws "attempt to compare nil with number" out of the
+            render callback. The draw is abandoned mid-child, so the unclosed
+            BeginChild and unpopped PushFont above turn one click on an empty
+            box into a corrupted frame for every window drawn after this one -
+            which is why the pairing above had to be fixed as well.
+
+            The amount is parsed once, validated once, and the buttons say why
+            they will not fire instead of failing silently or throwing.
+        ]]
+        local amount = atmAmount()
+        local enabled = amount ~= nil
+
         imgui.SetCursorPosY(imgui.GetCursorPosY() + scaleM.f(30))
         imgui.SetCursorPosX((menu.ATM.size.x - scaleM.f(300)) / 2)
-        if imgui_funcs.CustomButton("Deposit", atmDepositColor, atmDepositHoverClr, atmDepositActClr, imguiRGBA["WHITE"], atmBtnSize) then
-            local ammount = tonumber(_str(menu.ATM.inputAmount))
-            if ammount > 0 then
-                sampSendChat("/adeposit " .. ammount)
-            end
+        if atmSendButton("Deposit", enabled, atmDepositColor, atmDepositHoverClr, atmDepositActClr) then
+            sampSendChat("/adeposit " .. amount)
         end
         imgui.SameLine(nil, atmBtnSpacing[0])
-        if imgui_funcs.CustomButton("Withdraw", atmWithdrawColor, atmWithdrawHoverClr, atmWithdrawActClr, imguiRGBA["WHITE"], atmBtnSize) then
-            local ammount = tonumber(_str(menu.ATM.inputAmount))
-            if ammount > 0 then
-                sampSendChat("/awithdraw " .. ammount)
-            end
+        if atmSendButton("Withdraw", enabled, atmWithdrawColor, atmWithdrawHoverClr, atmWithdrawActClr) then
+            sampSendChat("/awithdraw " .. amount)
         end
         imgui.SameLine(nil, atmBtnSpacing[0])
-        if imgui_funcs.CustomButton("Transfer", atmTransferColor, atmTransferHoverClr, atmTransferActClr, imguiRGBA["WHITE"], atmBtnSize) then
-            local ammount = tonumber(_str(menu.ATM.inputAmount))
-            if ammount > 0 then
-                sampSendChat("/atransfer " .. ammount)
-            end
+        if atmSendButton("Transfer", enabled, atmTransferColor, atmTransferHoverClr, atmTransferActClr) then
+            sampSendChat("/atransfer " .. amount)
         end
-        imgui.EndChild()
+
+        -- Inline reason, in the space the buttons already reserve. Silence
+        -- while the box is empty: that is "not finished typing", not an error.
+        local raw = _str(menu.ATM.inputAmount)
+        if not enabled and raw ~= "" then
+            imgui.SetCursorPosY(imgui.GetCursorPosY() + scaleM.f(6))
+            imgui.SetCursorPosX((menu.ATM.size.x - imgui_funcs.calcTextSize(ATM_AMOUNT_HINT).x) / 2)
+            imgui_funcs.TextColoredRGB(ATM_AMOUNT_HINT)
+        end
+
         imgui.PopFont()
     end
+    imgui.EndChild()
 end
 
 function renderATMTargetInput() -- assigns the forward-declared local above
@@ -1045,8 +1427,22 @@ function renderATMTargetInput() -- assigns the forward-declared local above
             imgui.SetKeyboardFocusHere(0)
             menu.ATM._targetFocus[0] = false
         end
-        imgui.SetMouseCursor(imgui.MouseCursor.TextInput)
-        if imgui.InputText("##atm_target", menu.ATM.inputTarget, 32) then
+        --[[
+            CHANGED - SetMouseCursor ran unconditionally, so while this field
+            held any text the I-beam was forced for the WHOLE frame, over every
+            window drawn after the ATM as well. It is now set from the field's
+            own hover state, after the item exists to be asked about.
+
+            NOTE for the cursor-handling overhaul: this is a per-frame ImGui
+            cursor-shape call and does not go through akacross.cursor. If the
+            overhaul takes ownership of the shape as well as the refcounts, this
+            line is one of its call sites - it is deliberately left as the
+            narrowest correct version rather than rewritten against an API that
+            does not exist yet.
+        ]]
+        imgui.InputText("##atm_target", menu.ATM.inputTarget, sizeof(menu.ATM.inputTarget))
+        if imgui.IsItemHovered() then
+            imgui.SetMouseCursor(imgui.MouseCursor.TextInput)
         end
     end
     imgui.PopItemWidth()
@@ -1063,18 +1459,24 @@ function renderATMTargetInput() -- assigns the forward-declared local above
                 imgui.TextColored(imgui.ImVec4(1, 0, 0, 1), "Disconnected.")
             end
         else
-            local found = false
-            for i = 0, 500 do
-                if sampIsPlayerConnected(i) then
-                    local name = sampGetPlayerNickname(i)
-                    if name and name:lower():gsub("_", " ") == input_str:lower():gsub("_", " ") then
-                        imgui.TextColored(imgui.ImVec4(0, 1, 0, 1), string.format("ID %d: %s", i, name:gsub("_", " ")))
-                        found = true
-                        break
-                    end
-                end
-            end
-            if not found then
+            --[[
+                CHANGED - this walked all 501 player slots, calling
+                sampIsPlayerConnected and sampGetPlayerNickname on each, EVERY
+                frame that the box held a non-numeric string. Typing a name meant
+                ~1000 SA-MP API calls per frame for as long as the window stayed
+                open.
+
+                It now resolves at most once per 250 ms, through a single-slot
+                cache rather than this file's shared `cachedList`: that table is
+                keyed by fixed strings everywhere else and never evicts, so
+                keying it by a box the user types into would add an entry per
+                keystroke and hold them all for the session. There is one target
+                field, so one slot is the whole requirement.
+            ]]
+            local match = atmTargetLookup(input_str)
+            if match.id then
+                imgui.TextColored(imgui.ImVec4(0, 1, 0, 1), string.format("ID %d: %s", match.id, match.name))
+            else
                 imgui.TextColored(imgui.ImVec4(1, 0, 0, 1), "Invalid ID/Name.")
             end
         end
@@ -1084,6 +1486,8 @@ end
 -- Entry-facing wiring points (renderFunctions / settings tabs).
 -- renderATMTargetInput is internal-only, not exported.
 M.renderAutoBind = renderAutoBind
+M.renderDisplay = renderDisplay
+M.renderColors = renderColors
 M.renderGuard = renderGuard
 M.renderGroups = renderGroups
 M.renderMainSettings = renderMainSettings

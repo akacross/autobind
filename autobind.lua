@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b54")
+script_version("1.8.32b55")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -276,8 +276,8 @@ local dependencies = {
     {required = true, name = 'carbJsonConfig', var = 'cjc', localFile = "carbJsonConfig.lua"},
     {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.1.1"},
     {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.5"},
-    {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.2.0"},
-    {required = true, name = "akacross.functions", var = "extra_funcs", localFile = "akacross/functions.lua", version = "0.0.4"}, -- was missing from this manifest: fresh installs had nothing to download it and died at require()
+    {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.2.1"}, -- 0.2.1: calcTextSize and the draw path share one colour-token rule (they disagreed on {STANDART})
+    {required = true, name = "akacross.functions", var = "extra_funcs", localFile = "akacross/functions.lua", version = "0.1.0"}, -- was missing from this manifest: fresh installs had nothing to download it and died at require()
     {required = true, name = "akacross.cursor", var = "cursorM", localFile = "akacross/cursor.lua", version = "0.2.2"}, -- refcounted cursor/input/player-lock owner; shared with autologin
     -- UI scaling, promoted out of autobind/ui/scale.lua so the mods split off
     -- from autobind size through one implementation. autobind/ui/scale.lua is
@@ -288,7 +288,17 @@ local dependencies = {
     -- these five pieces: the `menu` descriptors, buildWindowSizes,
     -- clampWindowPositions, the cursorM.register loop and the render loop).
     -- REQUIRED: without it there is no render loop and no window draws at all.
-    {required = true, name = "akacross.window", var = "windowM", localFile = "akacross/window.lua", version = "0.1.0"},
+    {required = true, name = "akacross.window", var = "windowM", localFile = "akacross/window.lua", version = "0.4.1"}, -- 0.4.1: the pin must track the file - 0.4.0 scaled titlebarHeight, and an install left on 0.4.0 counts as satisfied and never redownloads
+    --[[
+        THE theme, since ui/style.lua 0.3.0 stopped carrying a second copy of
+        it. Required, and listed here at all for a reason that predates that
+        change: ui/menus.lua has required this file for its section/card
+        helpers since it was split out, but nothing ever put it in this
+        manifest - so the pre-require scan did not fetch it and a fresh install
+        had nothing on disk to satisfy the require. The same hole, and the same
+        fix, as akacross.functions above.
+    ]]
+    {required = true, name = "akacross.style", localFile = "akacross/style.lua", version = "0.7.0"}, -- 0.7.0: the pin must track the file - 0.4.0 added titleBar(), and everything since (card, accent parameterisation) shipped under a pin that still said 0.4.0
     -- The config registry. autobind.core requires it directly (it replaced the
     -- four hand-maintained load/save/reset/clear lists in there), so a missing
     -- file means no config layer at all: REQUIRED.
@@ -296,7 +306,7 @@ local dependencies = {
     -- The shared roleplay facts (mute, identity, org, mode, lawyer). autobind
     -- feeds it and every mod split out of autobind derives the same facts from
     -- the same chat stream - see SPLIT_RP.md A3.
-    {required = true, name = "akacross.rp", var = "rpM", localFile = "akacross/rp.lua", version = "0.1.0"},
+    {required = true, name = "akacross.rp", var = "rpM", localFile = "akacross/rp.lua", version = "0.2.2"}, -- 0.2.2: defaulted->known now fires onProfile (see hud 1.4.41); a pin left at 0.1.0 keeps old installs on a copy that never fires it
     -- MoonLoader's D3D font layer: the refcounted font cache, the measurement
     -- and the alignment convention that hud.lua, badge.lua, hud.lua (the mod)
     -- and admintools each had a private copy of. REQUIRED: autobind.hud
@@ -308,7 +318,7 @@ local dependencies = {
     -- site: it is new to the shared runtime, and an install whose
     -- lib/akacross/ predates it must still start. Without it the object-loading
     -- notice falls back to matching the server's colour tokens directly.
-    {required = false, name = "akacross.textdraw", var = "textdrawM", localFile = "akacross/textdraw.lua", version = "0.1.0"},
+    {required = false, name = "akacross.textdraw", var = "textdrawM", localFile = "akacross/textdraw.lua", version = "0.2.0"},
     -- One owner per dialog across scripts, and the local dialog-id blocks.
     -- Required: without it nothing drives the locker/storage dialogs at all.
     {required = true, name = "akacross.dialog", var = "dialogM", localFile = "akacross/dialog.lua", version = "0.1.0"},
@@ -325,6 +335,19 @@ local dependencies = {
     -- Likewise the shared Interface tab (UI scale + the mod's own overlay
     -- scale). autobind has its own settings UI and does not use it.
     {required = false, name = "akacross.interface", localFile = "akacross/interface.lua"},
+    --[[
+        The shared pivot list and colour editor. autobind wrote both, and they
+        were lifted out when vstorage needed them; ui/style.lua 0.2.2 re-exports
+        the shared copies under the same names rather than keeping a second set.
+
+        REQUIRED as of ui/style.lua 0.3.0. It was optional while that file
+        kept byte-identical local copies to fall back on; those are gone, so
+        there is one implementation and this is where it comes from. Safe to
+        harden because the pre-require scan above already fetches every
+        localFile before any autobind module is required - the fallback was
+        covering a case that could not happen.
+    ]]
+    {required = true, name = "akacross.ui", localFile = "akacross/ui.lua", version = "0.3.0"},
     {required = false, name = "autobind.modules", 
         localFiles = {
             "autobind/core.lua",
@@ -338,7 +361,14 @@ local dependencies = {
             "autobind/lockers.lua", 
             "autobind/features.lua", 
             "autobind/hud.lua",
-            "autobind/camera.lua",
+            -- autobind/camera.lua is NOT here: the sticky camera became its own
+            -- mod (camera.lua + lib/camera/) in 83a1e24, which deleted the
+            -- `Camera` config table from this file. The module was left behind
+            -- on disk and in this list, so self-heal kept downloading and
+            -- validating a file nothing requires - and it still read `Camera`,
+            -- which is why the unresolved-globals audit flagged it. See
+            -- docs/SPLIT_RP.md and lib/camera/camera.lua's own header, which
+            -- already said "autobind's copy has been deleted".
             "autobind/ui/scale.lua",
             "autobind/ui/style.lua",
             "autobind/ui/widgets.lua", 
@@ -787,7 +817,25 @@ for _, dep in ipairs(dependencies) do
         local depName = dep.name:gsub("^.-%.", "")
         if ok then
             table.insert(statusMessages.success, depName)
-            _G[dep.var] = mod
+            --[[
+                `var` is optional, and the guard is the point.
+
+                Until now every required dep happened to carry one and every
+                var-less dep happened to be optional, so `_G[dep.var] = mod`
+                was never reached with a nil key - an invariant nothing stated
+                and nothing checked. Promoting akacross.ui to required without
+                adding a var hit `_G[nil] = mod`, which throws "table index is
+                nil" from inside the pcall around init: the entry stopped
+                halfway, AFTER autobind.features had registered its sampev
+                handlers and BEFORE `Settings` existed, so the script reported
+                "failed to load", stayed resident, and then died on the first
+                /command when debugMessage indexed a nil Settings.
+
+                A required dep that no call site wants as a global is the
+                normal case now that the modules are de-globalized, so the loop
+                has to accept one.
+            ]]
+            if dep.var then _G[dep.var] = mod end
 
             if dep.callback then
                 local okCallback, callback = pcall(dep.callback, mod)
@@ -850,7 +898,14 @@ for _, pin in ipairs({
     -- 0.3.4 carries `/ab cursor`, the only way to see which guard is
     -- suppressing the pointer - it has to reach installs or the diagnostic
     -- advice in the changelog points at a command they do not have.
-    {name = "ui.style", mod = styleM,   file = "autobind/ui/style.lua", required = "0.2.1"},
+    -- 0.3.0 finishes what the 0.2.2 pin started. That one shipped the
+    -- re-exports while the duplicate implementations sat behind them as a
+    -- fallback; this one deletes the duplicates outright - the theme (now
+    -- akacross.style, which takes autobind's accent as an argument), the pivot
+    -- list, the colour editor, and the dead setupWindowDraggingAndSize. An
+    -- install must not keep a 0.2.x style.lua that still applies a theme of its
+    -- own next to a 0.3.0 akacross.style.
+    {name = "ui.style", mod = styleM,   file = "autobind/ui/style.lua", required = "0.3.1"},
     -- commands 0.4.1 was pinned for /manual + /speedo, both of which moved to
     -- the `driving` mod. The pin stays: it is still the floor this entry needs.
     {name = "commands", mod = commandsM, file = "autobind/commands.lua", required = "0.4.1"},
@@ -1055,7 +1110,19 @@ Settings = {
     mustTargetToFrisk = new.bool(false),
     mustAimToFrisk = new.bool(true),
     friskOnlyInjured = new.bool(true),
-    uiScale = new.float(1.0) -- user UI-scale multiplier (Phase 3 slider); 1.0 = auto resolution scaling only
+    uiScale = new.float(1.0), -- user UI-scale multiplier (Phase 3 slider); 1.0 = auto resolution scaling only
+    --[[
+        Whether a menu left open when you quit comes back open next launch.
+
+        windows.json records the open state either way; this only decides
+        whether it is APPLIED at startup. Recording regardless is what lets the
+        toggle be flipped back on and still restore something sensible, and it
+        keeps the file's meaning stable rather than making it conditional.
+
+        Defaults true, which is what the script has always done - the setting
+        exists to turn that OFF, so an existing install sees no change.
+    ]]
+    restoreOpenWindows = new.bool(true)
 }
 
 -- Radio and audio: /radio, /playerradio, /hzradio, /loginmusic.
@@ -1213,14 +1280,46 @@ Windows = {
         Skins = new.bool(false),
         ATM = new.bool(false),
     },
-    colors = {
-        titleBar = imgui.ImVec4(imguiRGBA.TWPURPLE.x, imguiRGBA.TWPURPLE.y, imguiRGBA.TWPURPLE.z, imguiRGBA.TWPURPLE.w),
-        main = imgui.ImVec4(imguiRGBA.TWPURPLEALT.x, imguiRGBA.TWPURPLEALT.y, imguiRGBA.TWPURPLEALT.z, imguiRGBA.TWPURPLEALT.w),
-        mainAlt = imgui.ImVec4(imguiRGBA.DARKGREY.x, imguiRGBA.DARKGREY.y, imguiRGBA.DARKGREY.z, imguiRGBA.DARKGREY.w),
-        hovered = imgui.ImVec4(imguiRGBA.TWPURPLEALT2.x, imguiRGBA.TWPURPLEALT2.y, imguiRGBA.TWPURPLEALT2.z, imguiRGBA.TWPURPLEALT2.w),
-        active = imgui.ImVec4(imguiRGBA.TWPURPLEALT3.x, imguiRGBA.TWPURPLEALT3.y, imguiRGBA.TWPURPLEALT3.z, imguiRGBA.TWPURPLEALT3.w),
-        text = imgui.ImVec4(imguiRGBA.WHITE.x, imguiRGBA.WHITE.y, imguiRGBA.WHITE.z, imguiRGBA.WHITE.w)
-    }
+    --[[
+        THE DEFAULTS ONLY. Every one of these is a live colour picker on the
+        Display page and is saved to windows.json, so a user who has chosen a
+        colour keeps it - this is what a fresh install and a Reset land on.
+
+        Cyan #3ACFDE rather than the old #800080 purple, so autobind opens
+        looking like the rest of this author's mods; `main` is the one fed to
+        akacross.style.apply, which pushes it through the section headings, the
+        card, the checkmarks, the slider grabs and the tab highlights. The three
+        alphas below are the ones the purple carried (0.6 / 0.5 / 0.4 for
+        resting, hovered and active), kept so only the hue moved.
+
+        The title bar is the dark panel colour instead of the accent: the bar is
+        chrome, and the accent is reserved for what is live inside it. Same
+        split every other mod here makes, and the same #1A2029 they pass.
+
+        Built from literals rather than from imguiRGBA, which is a chat/RP
+        palette (TEAM_GROVE_COLOR, NEWBIE, ...) and not the place for a UI
+        theme accent. `rgb` keeps the four call sites honest about which byte is
+        which.
+    ]]
+    colors = (function()
+        local function rgb(hex, a)
+            return imgui.ImVec4(
+                math.floor(hex / 0x10000) % 0x100 / 255,
+                math.floor(hex / 0x100) % 0x100 / 255,
+                hex % 0x100 / 255,
+                a)
+        end
+        local ACCENT = 0x3ACFDE   -- autofps cyan, the shared family accent
+        local PANEL  = 0x1A2029   -- the bar and card fill it sits on
+        return {
+            titleBar = rgb(PANEL, 1.0),
+            main     = rgb(ACCENT, 0.6),
+            mainAlt  = imgui.ImVec4(imguiRGBA.DARKGREY.x, imguiRGBA.DARKGREY.y, imguiRGBA.DARKGREY.z, imguiRGBA.DARKGREY.w),
+            hovered  = rgb(ACCENT, 0.5),
+            active   = rgb(ACCENT, 0.4),
+            text     = imgui.ImVec4(imguiRGBA.WHITE.x, imguiRGBA.WHITE.y, imguiRGBA.WHITE.z, imguiRGBA.WHITE.w),
+        }
+    end)()
 }
 
 maxLockerKits = 6
@@ -1760,8 +1859,10 @@ menu = {
 		window = new.bool(false),
         conditions = menuDefaultConditions,
         pos = Windows.positions.Settings,
-        -- 410 + SETTINGS_CARD_H: the status card at the top of
-        -- renderMainSettings is new height, not space taken from the pages.
+        -- The body is MEASURED now (menus.lua bodySize), so this is the whole
+        -- window rather than a number that had to agree with a stack of
+        -- hand-positioned children. The pages scroll inside whatever is left
+        -- after the card, the tab bar and the footer.
         size = imgui.ImVec2(588, 480),
         pivot = imgui.ImVec2(0.5, 0.5),
 		pageId = 1,
@@ -1830,9 +1931,27 @@ menu = {
 -- windows.json before this runs, written back on exit via saveAllConfigs). The
 -- throwaway bool the menu table just created is dropped. Confirm has no states
 -- entry, so it keeps its own transient bool and never auto-reopens.
+--[[
+    ...unless the user has turned that off (Settings > Display > "Reopen menus
+    on launch"). Then the window gets a fresh bool of its own, and the entry in
+    Windows.states is left exactly as windows.json had it.
+
+    NOT by clearing the shared bools, which is what this did first: the menu and
+    Windows.states are the SAME cdata, so zeroing them to keep the windows shut
+    also zeroed the record, and saveAllConfigs then wrote the cleared values back
+    on exit. Turning the toggle off once destroyed what had been open, and
+    turning it back on reopened nothing. Verified under moondev: with the first
+    version, off -> on -> relaunch left Settings closed.
+
+    Unsharing instead means the toggle only decides whether the saved state is
+    APPLIED. The file keeps what it had, so switching back on reopens what was
+    open when the user last quit with it on.
+]]
+local restoreOpen = Settings.restoreOpenWindows[0]
+
 for name, stateBool in pairs(Windows.states) do
     if menu[name] then
-        menu[name].window = stateBool
+        menu[name].window = restoreOpen and stateBool or new.bool(false)
     end
 end
 
@@ -2596,26 +2715,12 @@ local function windowMessageTick(msg, wparam, lparam)
         timers.Pause.last = os.clock()
     end
 
-    if wparam == VK_ESCAPE and msg ~= wm.WM_CHAR then
-        local repeatCount, scanCode, extended, altDown, wasDown, released = keybindsM.decodeKeyLParam(lparam)
-        if scanCode == 1 then
-            local anyMenuOpen = false
-            for key, state in pairs(menuData.states) do
-                if state[0] and not menu[key].overlay[0] then
-                    anyMenuOpen = true
-                    break
-                end
-            end
-            if anyMenuOpen then
-                if msg == wm.WM_KEYDOWN or msg == wm.WM_SYSKEYDOWN then
-                    if not wasDown then
-                        consumeWindowMessage(true, false)
-                        escapePressed[0] = true
-                    end
-                end
-            end
-        end
-    end
+    -- Escape closes the top menu instead of opening the game's pause screen.
+    -- This was a block right here that walked menuData.states itself; it lives
+    -- in akacross.window now so every mod gets the same answer, and it still
+    -- checks the scan code (that is what lparam is for) so a key remapped to
+    -- VK_ESCAPE cannot stand in for the real one.
+    windowM.escapeKey(msg, wparam, lparam)
 end
 
 function onWindowMessage(msg, wparam, lparam)
@@ -2914,9 +3019,7 @@ function rebuildFontAtlas()
     end
 end
 
-colorEditor = new.bool(false)
 noBackground = imgui.ImVec4(0, 0, 0, 0)
-windowPadding = imgui.ImVec2(0, 0)
 windowMinSize = imgui.ImVec2(0, 0)
 windowSpacing = imgui.ImVec2(0, 0)
 mainWindowColor = new.float[4](1, 1, 1, 1)
@@ -2926,34 +3029,10 @@ hoveredWindowColor = new.float[4](1, 1, 1, 1)
 activeWindowColor = new.float[4](1, 1, 1, 1)
 textWindowColor = new.float[4](1, 1, 1, 1)
 
-button_size_small = scaleM.v2(75, 75)
-button_size_large = scaleM.v2(165, 75)
---[[
-    The status card's vertical cost, in design pixels.
 
-    akacross.style.card paints a 54px card and leaves 10px under it. This whole
-    Settings window is a hand-positioned grid - SetCursorPos with literal
-    offsets rather than flowed layout - so nothing below the card moves out of
-    its way on its own; every absolute Y further down adds this, and the window
-    grows by it.
-
-    The side-button column is the one thing that does NOT add it: it is entered
-    straight after the card and follows the cursor the card leaves behind. Its
-    380px height plus the card lands exactly on the new window height, which is
-    where the 480 in menu.Settings.size comes from.
-]]
-SETTINGS_CARD_H = 70
-
-child_size1 = scaleM.v2(85, 380)
-child_size2 = scaleM.v2(515, 88)
-child_size_pages = scaleM.v2(513, 278)
-child_size_bottom = scaleM.v2(400, 20)
 button_size_small2 = scaleM.v2(15, 15)
 cursorMenuPos = scaleM.v2(8, 38)
 
-titleMainPos = imgui.ImVec2(0, 0)
-titleTextPos = scaleM.v2(10, 9)
-titleCloseBtnSize = scaleM.v2(30, 30)
 
 -- menu.Confirm.size is already scaled (window-size pass above); scale the
 -- chrome offsets subtracted from it too, so the child fills it proportionally.
@@ -2967,23 +3046,6 @@ confirmCopyBtnSize = scaleM.v2(18, 18)
 confirmChangesBtnSize = scaleM.v2(75, 30)
 confirmBtnSize = imgui.ImVec2(menu.Confirm.size.x / 3 - scaleM.f(6), scaleM.f(30))
 
--- pixel spacings scale; column/row counts do not. child_size2 is already
--- scaled, so the derived button size stays scaled once the trailing pixel
--- offsets (-1, -6.5) are scaled to match.
-mainWidthSpacing = new.float(scaleM.f(1.0))
-mainHeightSpacing = new.float(scaleM.f(1.0))
--- 5, not 4: the button strip (child_size2) is a fixed 2-row height and the
--- layout code only ever opens three groups, so a 9th tab at 4 columns lands on
--- a clipped, unclickable third row. Five columns keeps every tab inside the two
--- rows the strip actually draws, with a spare slot left over.
-mainNumColumns = new.int(5)
-mainNumRows = new.int(2)
-mainButtonWidth = ((child_size2.x - (mainNumColumns[0] - 1) * mainWidthSpacing[0]) / mainNumColumns[0]) - scaleM.f(1)
-mainButtonHeight = ((child_size2.y - (mainNumRows[0] - 1) * mainHeightSpacing[0]) / mainNumRows[0]) - scaleM.f(6.5)
-mainButtonSize = imgui.ImVec2(mainButtonWidth, mainButtonHeight)
-mainPagesCursorPos = scaleM.v2(76, 30 + SETTINGS_CARD_H)
-mainPageRendersCursorPos = scaleM.v2(75, 105 + SETTINGS_CARD_H)
-mainBottomCursorPos = scaleM.v2(80, 385 + SETTINGS_CARD_H)
 
 -- Phase 2 inline sweep: pixel sizes/spacings scale; column/row counts, char
 -- buffers and icon strings do not. Child sizes derive from the already-scaled
@@ -3024,9 +3086,12 @@ keyEditorAddBtnSize = scaleM.v2(35, 0)
 keyEditorRemoveBtnSize = scaleM.v2(14, 18.5)
 
 
-escapePressed = new.bool(false)
 
 -- ATM
+-- NEW - renderATM built this ImVec2 inline on every frame. Every other window
+-- in this file hoists its child size to a scaled constant and rebuilds it in
+-- rebuildScaledConstants; the ATM was the one that did not.
+atmChildSize = imgui.ImVec2(menu.ATM.size.x, menu.ATM.size.y - scaleM.f(35))
 atmBtnSize = scaleM.v2(90, 34)
 atmBtnSpacing = new.float(scaleM.f(15))
 atmDepositColor = imgui.ImVec4(0.18, 0.7, 0.38, 1)
@@ -3044,8 +3109,17 @@ atmTransferActClr = imgui.ImVec4(0.6, 0.48, 0.14, 1)
 -- Font Menu
 fontMenuPadding = scaleM.v2(8, 4)
 fontMenuItemSpacing = scaleM.v2(8, 2)
+--[[
+    The element row's columns.
+
+    `toggle` is 52 rather than 40 because the theme's FramePadding went from
+    (4,3) to the shared (8,4) and ItemInnerSpacing from 4 to 7: the checkbox
+    plus its "On"/"Off" caption no longer fitted, and a fixed column CLIPS
+    rather than wraps - the label rendered as "Of". Anything that sets a
+    column width has to be re-checked when the frame metrics move.
+]]
 fontMenuColumnWidths = {
-    toggle = new.float(scaleM.f(40)),
+    toggle = new.float(scaleM.f(52)),
     alignment = new.float(scaleM.f(78)),
     flags = new.float(scaleM.f(78)),
     fontName = new.float(scaleM.f(85)),
@@ -3168,48 +3242,68 @@ sideMenuButtons = {
     }
 }
 
-cursor_positions_y_buttons1 = {}
-for i, _ in ipairs(sideMenuButtons) do
-    cursor_positions_y_buttons1[i] = (i - 1) * scaleM.f(76) -- side-button pitch scales with the button size
-end
 
 currentLockerType = new.int(1)
-topMenuButtonsPadding = scaleM.v2(10, 10)
 topMenuButtons = {
     {
         id = 1,
         icon = getImGuiFontIcon("COGS") .. " Autobind",
         tooltip = "Open Autobind",
-        render = function() menusM.renderAutoBind() end,
-        padding = topMenuButtonsPadding
+        render = function() menusM.renderAutoBind() end
     },
     {
         id = 2,
         icon = getImGuiFontIcon("SHIELD_ALT") .. " Bodyguard",
         tooltip = "Open Bodyguard",
-        render = function() menusM.renderGuard() end,
-        padding = topMenuButtonsPadding
+        render = function() menusM.renderGuard() end
     },
     {
         id = 3,
         icon = getImGuiFontIcon("SHOPPING_CART") .. " Lockers",
         tooltip = "Open Lockers",
-        render = function() lockersM.renderLockers() end,
-        padding = topMenuButtonsPadding
+        render = function() lockersM.renderLockers() end
     },
     {
         id = 4,
         icon = getImGuiFontIcon("KEYBOARD") .. " Keybinds",
         tooltip = "Open Keybinds",
-        render = function() keybindsM.renderKeybinds() end,
-        padding = topMenuButtonsPadding
+        render = function() keybindsM.renderKeybinds() end
     },
     {
         id = 5,
         icon = function(mode) return mode == "Faction" and getImGuiFontIcon("USER_SHIELD") .. " Factions" or getImGuiFontIcon("USER_COG") .. " Families" end,
         tooltip = function(mode) return "Open " .. (mode == "Faction" and "Factions" or "Families") end,
-        render = function(mode) menusM.renderGroups(mode) end,
-        padding = topMenuButtonsPadding
+        render = function(mode) menusM.renderGroups(mode) end
+    },
+    --[[
+        Display: UI scale and the window colours.
+
+        Its own tab rather than the tail of the Autobind page. Those are the
+        settings that change how the mod LOOKS, and they were sharing a scroll
+        with the ones that change what it DOES - so finding them meant knowing
+        they were at the bottom of an unrelated page. The sibling mods keep the
+        same split; this is where autobind's equivalent goes.
+    ]]
+    {
+        id = 6,
+        icon = getImGuiFontIcon("SLIDERS_H") .. " Display",
+        tooltip = "UI scale and window placement",
+        render = function() menusM.renderDisplay() end
+    },
+    --[[
+        Colors, split off Display (b55).
+
+        Six pickers under four scale/window rows did not fit the 480px body,
+        so the last of them ("Text") was below the fold on the one page you
+        have to be able to SEE while you change it. Separate ids rather than a
+        sub-section, so `/ab colors` can land on it the way every other page
+        is reachable.
+    ]]
+    {
+        id = 7,
+        icon = getImGuiFontIcon("PALETTE") .. " Colors",
+        tooltip = "The accent and the window chrome",
+        render = function() menusM.renderColors() end
     },
 }
 
@@ -3220,21 +3314,11 @@ topMenuButtons = {
 -- scaleM fires callbacks in registration order, so it runs first); this runs
 -- after, so the child sizes derived from those window sizes are correct. State cdata
 -- (NameBuffer, ...) is deliberately NOT touched here.
--- IMPORTANT: this mirrors the inline definitions above - keep the two in sync;
--- topMenuButtonsPadding is MUTATED in place because topMenuButtons[].padding
--- holds the reference.
+-- IMPORTANT: this mirrors the inline definitions above - keep the two in sync.
 function rebuildScaledConstants()
     -- main menu / Settings pages / Confirm window
-    button_size_small = scaleM.v2(75, 75)
-    button_size_large = scaleM.v2(165, 75)
-    child_size1 = scaleM.v2(85, 380)
-    child_size2 = scaleM.v2(515, 88)
-    child_size_pages = scaleM.v2(513, 278)
-    child_size_bottom = scaleM.v2(400, 20)
     button_size_small2 = scaleM.v2(15, 15)
     cursorMenuPos = scaleM.v2(8, 38)
-    titleTextPos = scaleM.v2(10, 9)
-    titleCloseBtnSize = scaleM.v2(30, 30)
     confirmChildSize = imgui.ImVec2(menu.Confirm.size.x - scaleM.f(10), menu.Confirm.size.y - scaleM.f(38))
     confirmGitLinkPos = scaleM.v2(195, 0)
     confirmGitLinkSize = scaleM.v2(65, 25)
@@ -3244,17 +3328,6 @@ function rebuildScaledConstants()
     confirmCopyBtnSize = scaleM.v2(18, 18)
     confirmChangesBtnSize = scaleM.v2(75, 30)
     confirmBtnSize = imgui.ImVec2(menu.Confirm.size.x / 3 - scaleM.f(6), scaleM.f(30))
-    mainWidthSpacing = new.float(scaleM.f(1.0))
-    mainHeightSpacing = new.float(scaleM.f(1.0))
-    mainButtonWidth = ((child_size2.x - (mainNumColumns[0] - 1) * mainWidthSpacing[0]) / mainNumColumns[0]) - scaleM.f(1)
-    mainButtonHeight = ((child_size2.y - (mainNumRows[0] - 1) * mainHeightSpacing[0]) / mainNumRows[0]) - scaleM.f(6.5)
-    mainButtonSize = imgui.ImVec2(mainButtonWidth, mainButtonHeight)
-    -- +SETTINGS_CARD_H on each: the status card at the top of
-    -- renderMainSettings pushes this whole hand-positioned grid down. The side
-    -- buttons need no offset - they follow the flowing cursor the card leaves.
-    mainPagesCursorPos = scaleM.v2(76, 30 + SETTINGS_CARD_H)
-    mainPageRendersCursorPos = scaleM.v2(75, 105 + SETTINGS_CARD_H)
-    mainBottomCursorPos = scaleM.v2(80, 385 + SETTINGS_CARD_H)
     -- Skins / Names / Lockers / Keybinds inner panels
     skinImageSize = scaleM.v2(50, 80)
     skinBlankSize = scaleM.v2(58, 86)
@@ -3279,23 +3352,18 @@ function rebuildScaledConstants()
     keyEditorAddBtnSize = scaleM.v2(35, 0)
     keyEditorRemoveBtnSize = scaleM.v2(14, 18.5)
     -- leaf constants (ATM / font menu / side buttons / pages)
+    atmChildSize = imgui.ImVec2(menu.ATM.size.x, menu.ATM.size.y - scaleM.f(35))
     atmBtnSize = scaleM.v2(90, 34)
     atmBtnSpacing = new.float(scaleM.f(15))
     fontMenuPadding = scaleM.v2(8, 4)
     fontMenuItemSpacing = scaleM.v2(8, 2)
-    fontMenuColumnWidths.toggle[0]     = scaleM.f(40)
+    fontMenuColumnWidths.toggle[0]     = scaleM.f(52)
     fontMenuColumnWidths.alignment[0]  = scaleM.f(78)
     fontMenuColumnWidths.flags[0]      = scaleM.f(78)
     fontMenuColumnWidths.fontName[0]   = scaleM.f(85)
     fontMenuColumnWidths.fontSize[0]   = scaleM.f(50)
     fontMenuColumnWidths.textColor[0]  = scaleM.f(60)
     fontMenuColumnWidths.valueColor[0] = scaleM.f(60)
-    for i = 1, #cursor_positions_y_buttons1 do
-        cursor_positions_y_buttons1[i] = (i - 1) * scaleM.f(76)
-    end
-    -- mutate in place: topMenuButtons[].padding holds this reference
-    topMenuButtonsPadding.x = scaleM.f(10)
-    topMenuButtonsPadding.y = scaleM.f(10)
 end
 scaleM.onRebuild(rebuildScaledConstants)
 
@@ -3336,9 +3404,26 @@ for name, rf in pairs(renderFunctions) do
         end
     end
 
-    -- default chrome; the two overlays override below
+    --[[
+        Default chrome.
+
+        This used to push `windowPadding`, which was ImVec2(0, 0) - so every
+        menu window overrode the theme's WindowPadding with nothing, and the
+        whole UI sat flush against its own border: section headings started at
+        x=0 on the frame, and anything that nudged the cursor left of the origin
+        (the element rows do, by 8px) drew off the window and was clipped.
+
+        The zero existed for the fake titlebar, which has to span edge to edge.
+        It never needed the window to be unpadded to do that - customTitleBar
+        positions itself with SetCursorPos(titleMainPos), and titleMainPos is
+        (0, 0) in window-local coordinates, which is the true corner whatever
+        the padding is. So the titlebar keeps working and the body gets the
+        padding the theme already defines.
+
+        Nothing is pushed here now: the window inherits akacross.style's
+        WindowPadding, which is the point of having one theme.
+    ]]
     data.style = function(p)
-        p:varVec2(imgui.StyleVar.WindowPadding, windowPadding)
         p:varFloat(imgui.StyleVar.WindowBorderSize, data.borderSize[0])
     end
 end
@@ -3408,84 +3493,48 @@ function(self)
     -- missed edge (Escape, a window closed by its own conditions, an error
     -- mid-frame) cannot leave it stranded. What is left below is the per-window
     -- open/close bookkeeping, unchanged.
-    if escapePressed[0] then
-        for key, state in pairs(menuData.states) do
-            if not menu[key].overlay[0] then
-                if state[0] then
-                    state[0] = false
-
-                    if key == "Settings" then
-
-                    end
-
-                end
-                menuData.previous[key][0] = false
-            end
-        end
-
-        -- recompute now instead of waiting for the manager's next tick, so the
-        -- cursor drops on the same frame the windows close
+    -- Escape, if it was pressed, has closed the top menu by now. Recompute the
+    -- cursor on this frame rather than on the manager's next tick, so it drops
+    -- as the window goes. The close itself is akacross.window's; what used to
+    -- be here shut EVERY menu at once and skipped the bookkeeping below on the
+    -- way past, which is how a Confirm closed with Escape kept its update flag.
+    if windowM.escapeTick() then
         cursorM.update()
-
-        escapePressed[0] = false
-    else
-        for key, state in pairs(menuData.states) do
-            if not menuData.previous[key][0] and state[0] and menu[key].allowCursor[0] then
-                if key == "Skins" then
-                end
-
-            end
-
-            if menuData.previous[key][0] and not state[0] and menu[key].allowCursor[0] then
-                if key == "Settings" then
-
-                end
-
-                if key == "Confirm" then
-                    menu[key].update[0] = false
-                end
-
-            end
-            menuData.previous[key][0] = state[0]
-        end
     end
 
-    if colorEditor[0] then
-        imgui.SetNextWindowPos(imgui.ImVec2(10, 610), imgui.Cond.FirstUseEver)
-        imgui.SetNextWindowSize(imgui.ImVec2(400, 300), imgui.Cond.FirstUseEver)
-        if imgui.Begin("Color Editor", colorEditor, imgui.WindowFlags.NoResize) then
-            imgui.PushFont(fontData.medium.ptr)
-
-            editColor('##Title Bar Color Editor', titleBarWindowColor, Windows.colors.titleBar, "Title Bar Color", true)
-            undoColor(Windows.colors.titleBar, DefaultWindows.colors.titleBar, "Title Bar", true)
-
-            editColor('##Main Color Editor', mainWindowColor, Windows.colors.main, "Main Window Color", true)
-            undoColor(Windows.colors.main, DefaultWindows.colors.main, "Main", true)
-
-
-            editColor('##Main Alt Color Editor', mainAltWindowColor, Windows.colors.mainAlt, "Main Alt Window Color", true)
-            undoColor(Windows.colors.mainAlt, DefaultWindows.colors.mainAlt, "Main Alt", true)
-
-
-            editColor('##Hovered Color Editor', hoveredWindowColor, Windows.colors.hovered, "Hovered Window Color", true)
-            undoColor(Windows.colors.hovered, DefaultWindows.colors.hovered, "Hovered", true)
-
-
-            editColor('##Active Color Editor', activeWindowColor, Windows.colors.active, "Active Window Color", true)
-            undoColor(Windows.colors.active, DefaultWindows.colors.active, "Active", true)
-
-
-            editColor('##Text Color Editor', textWindowColor, Windows.colors.text, "Text Color", true)
-            undoColor(Windows.colors.text, DefaultWindows.colors.text, "Text", true)
-
-            if imgui.Button("Re-Apply Style") then
-                apply_custom_style(Windows.colors.main)
+    for key, state in pairs(menuData.states) do
+        if not menuData.previous[key][0] and state[0] and menu[key].allowCursor[0] then
+            if key == "Skins" then
             end
 
-            imgui.PopFont()
         end
-        imgui.End()
+
+        if menuData.previous[key][0] and not state[0] and menu[key].allowCursor[0] then
+            if key == "Settings" then
+
+            end
+
+            if key == "Confirm" then
+                menu[key].update[0] = false
+            end
+
+        end
+        menuData.previous[key][0] = state[0]
     end
+
+    --[[
+        The floating "Color Editor" window was here.
+
+        It was a raw imgui.Begin outside akacross.window: no registry entry, so
+        no clamp, no cursor ownership and no Escape; a hard-coded unscaled
+        SetNextWindowPos(10, 610) that is off-screen on anything below 720p and
+        wrong at every UI scale; and a "Re-Apply Style" button, because editing
+        a colour did not re-apply the theme by itself.
+
+        Those editors are the Colors group in the Display section now
+        (ui/menus.lua, renderAutoBind), laid out like vstorage's and wanted's,
+        re-applying on change. `/ab editcolors` opens the settings window there.
+    ]]
 
     -- Style, place, draw, unwind - all eight windows, in registration order.
     -- Each window's style/draw hooks were attached where renderFunctions is
@@ -3568,11 +3617,63 @@ if resultScript then
     print(resultScript)
 end
 
+--[[
+    A FAILED INIT MUST NOT STAY RESIDENT, AND MUST NOT STAY SILENT.
+
+    Three things went wrong the first time this was needed, and each is handled
+    below.
+
+    1. THE HANDLERS OUTLIVE THE FAILURE. autobind.features registers
+       sampev.onSendCommand / onTogglePlayerSpectating / onCreate3DText, and
+       autobind.chat registers onServerMessage, all at REQUIRE time - near the
+       top of init, long before the state they read (`Settings`, `timers`, the
+       window registry) exists. Everything after that runs inside the pcall
+       above, so a throw leaves live handlers over a half-built script, and the
+       next chat line or /command dies inside one of them with no visible
+       connection to what actually broke. Two separate crash reports came in
+       that way, each pointing at a different innocent file.
+
+       So the handlers are stripped here rather than left to fire. Removing
+       them by name would be a list that drifts as handlers are added; every
+       `on*` function on the table goes instead. samp.events is per Lua state,
+       and MoonLoader gives each script its own, so this is autobind's copy and
+       touches no other script.
+
+    2. THE FAILURE WAS INVISIBLE IN THE LOG. The message went to
+       sampAddChatMessage when SA-MP was up and to print() otherwise - so a
+       reload while in-game reported the failure to chat only, and
+       moonloader.log showed the error followed by MoonLoader's own "Loaded
+       successfully" with nothing in between. It now always prints, and
+       additionally goes to chat when there is a chat to go to.
+
+    3. unload() ALONE DID NOT TAKE. Called straight from the main chunk it did
+       not stop the handlers firing 13 seconds later. scriptHelper already hit
+       this and defers its self-unload through a thread; the same is done here.
+       Stripping the handlers above is what actually makes the script inert, so
+       the unload is cleanup rather than the fix.
+]]
 if not okScript then
     local message = ("%s %s failed to load."):format(scriptName, scriptVersion)
+    print(message)
     if isSampAvailable() then
         sampAddChatMessage(message, 0xBA4747)
-    else
-        print(message)
     end
+
+    local okEv, events = pcall(require, 'samp.events')
+    if okEv and type(events) == 'table' then
+        local stale = {}
+        for name, value in pairs(events) do
+            if type(name) == 'string' and name:sub(1, 2) == 'on' and type(value) == 'function' then
+                stale[#stale + 1] = name
+            end
+        end
+        for _, name in ipairs(stale) do events[name] = nil end
+        print(("%s: %d event handler(s) removed; the script is inert.")
+            :format(scriptName, #stale))
+    end
+
+    lua_thread.create(function()
+        wait(0)
+        thisScript():unload()
+    end)
 end
