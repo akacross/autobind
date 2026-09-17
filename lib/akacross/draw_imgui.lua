@@ -56,7 +56,7 @@
     and centred text moves by a fraction.
 ]]
 
-local M = {}
+local M = { _VERSION = '0.2.0' }
 
 local ffi = require('ffi')
 local bit = require('bit')
@@ -141,7 +141,7 @@ local sub = nil
     native renderer has no argument for it, so the setting must not exist while
     that one is active - see akacross.draw's CAPABILITIES.
 ]]
-M.caps = {rounding = true}
+M.caps = {rounding = true, atlas = true}
 
 --[[
     A rectangle with no width is not a rectangle.
@@ -279,6 +279,23 @@ end
     icon it draws, and a backend that silently dropped a parameter would be a
     difference nobody discovers until something does use it.
 ]]
+--[[
+    One cell of an atlas: the same draw, with UVs. AddImage already takes them,
+    which is the whole reason an atlas is possible on this backend and not on
+    the native one - hud draws its 46 weapon icons out of a single DXT5 sheet
+    through here.
+]]
+local uvCellA, uvCellB = Vec2(0, 0), Vec2(1, 1)
+function M.textureUV(handle, x, y, w, h, angle, color, u0, v0, u1, v1)
+    if list == nil or type(handle) ~= 'table' or degenerate(w, h) then return false end
+    local id = resolveTexture(handle)
+    if id == nil then return false end
+    uvCellA.x, uvCellA.y = u0 or 0, v0 or 0
+    uvCellB.x, uvCellB.y = u1 or 1, v1 or 1
+    list:AddImage(id, at(pA, x, y), at(pB, x + w, y + h), uvCellA, uvCellB, toImU32(color))
+    return true
+end
+
 function M.texture(handle, x, y, w, h, angle, color)
     if list == nil or type(handle) ~= 'table' or degenerate(w, h) then return end
     local id = resolveTexture(handle)

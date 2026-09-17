@@ -14,7 +14,7 @@
     so consumers must not hold a stale binding).
 ]]
 
-local M = { _VERSION = '0.3.5' }
+local M = { _VERSION = '0.4.0' }
 
 -- entry-script context, injected once via M.setup
 local Paths, Files, Urls
@@ -44,17 +44,78 @@ end
 -- Reassigned by applyUpdateStatus/failedUpdateStatus below - read it
 -- through the M.get* accessors, never a cached binding.
 local updateStatus = "up_to_date"
-local currentContent = {
-    version = "N/A",
-    lastversion = "N/A",
-    updatedBy = "N/A",
-    date = string.format("%02d/%02d/%02d", os.date("%m"), os.date("%d"), os.date("%Y")),
-    time = string.format("%02d:%02d", os.date("%H"), os.date("%M")),
-    commitURL = "N/A"
-}
+-- No release is known until a check succeeds. The date and time used to
+-- default to NOW, so a failed or never-run check showed a plausible
+-- "published today" and the update button went live on it; "N/A" is what
+-- hasRelease() keys on instead.
+local function noRelease()
+    return {
+        version = "N/A",
+        lastversion = "N/A",
+        updatedBy = "N/A",
+        date = "N/A",
+        time = "N/A",
+        commitURL = "N/A"
+    }
+end
+local currentContent = noRelease()
 
 function M.getUpdateStatus() return updateStatus end
 function M.getCurrentContent() return currentContent end
+
+--- True only when a check has found a release: a version string and a real
+--- publish date (mm/dd/yy). Read through M.getCurrentContent so a caller that
+--- swaps the content (the update window's preview, a test) is honoured.
+function M.hasRelease()
+    local content = M.getCurrentContent()
+    local status = M.getUpdateStatus()
+    return type(content) == "table" and status ~= "checking" and status ~= "failed"
+        and type(content.version) == "string" and content.version ~= "N/A"
+        and type(content.date) == "string" and content.date:find("^%d+/%d+/%d+$") ~= nil
+end
+
+--[[
+    What an update (or with force, a reinstall) of the release in hand would
+    do, for the update window to SHOW before anything runs. Cached per release
+    table and force flag for a couple of seconds: it reads the version out of
+    every file the manifest lists, which is fine once but not once a frame.
+
+    -> {kind = "none" | "manifest" | "legacy", plan = <deps plan>, files = {...}}
+       kind "legacy": update.json predates the manifest, so an update
+       re-downloads every path in `files`; `files` lists them.
+]]
+local releasePlanCache = {}
+function M.releasePlan(force)
+    local content = M.getCurrentContent()
+    local now = os.clock()
+    local downgrade = M.getUpdateStatus() == "ahead"
+    local cacheKey = (force and "force" or "update") .. (downgrade and ":back" or "")
+    local cached = releasePlanCache[cacheKey]
+    if cached and cached.content == content and now - cached.stamp < 2 then
+        return cached.report
+    end
+
+    local report = {kind = "none"}
+    if M.hasRelease() then
+        if type(content.modules) == "table" then
+            local okDeps, depsM = pcall(require, "akacross.deps")
+            if okDeps and type(depsM) == "table" and depsM.planRelease then
+                report.kind = "manifest"
+                report.downgrade = downgrade
+                report.plan = depsM.planRelease({
+                    manifest = content.modules, mod = M.scriptName,
+                    force = force, downgrade = downgrade,
+                })
+            end
+        end
+        if report.kind == "none" then
+            report.kind = "legacy"
+            report.files = type(content.files) == "table" and content.files or updateFiles
+        end
+    end
+    releasePlanCache[cacheKey] = {content = content, stamp = now, report = report}
+    return report
+end
 
 --[[
     Cross-script ownership (akacross.claims)
@@ -151,6 +212,16 @@ local function ensureSet()
     configSet:register('autovest', AutoVest, {clear = function(t, raw)
         if mentions(raw, 'skins') then t.skins = {} end
         if mentions(raw, 'names') then t.names = {} end
+    end})
+    -- Per-username skin and name profiles (autobind.skins/names, both on
+    -- akacross.profiles). `users` is keyed by
+    -- nickname, so a stale in-memory user must not survive a load that no
+    -- longer contains it.
+    configSet:register('skinprofiles', SkinProfiles, {clear = function(t, raw)
+        if mentions(raw, 'users') then t.users = {} end
+    end})
+    configSet:register('nameprofiles', NameProfiles, {clear = function(t, raw)
+        if mentions(raw, 'users') then t.users = {} end
     end})
     configSet:register('elements', Elements)
     configSet:register('currentplayerinfo', CurrentPlayerInfo)
@@ -308,7 +379,65 @@ local function checkImageFiles()
     return true
 end
 
+--[[
+    THE INSTALLED RELEASE'S MANIFEST (lib/<mod>/manifest.lua), which is what
+    says which ASSETS this build draws with and what they should hash to. A
+    working copy has none; everything below then falls back to the old
+    "download it when it is missing" behaviour.
+]]
+local installedManifest
+local function releaseManifest()
+    if installedManifest ~= nil then return installedManifest or nil end
+    local okDeps, depsM = pcall(require, 'akacross.deps')
+    if not (okDeps and type(depsM) == 'table' and depsM.loadManifest) then
+        installedManifest = false
+        return nil
+    end
+    local m = depsM.loadManifest(Paths.libraries .. M.scriptName .. "\\manifest.lua")
+    installedManifest = m or false
+    return m
+end
+M.releaseManifest = releaseManifest
+
+--[[
+    Bring the release's assets into resource/. A hash that does not match means
+    the published asset CHANGED, so it is fetched again - the case the
+    fetch-only-when-missing rule could never see. `only` fetches one asset
+    (the lazy skin atlas, when the Skins window first asks for it).
+
+    cb(ok, message, count). Returns false when there is no manifest to work
+    from, so the caller can fall back.
+]]
+local function syncAssets(only, cb)
+    local m = releaseManifest()
+    local okDeps, depsM = pcall(require, 'akacross.deps')
+    if not (m and okDeps and type(depsM) == 'table' and depsM.ensureAssets) then return false end
+    depsM.ensureAssets(m, {
+        workDir = workingDir,
+        resourceDir = Paths.resource,
+        only = only,
+        log = function(msg) debugMessage("assets: " .. tostring(msg), true, true) end,
+    }, function(ok, message, count)
+        if not ok then
+            logToFile(("asset sync failed: %s"):format(tostring(message)), "error")
+        elseif (count or 0) > 0 then
+            formattedAddChatMessage(("Updated %d game asset(s)."):format(count))
+        end
+        if cb then cb(ok, message, count) end
+    end)
+    return true
+end
+
 local function downloadImageFiles()
+    -- With a release manifest the assets are hashed, so a REPUBLISHED atlas
+    -- reaches installs that already hold the old one. The list below is the
+    -- fallback for a working copy (no manifest) and for releases that predate
+    -- the assets section.
+    if syncAssets(nil, function() checkImageFiles() end) then
+        checkImageFiles()
+        return
+    end
+
     -- DDS preferred (replace=false: only missing files download, so this
     -- also backfills DDS on installs that already have the PNGs). On a DDS
     -- failure the PNG is fetched as a fallback.
@@ -347,33 +476,34 @@ end
 local function checkAutoFetches()
     -- data is nil when the fetch fails (downloads 1.1.0 reports failures
     -- instead of silently never calling back)
-    if AutoVest.autoFetchSkins[0] then
-        fetchJsonDataDirectlyFromURL(_str(AutoVest.skinsUrl), function(data)
-            if type(data) ~= "table" then return end
-            for _, skinId in ipairs(data) do
-                AutoVest.skins[tostring(skinId)] = true
-            end
-        end)
-    end
-
-    if AutoVest.autoFetchNames[0] then
-        fetchJsonDataDirectlyFromURL(_str(AutoVest.namesUrl), function(data)
-            if type(data) ~= "table" then return end
-            for _, name in ipairs(data) do
-                AutoVest.names[tostring(name)] = true
-            end
-        end)
-    end
+    -- Skins and names: the current username's active profile, when it is a
+    -- URL profile with auto-fetch on. Both validate the whole response before
+    -- they replace anything (akacross.profiles).
+    require('autobind.skins').autoFetch()
+    require('autobind.names').autoFetch()
 end
 
 local function isValidManifest(data)
     return type(data) == "table" and type(data.version) == "string" and type(data.lastversion) == "string"
 end
 
+--[[
+    "AHEAD": the installed build is NEWER than the channel's release.
+
+    Two ways to get there, and both used to read as "up to date" with a live
+    Update button that would quietly install an older entry over newer modules:
+    a development copy (this repo IS the game folder), and a beta user who
+    turns Beta off - the check then answers with main, which is behind.
+
+    The window treats it as a downgrade, which is opt-in and pins this mod's
+    own files to the older release (deps.pinOwnFiles).
+]]
 local function applyUpdateStatus(data)
     local compareNew = compareVersions(data.version, scriptVersion)
     local compareOld = compareVersions(data.lastversion, scriptVersion)
-    if compareNew == 0 or compareNew == -1 then
+    if compareNew == -1 then
+        updateStatus = "ahead"
+    elseif compareNew == 0 then
         updateStatus = "up_to_date"
     elseif compareNew == 1 and compareOld ~= 1 then
         updateStatus = "new_version"
@@ -385,16 +515,46 @@ local function applyUpdateStatus(data)
     currentContent = data
 end
 
+--[[
+    Which branches advertise the installed version, from the last check. It is
+    what separates "a beta build with Beta switched off" (beta publishes it)
+    from "a development build" (nobody does) - and a development build should
+    not be asked for a manifest it can never have, so it records itself in the
+    sync state, which is the same guard deps.sync reads.
+]]
+local channelVersions = {}
+
+local function markChannels()
+    local kind = M.releaseKind()
+    local okDeps, depsM = pcall(require, "akacross.deps")
+    if not (okDeps and type(depsM) == "table" and depsM.readSyncState) then return end
+    local ok, state = pcall(depsM.readSyncState, workingDir)
+    if not ok or type(state) ~= "table" then return end
+    local key = "manifest:" .. tostring(M.scriptName)
+    local want = (kind == "development") and scriptVersion or nil
+    if state[key] ~= want then
+        state[key] = want
+        pcall(depsM.writeSyncState, state, workingDir)
+    end
+end
+
+--- "release" (a branch publishes exactly this version), "beta_build" (only
+--- beta does), "development" (neither) or "unknown" (no successful check yet).
+function M.releaseKind()
+    local main, beta = channelVersions.main, channelVersions.beta
+    if not (main or beta) then return "unknown" end
+    if main and compareVersions(main, scriptVersion) == 0 then return "release" end
+    if beta and compareVersions(beta, scriptVersion) == 0 then return "beta_build" end
+    if beta and compareVersions(scriptVersion, beta) == 1 then return "development" end
+    if not beta and main and compareVersions(scriptVersion, main) == 1 then return "development" end
+    return "release"
+end
+
+function M.channelVersions() return channelVersions end
+
 local function failedUpdateStatus()
     updateStatus = "failed"
-    currentContent = {
-        version = "N/A",
-        lastversion = "N/A",
-        updatedBy = "N/A",
-        date = string.format("%02d/%02d/%02d", os.date("%m"), os.date("%d"), os.date("%Y")),
-        time = string.format("%02d:%02d", os.date("%H"), os.date("%M")),
-        commitURL = "N/A"
-    }
+    currentContent = noRelease()
 end
 
 -- Channel-aware update check. The main/beta choice is made HERE, from both
@@ -411,7 +571,9 @@ local function updateCheck(callback)
     if current ~= "main" and current ~= "beta" then
         fetchJsonDataDirectlyFromURL(Urls.update, function(data)
             if isValidManifest(data) then
+                channelVersions = {[current] = data.version}
                 applyUpdateStatus(data)
+                markChannels()
             else
                 failedUpdateStatus()
             end
@@ -423,6 +585,10 @@ local function updateCheck(callback)
     local manifests = {}
     local pending = 2
     local function finish()
+        channelVersions = {
+            main = manifests.main and manifests.main.version or nil,
+            beta = manifests.beta and manifests.beta.version or nil,
+        }
         local target, manifest
         local mainManifest, betaManifest = manifests.main, manifests.beta
 
@@ -455,6 +621,7 @@ local function updateCheck(callback)
         end
 
         applyUpdateStatus(manifest)
+        markChannels()
         if callback then callback() end
     end
 
@@ -478,11 +645,65 @@ end
 -- installs, and the entry swap happens LAST as the commit point - a failed
 -- or 404-poisoned download leaves the current install untouched, and a new
 -- entry can never land next to stale modules.
-local function updateScript()
+--[[
+    WITH A RELEASE MANIFEST (update.json `modules`, b57+) the update goes
+    through akacross.deps.installRelease instead: it resolves the new release's
+    requirements against every OTHER installed mod, refuses when one of them
+    would break (naming it), and downloads only the libraries that are missing,
+    stale or incompatible - rather than overwriting every file in `files`,
+    which could hand an older sibling mod a library it cannot use. The `files`
+    path below stays for release branches published before the manifest.
+]]
+local function updateWithManifest(release, force)
+    local okDeps, depsM = pcall(require, 'akacross.deps')
+    if not (okDeps and type(depsM) == 'table' and depsM.installRelease) then return false end
+
+    formattedAddChatMessage(force
+        and ("Reinstalling %s..."):format(release.version)
+        or ("Downloading %s and the libraries it needs..."):format(release.version))
+    depsM.installRelease({
+        manifest = release,
+        force = force,
+        downgrade = M.getUpdateStatus() == "ahead",
+        mod = M.scriptName,
+        scriptPath = scriptPath,
+        log = function(msg) logToFile("update: " .. tostring(msg), "info") end,
+        -- persisted only once every file has downloaded and validated
+        beforeInstall = function()
+            Settings.updateInProgress[0] = true
+            copy(Settings.lastVersion, scriptVersion)
+            Settings()
+        end,
+    }, function(ok, message, count)
+        if not ok then
+            Settings.updateInProgress[0] = false
+            logToFile("Update aborted: " .. tostring(message), "error")
+            formattedAddChatMessage("Update failed - nothing was changed: " .. tostring(message))
+            return
+        end
+        if autoReboot_Script[0] then
+            script.load(workingDir .. "\\AutoReboot.lua")
+        end
+        formattedAddChatMessage(string.format("Update has been validated (%d files)! Please type '/%s reload' to finish the update.", count or 0, shortName))
+    end)
+    return true
+end
+
+local function updateScript(force)
+    if not M.hasRelease() then
+        formattedAddChatMessage("No release information yet - check for updates first.")
+        return
+    end
+    local manifest = currentContent or {}
+    if type(manifest.modules) == "table" and updateWithManifest(manifest.modules, force) then
+        return
+    end
+    -- A release without a manifest: the path below already re-downloads every
+    -- listed file, so an update and a reinstall are the same thing here.
+
     Settings.updateInProgress[0] = true
     copy(Settings.lastVersion, scriptVersion)
 
-    local manifest = currentContent or {}
     local fileList = type(manifest.files) == "table" and manifest.files or updateFiles
 
     local downloadList = {}
@@ -583,9 +804,13 @@ M.saveAllConfigs = saveAllConfigs
 M.resetAllConfigs = resetAllConfigs
 M.fetchJsonDataDirectlyFromURL = fetchJsonDataDirectlyFromURL
 M.checkImageFiles = checkImageFiles
+M.syncAssets = syncAssets
 M.downloadImageFiles = downloadImageFiles
 M.checkAutoFetches = checkAutoFetches
 M.updateCheck = updateCheck
 M.updateScript = updateScript
+--- Reinstall the release in hand: the entry plus this mod's own files that the
+--- release still ships compatibly (see deps.plan `force`).
+M.reinstallScript = function() return updateScript(true) end
 
 return M

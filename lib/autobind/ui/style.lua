@@ -15,7 +15,7 @@
     sideMenuButtons) still live in autobind.lua.
 ]]
 
-local M = { _VERSION = '0.3.2' }
+local M = { _VERSION = '0.3.3' }
 
 local imgui = require('mimgui')
 local imgui_funcs = require('akacross.imgui_funcs') -- render path: avoid per-call global lookups
@@ -118,6 +118,18 @@ local pivotTypes = sharedUI.pivotTypes
 local DIM_FACTOR = 0.52
 local dimAccent = imgui.ImVec4(0, 0, 0, 1)
 
+--[[
+    SCROLLBARS, autobind's one metric override (0.3.3).
+
+    The shared theme's 12px bar is sized for the sibling mods' short panels.
+    autobind's windows are long scrolling lists - skins, names, lockers,
+    keybinds - where the bar is dragged, not glanced at, and 12px (the Skins
+    window even pushed it down to 8) was too thin a target. Set here, after
+    apply(), so every autobind window gets the same width and the siblings keep
+    theirs. Design px: scaleM grows it with the UI factor like every other metric.
+]]
+local SCROLLBAR_W = 16
+
 local function apply_custom_style(color)
     if color then
         dimAccent.x = color.x * DIM_FACTOR
@@ -128,6 +140,9 @@ local function apply_custom_style(color)
     else
         sharedStyleM.apply()
     end
+    local style = imgui.GetStyle()
+    style.ScrollbarSize = scaleM.f(SCROLLBAR_W)
+    style.ScrollbarRounding = scaleM.f(SCROLLBAR_W / 2)
 end
 
 -- editColor lives in akacross.ui (see the pivot note above); the local copy it

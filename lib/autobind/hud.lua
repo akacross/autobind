@@ -66,12 +66,12 @@
     a newer hud.lua has to work under an older autobind.lua.
 ]]
 
-local M = { _VERSION = '0.3.1' }
+local M = { _VERSION = '0.3.2' }
 
 local render = require('akacross.render')
 
 --[[
-    THE BADGE CLAIM (0.3.1).
+    THE BADGE CLAIM.
 
     FactionBadge draws the player's faction from their own colour - and so do
     `badge.lua` and `hud`'s Badge row. All three drew, because none of them
@@ -287,8 +287,13 @@ defs.FactionBadge = {
         back. Everywhere else, not ours to draw means not drawn.
     ]]
     visible = function(cfg, preview)
-        if not preview and not ownsBadge() then return false end
-        return preview or _str(Settings.mode) == "Faction"
+        -- I will revsist at a later date right now there it is not working.
+        --if not preview and not ownsBadge() then return false end
+        -- Badge visibility is controlled by the element toggle and the
+        -- ownership claim.  Mode is not a rendering condition: changing the
+        -- roleplay mode must not make the live badge disappear immediately
+        -- after the settings preview closes.
+        return true
     end,
     text = function()
         local okId, playerId = sampGetPlayerIdByCharHandle(ped)

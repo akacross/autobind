@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b55")
+script_version("1.8.32b58")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -53,12 +53,6 @@ local shortName = "ab"
 -- carbCrosshair.lua:824 is the reference implementation.
 local terminating = false
 local workingDir = getWorkingDirectory()
-
-local versionTypes = {
-    [-1] = "lower",
-    [0] = "equal",
-    [1] = "higher"
-}
 
 local Paths = {
     libraries = workingDir .. '\\lib\\',
@@ -150,6 +144,11 @@ end
 
 local branchPrefix = getBranchUrl(scriptUrl, getBranchFile())
 
+-- AutoVest uses the account-scoped API response rather than the old static
+-- skins.json array. The response envelope also carries version/timestamp
+-- metadata for future cache validation.
+local autoVestSkinsUrl = "https://akacross.com/api/skins?user_id=3e8289af-7728-465f-aad6-0e1a4d2ee9f7&entry_number=1&format=json"
+
 local function setBranch(branch)
     branchPrefix = getBranchUrl(scriptUrl, branch)
     setBranchFile(branch)
@@ -157,13 +156,40 @@ local function setBranch(branch)
 end
 
 local assetsUrl = getBranchUrl("https://gitlab.com/akacross/assets/", "main")
+
+--[[
+    THE ASSETS THIS RELEASE DRAWS WITH, for the release manifest.
+
+    Paths are relative to resource/. The generator (lib/akacross/test/
+    manifest.lua --assets-root) hashes each one into the manifest, so a
+    REPUBLISHED atlas reaches installs that already have the old one - they
+    used to be fetched only when missing, which is how a new DDS layout and an
+    old DDS end up in the same install.
+
+    `lazy`: the skin atlas is ~19 MB and is only needed when the Skins window
+    is first opened, so startup plans it and waitAndLoadTexture fetches it.
+    `fallback`: the PNG variant, tried once if the DDS download fails.
+]]
+local ASSETS = {
+    {
+        -- literal paths and URLs: the generator reads this table out of the
+        -- FILE, so a concatenation here would be invisible to it
+        path = 'autobind/sa_skins.dds',
+        url = 'https://gitlab.com/akacross/assets/-/raw/main/sa_skins.dds',
+        lazy = true,
+        fallback = {
+            path = 'autobind/sa_skins.png',
+            url = 'https://gitlab.com/akacross/assets/-/raw/main/sa_skins.png',
+        },
+    },
+}
 local Urls = {
     libraries = branchPrefix .. "lib/",
     resource = branchPrefix .. "resource/",
     script = branchPrefix .. scriptName .. ".lua",
     update = branchPrefix .. "update.json",
     changelog = branchPrefix .. "changelog.json",
-    skins = branchPrefix .. "skins.json",
+    skins = autoVestSkinsUrl,
     names = branchPrefix .. "names.json",
     skinImage = assetsUrl .. "sa_skins.png",
     skinImageDds = assetsUrl .. "sa_skins.dds"
@@ -175,7 +201,7 @@ function updateBranchUrls()
     Urls.script = branchPrefix .. scriptName .. ".lua"
     Urls.update = branchPrefix .. "update.json"
     Urls.changelog = branchPrefix .. "changelog.json"
-    Urls.skins = branchPrefix .. "skins.json"
+    Urls.skins = autoVestSkinsUrl
     Urls.names = branchPrefix .. "names.json"
     Urls.skinImage = assetsUrl .. "sa_skins.png"
     Urls.skinImageDds = assetsUrl .. "sa_skins.dds"
@@ -186,6 +212,18 @@ local function safeRequire(moduleName)
     return ok, result
 end
 
+--[[
+    WHERE THE VERSION MINIMUMS WENT (b57)
+
+    This table used to carry `version =` pins, and a second list further down
+    pinned autobind's own modules. Both only covered what the ENTRY uses: when
+    one library started needing a newer copy of another, nothing asked for it,
+    and a hand-kept pin could (and twice did) fall behind its file. The
+    minimums now come from the release manifest, lib/autobind/manifest.lua,
+    generated per release by lib/akacross/test/manifest.lua with every file of
+    the require closure at the version it was built against. The version notes
+    left in the comments below are history.
+]]
 local dependencies = {
     {required = false, name = 'ltn12', var = 'ltn12', localFile = "ltn12.lua"},
     {required = false, name = 'mime', var = 'mime', 
@@ -274,21 +312,21 @@ local dependencies = {
         }
     },
     {required = true, name = 'carbJsonConfig', var = 'cjc', localFile = "carbJsonConfig.lua"},
-    {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua", version = "1.1.1"},
-    {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua", version = "0.1.5"},
-    {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua", version = "0.2.1"}, -- 0.2.1: calcTextSize and the draw path share one colour-token rule (they disagreed on {STANDART})
-    {required = true, name = "akacross.functions", var = "extra_funcs", localFile = "akacross/functions.lua", version = "0.1.0"}, -- was missing from this manifest: fresh installs had nothing to download it and died at require()
-    {required = true, name = "akacross.cursor", var = "cursorM", localFile = "akacross/cursor.lua", version = "0.2.2"}, -- refcounted cursor/input/player-lock owner; shared with autologin
+    {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua"},
+    {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua"},
+    {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua"}, -- 0.2.2: mouseCapture/mouseAllUp/mouseCaptureReset. The file had already grown them under a _VERSION still reading 0.2.1, so every install counted as satisfied and never redownloaded
+    {required = true, name = "akacross.functions", var = "extra_funcs", localFile = "akacross/functions.lua"}, -- was missing from this manifest: fresh installs had nothing to download it and died at require()
+    {required = true, name = "akacross.cursor", var = "cursorM", localFile = "akacross/cursor.lua"}, -- refcounted cursor/input/player-lock owner; shared with autologin
     -- UI scaling, promoted out of autobind/ui/scale.lua so the mods split off
     -- from autobind size through one implementation. autobind/ui/scale.lua is
     -- now a re-export of this, which makes the entry REQUIRED: without the file
     -- the shim's require fails and every scaleM.* call site dies with it.
-    {required = true, name = "akacross.scale", var = "sharedScaleM", localFile = "akacross/scale.lua", version = "0.1.0"},
+    {required = true, name = "akacross.scale", var = "sharedScaleM", localFile = "akacross/scale.lua"},
     -- The window registry, promoted out of this entry (it was written against
     -- these five pieces: the `menu` descriptors, buildWindowSizes,
     -- clampWindowPositions, the cursorM.register loop and the render loop).
     -- REQUIRED: without it there is no render loop and no window draws at all.
-    {required = true, name = "akacross.window", var = "windowM", localFile = "akacross/window.lua", version = "0.4.1"}, -- 0.4.1: the pin must track the file - 0.4.0 scaled titlebarHeight, and an install left on 0.4.0 counts as satisfied and never redownloads
+    {required = true, name = "akacross.window", var = "windowM", localFile = "akacross/window.lua"}, -- 0.4.1: the pin must track the file - 0.4.0 scaled titlebarHeight, and an install left on 0.4.0 counts as satisfied and never redownloads
     --[[
         THE theme, since ui/style.lua 0.3.0 stopped carrying a second copy of
         it. Required, and listed here at all for a reason that predates that
@@ -298,30 +336,42 @@ local dependencies = {
         had nothing on disk to satisfy the require. The same hole, and the same
         fix, as akacross.functions above.
     ]]
-    {required = true, name = "akacross.style", localFile = "akacross/style.lua", version = "0.7.0"}, -- 0.7.0: the pin must track the file - 0.4.0 added titleBar(), and everything since (card, accent parameterisation) shipped under a pin that still said 0.4.0
+    {required = true, name = "akacross.style", localFile = "akacross/style.lua"}, -- 0.8.0: the pin must track the file - 0.4.0 added titleBar(), and everything since (card, accent parameterisation) shipped under a pin that still said 0.4.0. It said 0.7.0 against an 0.8.0 file for the same reason; this is the second time
     -- The config registry. autobind.core requires it directly (it replaced the
     -- four hand-maintained load/save/reset/clear lists in there), so a missing
     -- file means no config layer at all: REQUIRED.
-    {required = true, name = "akacross.config", var = "configM", localFile = "akacross/config.lua", version = "0.1.0"},
+    {required = true, name = "akacross.config", var = "configM", localFile = "akacross/config.lua"},
+    -- The library resolver. Not required to RUN: the init callback soft-requires
+    -- it before any module, and resolves this release's manifest against every
+    -- installed mod's (akacross.deps TIER 2). Listed so a missing copy is fetched.
+    {required = false, name = "akacross.deps", localFile = "akacross/deps.lua"},
+    -- SHA-256 for the manifest: deps soft-requires it to verify downloads and
+    -- to tell a locally edited library from the published one. Optional - an
+    -- install without it falls back to the parse check.
+    {required = false, name = "akacross.hash", localFile = "akacross/hash.lua"},
+    -- Per-username list profiles. autobind.skins and autobind.names are built
+    -- on it and the vest check reads both, so a missing file means no skin or
+    -- name matching at all: REQUIRED.
+    {required = true, name = "akacross.profiles", localFile = "akacross/profiles.lua"},
     -- The shared roleplay facts (mute, identity, org, mode, lawyer). autobind
     -- feeds it and every mod split out of autobind derives the same facts from
     -- the same chat stream - see SPLIT_RP.md A3.
-    {required = true, name = "akacross.rp", var = "rpM", localFile = "akacross/rp.lua", version = "0.2.2"}, -- 0.2.2: defaulted->known now fires onProfile (see hud 1.4.41); a pin left at 0.1.0 keeps old installs on a copy that never fires it
+    {required = true, name = "akacross.rp", var = "rpM", localFile = "akacross/rp.lua"}, -- 0.2.2: defaulted->known now fires onProfile (see hud 1.4.41); a pin left at 0.1.0 keeps old installs on a copy that never fires it
     -- MoonLoader's D3D font layer: the refcounted font cache, the measurement
     -- and the alignment convention that hud.lua, badge.lua, hud.lua (the mod)
     -- and admintools each had a private copy of. REQUIRED: autobind.hud
     -- top-requires it, so a missing file means the module fails to load and
     -- the entry dies with it - the same contract akacross.scale/window/config
     -- already have.
-    {required = true, name = "akacross.render", var = "renderM", localFile = "akacross/render.lua", version = "0.3.0"},
+    {required = true, name = "akacross.render", var = "renderM", localFile = "akacross/render.lua"},
     -- The SA-MP textdraw pool reader. OPTIONAL and guarded at its one call
     -- site: it is new to the shared runtime, and an install whose
     -- lib/akacross/ predates it must still start. Without it the object-loading
     -- notice falls back to matching the server's colour tokens directly.
-    {required = false, name = "akacross.textdraw", var = "textdrawM", localFile = "akacross/textdraw.lua", version = "0.2.0"},
+    {required = false, name = "akacross.textdraw", var = "textdrawM", localFile = "akacross/textdraw.lua"},
     -- One owner per dialog across scripts, and the local dialog-id blocks.
     -- Required: without it nothing drives the locker/storage dialogs at all.
-    {required = true, name = "akacross.dialog", var = "dialogM", localFile = "akacross/dialog.lua", version = "0.1.0"},
+    {required = true, name = "akacross.dialog", var = "dialogM", localFile = "akacross/dialog.lua"},
     -- Cross-script ownership arbitration. autobind does not use it - it claims
     -- nothing now that gearbox/speedo and the map/router have their own mods.
     -- It stays in the manifest purely as the shipping vehicle: `driving` and
@@ -331,7 +381,7 @@ local dependencies = {
     -- Same deal: the shared rebind editor is used by `driving` and `fastmap`,
     -- not by autobind (which has its own, older one in autobind/keybinds.lua).
     -- Listed so the bootstrap ships it; never required to start autobind.
-    {required = false, name = "akacross.keybinds", localFile = "akacross/keybinds.lua"},
+    {required = false, name = "akacross.keybinds", localFile = "akacross/keybinds.lua"}, -- 0.1.1: KEY_ABBREV was keyed on names vkeys never returns, so every sibling drew "Left Ctrl" on a row captioned LCTRL. They cannot repair a stale copy themselves; this pin is the only path to installs that already have one
     -- Likewise the shared Interface tab (UI scale + the mod's own overlay
     -- scale). autobind has its own settings UI and does not use it.
     {required = false, name = "akacross.interface", localFile = "akacross/interface.lua"},
@@ -347,7 +397,7 @@ local dependencies = {
         localFile before any autobind module is required - the fallback was
         covering a case that could not happen.
     ]]
-    {required = true, name = "akacross.ui", localFile = "akacross/ui.lua", version = "0.3.0"},
+    {required = true, name = "akacross.ui", localFile = "akacross/ui.lua"},
     {required = false, name = "autobind.modules", 
         localFiles = {
             "autobind/core.lua",
@@ -357,6 +407,8 @@ local dependencies = {
             "autobind/commands.lua", 
             "autobind/capture.lua", 
             "autobind/chat.lua", 
+            "autobind/skins.lua",
+            "autobind/names.lua",
             "autobind/vest.lua", 
             "autobind/lockers.lua", 
             "autobind/features.lua", 
@@ -574,6 +626,31 @@ local function checkAndDownloadDependencies(callback)
         end
     end
 
+    -- An akacross.deps older than 0.5.0 cannot resolve release manifests, and
+    -- only MISSING files are fetched above. Replace it once per script version:
+    -- the marker stops a branch still serving the old copy from being refetched
+    -- on every launch.
+    do
+        local depsPath = Paths.libraries .. "akacross\\deps.lua"
+        if not fileMissingOrEmpty(depsPath) then
+            local file = io.open(depsPath, "rb")
+            local text = file and file:read("*a") or ""
+            if file then file:close() end
+            if not text:find("function deps.sync", 1, true) then
+                local markerPath = Paths.settings .. ".depsboot"
+                local marker = io.open(markerPath, "rb")
+                local seen = marker and marker:read("*a")
+                if marker then marker:close() end
+                if seen ~= scriptVersion then
+                    createDirectory(Paths.settings)
+                    marker = io.open(markerPath, "wb")
+                    if marker then marker:write(scriptVersion); marker:close() end
+                    table.insert(missingFiles, {url = Urls.libraries .. "akacross/deps.lua", path = depsPath})
+                end
+            end
+        end
+    end
+
     startupStage(("dependency scan: %d file(s) missing or empty"):format(#missingFiles))
     if #missingFiles == 0 then
         callback()
@@ -629,6 +706,9 @@ function main()
                 startup.progress.status = "initializing"
                 startupStage("downloads validated - initializing in place (no reload)")
                 local okInit, initErr = pcall(startup.initCallback)
+                if okInit and startup.repairing then
+                    wait(-1) -- akacross.deps reloads the script once the repair lands
+                end
                 if not okInit or not startup.ready then
                     -- fallback: the old full-reload path, kept as safety net
                     startupStage("in-place init failed" .. (initErr and (": " .. tostring(initErr)) or "") .. " - reloading script as fallback")
@@ -717,6 +797,44 @@ local okScript, resultScript = pcall(checkAndDownloadDependencies, function()
 statusMessages = {success = {}, failed = {}}
 startupStage("dependencies present - initializing")
 
+--[[
+    LIBRARY SYNC, before a single module is required.
+
+    akacross.deps resolves this release's manifest (lib/autobind/manifest.lua)
+    against every other installed mod's and repairs what is missing, stale or
+    incompatible - reading versions from file text, so a stale module that would
+    crash on require() is still caught. It reloads the script when done. A
+    library another installed mod needs older is left alone and logged.
+
+    With no manifest for this exact version (a working copy, or an entry that
+    arrived through a pre-b57 updater) it fetches it first: the branch copy when
+    its version matches - it may carry maintainer edits - else this version's
+    tag.
+]]
+do
+    local okDeps, depsM = pcall(require, 'akacross.deps')
+    if okDeps and type(depsM) == 'table' and depsM.sync then
+        local repairing = depsM.sync{
+            label = shortName:upper(),
+            mod = scriptName,
+            version = scriptVersion,
+            manifestUrls = {
+                Urls.libraries .. scriptName .. "/manifest.lua",
+                ("https://gitlab.com/akacross/%s/-/raw/%s/lib/%s/manifest.lua"):format(scriptName, scriptVersion, scriptName),
+            },
+            reload = function() thisScript():reload() end,
+        }
+        if repairing then
+            startup.repairing = true
+            startup.progress.status = "downloading"
+            startupStage("repairing libraries from the release manifest - reloading when done")
+            return
+        end
+    else
+        startupStage("akacross.deps is missing or older than 0.5.0 - library versions not checked this launch")
+    end
+end
+
 -- (SAMP-API compat - RakLua/SF.lua, or SAMPFUNCS - was loaded at the very
 -- top of the script; the download phase stays SAMP-call-free regardless.)
 
@@ -758,6 +876,8 @@ local keybindsM = require('autobind.keybinds') -- de-globalized: use keybindsM.*
 local commandsM = require('autobind.commands') -- de-globalized: use commandsM.* (registrars, clientCommands table)
 commandsM.init(core)
 local captureM = require('autobind.capture') -- de-globalized: use captureM.* (capture loops, gangzone pool cache, updateFaction)
+local skinsM = require('autobind.skins') -- per-username skin profiles (pure; init runs after loadAllConfigs)
+local namesM = require('autobind.names') -- per-username name profiles, same machinery (akacross.profiles)
 local vestM = require('autobind.vest') -- de-globalized: use vestM.* (resetAccepterAndBodyguard + vest send/accept)
 local lockersM = require('autobind.lockers') -- NOT `lockers`: that's the entry's runtime state table (shadowing hazard)
 lockersM.init(core)
@@ -810,7 +930,6 @@ local chatM = require('autobind.chat') -- owns sampev.onServerMessage (single sl
 chatM.init(core)
 startupStage("autobind modules required")
 
-local staleLibs, satisfiedLibs = {}, {}
 for _, dep in ipairs(dependencies) do
     if dep.required then
         local ok, mod = safeRequire(dep.name)
@@ -843,17 +962,6 @@ for _, dep in ipairs(dependencies) do
                     table.insert(statusMessages.failed, ("%s (%s) | Callback failed: %s"):format(depName, removeScriptPath(mod), callback))
                 end
             end
-
-            if dep.version and dep.localFile then
-                local installedVersion = mod._VERSION or "0.0.0"
-                local cmp = compareVersions(installedVersion, dep.version)
-                print("Version check for " .. depName .. " (" .. installedVersion .. ") " .. versionTypes[cmp])
-                if cmp == -1 then
-                    table.insert(staleLibs, {name = depName, file = dep.localFile, installed = installedVersion, required = dep.version})
-                else
-                    table.insert(satisfiedLibs, dep.localFile)
-                end
-            end
         else
             table.insert(statusMessages.failed, ("%s (%s)"):format(depName, removeScriptPath(mod)))
             -- post-mortem: log WHY the require failed (missing vs empty vs
@@ -879,159 +987,7 @@ if #statusMessages.failed > 0 then
 end
 startupStage("dependency loop done")
 
--- Module pins: autobind's own modules are versioned as a set by the script
--- version, but a pre-b25 updateScript (single-file) leaves them stale when
--- it installs a newer entry. Pinning the modules this entry depends on lets
--- the same staged-redownload machinery below heal such installs. Bump a
--- module's _VERSION and its pin here whenever the entry starts relying on
--- new behavior in it.
-for _, pin in ipairs({
-    -- 0.2.1 pins deliberately step past the 0.2.0 depsync markers left by
-    -- the b25 in-callback-rename bug, so affected installs retry
-    {name = "core",    mod = core,    file = "autobind/core.lua",    required = "0.3.5"},
-    -- pinned for the b30 crash fix: guarantees the safe player-id helpers
-    -- reach installs even if only the entry updated (see CRASH_ANALYSIS.md)
-    {name = "utils",   mod = utils,   file = "autobind/utils.lua",   required = "0.2.1"},
-    -- b47 cursor refactor. style 0.2.1 DROPPED the exported needCursor(); an
-    -- install left on 0.2.0 keeps a predicate that ignores the game-state
-    -- guards, and any caller of it would be reading a stale answer. commands
-    -- 0.3.4 carries `/ab cursor`, the only way to see which guard is
-    -- suppressing the pointer - it has to reach installs or the diagnostic
-    -- advice in the changelog points at a command they do not have.
-    -- 0.3.0 finishes what the 0.2.2 pin started. That one shipped the
-    -- re-exports while the duplicate implementations sat behind them as a
-    -- fallback; this one deletes the duplicates outright - the theme (now
-    -- akacross.style, which takes autobind's accent as an argument), the pivot
-    -- list, the colour editor, and the dead setupWindowDraggingAndSize. An
-    -- install must not keep a 0.2.x style.lua that still applies a theme of its
-    -- own next to a 0.3.0 akacross.style.
-    {name = "ui.style", mod = styleM,   file = "autobind/ui/style.lua", required = "0.3.1"},
-    -- commands 0.4.1 was pinned for /manual + /speedo, both of which moved to
-    -- the `driving` mod. The pin stays: it is still the floor this entry needs.
-    {name = "commands", mod = commandsM, file = "autobind/commands.lua", required = "0.4.1"},
-    -- hud 0.3.0 moved the fonts onto akacross.render (refcounted, so the
-    -- settings menu stops leaking a D3D font per keystroke) and took over the
-    -- drag state that `elementDragged` used to hold in this entry. The entry
-    -- calls hudM.init, which 0.2.1 does not have, and no longer declares
-    -- elementDragged, which 0.2.1 indexes - an install left on the old module
-    -- raises on every frame the elements editor is open (safeCall catches it,
-    -- so it is a dead drag and a full error log rather than a crash).
-    -- 0.3.1 added setupClaims/refreshClaims, which the entry calls: the
-    -- FactionBadge element claims `badge.render` so it stops drawing a third
-    -- badge over hud's and badge.lua's. An install left on 0.3.0 has neither
-    -- function - the call above is guarded so it degrades to "does not
-    -- arbitrate" rather than failing, and this pin is what repairs it.
-    {name = "hud",      mod = hudM,      file = "autobind/hud.lua",      required = "0.3.1"},
-}) do
-    local installedVersion = (pin.mod and pin.mod._VERSION) or "0.0.0"
-    if compareVersions(installedVersion, pin.required) == -1 then
-        table.insert(staleLibs, {name = pin.name, file = pin.file, installed = installedVersion, required = pin.required})
-    else
-        table.insert(satisfiedLibs, pin.file)
-    end
-end
-
--- Version-pin enforcement (the depends contract): a required lib older than
--- its pin in `dependencies` is redownloaded - staged to .new, validated,
--- installed - and the script reloads ONCE to pick it up. depsync.json
--- records the required version last attempted per file, so a repo that
--- still serves the old lib cannot cause a download/reload loop; the record
--- clears itself once the pin is satisfied.
-do
-    local depsyncFile = Paths.settings .. "depsync.json"
-    local function readDepsync()
-        local file = io.open(depsyncFile, "r")
-        if not file then return {} end
-        local content = file:read("*a")
-        file:close()
-        if not content or content:find("^%s*$") then return {} end
-        local okDecode, data = pcall(decodeJson, content)
-        return (okDecode and type(data) == "table") and data or {}
-    end
-    local function writeDepsync(data)
-        local file = io.open(depsyncFile, "w")
-        if not file then return end
-        file:write(encodeJson(data))
-        file:close()
-    end
-
-    local depsync = readDepsync()
-    local dirty = false
-    for _, libFile in ipairs(satisfiedLibs) do
-        if depsync[libFile] ~= nil then
-            depsync[libFile] = nil
-            dirty = true
-        end
-    end
-
-    local toFetch = {}
-    for _, lib in ipairs(staleLibs) do
-        if depsync[lib.file] == lib.required then
-            print(("Lib %s is still %s (need %s) after a previous redownload - the repo may not carry it yet, skipping."):format(lib.name, lib.installed, lib.required))
-        else
-            table.insert(toFetch, lib)
-        end
-    end
-
-    if #toFetch == 0 then
-        if dirty then writeDepsync(depsync) end
-    else
-        local pending = #toFetch
-        local results = {}
-        local function onOneDone()
-            pending = pending - 1
-            if pending > 0 then return end
-            -- install OUTSIDE the download callbacks: when status 6 fires
-            -- the downloader can still hold the .new handle, which makes
-            -- os.rename fail under Wine/Windows (bit fastmap.lua on
-            -- 2026-07-16 - the bigger file lost the race, core.lua won it)
-            safeThread("thread:entry:depsync", function()
-                wait(500)
-                local installedCount = 0
-                for _, res in ipairs(results) do
-                    if res.valid then
-                        local okInstall, installErr = installStagedFile(res.staging, res.target)
-                        if okInstall then
-                            installedCount = installedCount + 1
-                            -- marker guards the served-version-still-old loop;
-                            -- cleared next launch once the pin is satisfied
-                            depsync[res.lib.file] = res.lib.required
-                        else
-                            -- deliberately NO marker: an install failure
-                            -- should retry next launch, not get stuck
-                            print(("Could not install the %s update (%s) - will retry next launch."):format(res.lib.name, tostring(installErr)))
-                        end
-                    else
-                        os.remove(res.staging)
-                        depsync[res.lib.file] = res.lib.required -- repo serves garbage; skip until the pin moves
-                        print(("Downloaded %s update failed validation (%s) - keeping the current version."):format(res.lib.name, res.why))
-                    end
-                end
-                writeDepsync(depsync)
-                if installedCount > 0 then
-                    print(("Updated %d outdated librar%s - reloading to apply."):format(installedCount, installedCount == 1 and "y" or "ies"))
-                    wait(500)
-                    thisScript():reload()
-                end
-            end)
-        end
-
-        for _, lib in ipairs(toFetch) do
-            local target = Paths.libraries .. lib.file:gsub("/", "\\")
-            local staging = target .. ".new"
-            os.remove(staging) -- clear a leftover from an earlier failed attempt
-            print(("Lib %s is outdated (%s < %s), downloading update..."):format(lib.name, lib.installed, lib.required))
-            downloadUrlToFile(Urls.libraries .. lib.file, staging, function(id, status)
-                if status ~= 6 then return end
-                local okFile, why = validateDownloadedFile(staging)
-                table.insert(results, {lib = lib, staging = staging, target = target, valid = okFile, why = why})
-                onOneDone()
-            end)
-        end
-    end
-end
-
-startupStage("version pins checked")
+startupStage("library versions are resolved by akacross.deps (see the top of the init callback)")
 
 script_dependencies(table.unpack(statusMessages.success))
 
@@ -1193,6 +1149,22 @@ AutoVest = {
     names = {["Cross_Lynch"] = true, ["Allen_Lynch"] = true},
     skinsUrl = new.char[256](Urls.skins),
     namesUrl = new.char[256](Urls.names)
+}
+
+-- Per-username skin profiles, owned by autobind.skins. AutoVest.skins /
+-- skinsUrl / autoFetchSkins above are kept only so the first user seeded can
+-- inherit them (see ensureUser in lib/autobind/skins.lua).
+SkinProfiles = {
+    migrated = false,
+    lastUser = "",
+    users = {}
+}
+-- Same shape, owned by autobind.names; AutoVest.names/namesUrl/autoFetchNames
+-- stay declared only for its one-time migration.
+NameProfiles = {
+    migrated = false,
+    lastUser = "",
+    users = {}
 }
 
 Elements = {
@@ -1397,6 +1369,31 @@ DefaultKeybinds = deepCopyCdata(Keybinds)
 
 -- Clear and Load Configs
 core.loadAllConfigs()
+
+-- Migrate installs that still have the former static GitLab endpoint saved in
+-- autovest.json. Keep user-edited URLs intact; only replace the old default.
+if _str(AutoVest.skinsUrl) == branchPrefix .. "skins.json" then
+    copy(AutoVest.skinsUrl, autoVestSkinsUrl, #autoVestSkinsUrl + 1)
+end
+
+skinsM.init({
+    store = SkinProfiles,
+    fetchJson = core.fetchJsonDataDirectlyFromURL,
+    save = function() core.configs():save('skinprofiles') end,
+    legacy = function()
+        return {url = _str(AutoVest.skinsUrl), skins = AutoVest.skins, autoFetch = AutoVest.autoFetchSkins[0]}
+    end
+})
+
+namesM.setDefaultUrl(Urls.names)
+namesM.init({
+    store = NameProfiles,
+    fetchJson = core.fetchJsonDataDirectlyFromURL,
+    save = function() core.configs():save('nameprofiles') end,
+    legacy = function()
+        return {url = _str(AutoVest.namesUrl), names = AutoVest.names, autoFetch = AutoVest.autoFetchNames[0]}
+    end
+})
 
 -- UI scaling (Phase 3): own all scaling ourselves. Disable mimgui's built-in
 -- DPI font/style scaling so it can't double-apply on top of scaleM (guarded for
@@ -1804,6 +1801,11 @@ updateStatusIcons = {
     end,
     checking = function(showIcon)
         return (showIcon and getImGuiFontIcon("SYNC") .. ' ' or '') .. 'Checking'
+    end,
+    -- installed build is NEWER than the channel's release: a development copy,
+    -- or a beta build with Beta switched off. Not an update state at all.
+    ahead = function(showIcon)
+        return (showIcon and getImGuiFontIcon("ARROW_UP") .. ' ' or '') .. 'Ahead of release'
     end
 }
 
@@ -1813,7 +1815,8 @@ updateTypeStyles = {
     outdated = "warn",
     failed = "error",
     beta_version = "info",
-    checking = "info"
+    checking = "info",
+    ahead = "info"
 }
 
 -- memoized: window title() closures call this every frame with static text
@@ -1837,12 +1840,12 @@ menuDefaultOverlayFlags = imgui.WindowFlags.NoMove + imgui.WindowFlags.NoDecorat
 menuDefaultConditions = function() return checkChatDialogScoreboardConsolePause(false, false, true, false, true) and sampGetChatDisplayMode() > 0 and not isKeyDown(VK_F10) end
 menu = {
     Confirm = {
-        flags = menuDefaultFlags,
+        flags = menuDefaultFlags + imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse,
         title = function() return titleBar("Update Script") end,
         window = new.bool(false),
         conditions = menuDefaultConditions,
         pos = Windows.positions.Confirm,
-        size = imgui.ImVec2(282, 170),
+        size = imgui.ImVec2(580, 500),
         pivot = imgui.ImVec2(0.5, 0.5),
         update = new.bool(false),
         dragging = new.bool(true),
@@ -1873,12 +1876,12 @@ menu = {
         allowCursor = new.bool(true)
 	},
 	Names = {
-        flags = menuDefaultFlags,
+        flags = menuDefaultFlags + imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse,
         title = function() return titleBar("Names") end,
 		window = new.bool(false),
         conditions = menuDefaultConditions,
         pos = Windows.positions.Names,
-        size = imgui.ImVec2(495, 218),
+        size = imgui.ImVec2(640, 440),
         pivot = imgui.ImVec2(0.5, 0.5),
         dragging = new.bool(true),
         titlebarHeight = new.int(30),
@@ -1887,15 +1890,14 @@ menu = {
         allowCursor = new.bool(true)
 	},
 	Skins = {
-        flags = menuDefaultFlags,
+        flags = menuDefaultFlags + imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse,
         title = function() return titleBar("Skins") end,
 		window = new.bool(false),
         conditions = menuDefaultConditions,
         pos = Windows.positions.Skins,
-        size = imgui.ImVec2(495, 439),
+        size = imgui.ImVec2(640, 520),
         pivot = imgui.ImVec2(0.5, 0.5),
 		selected = -1,
-        editingSkins = new.bool(false),
         dragging = new.bool(true),
         titlebarHeight = new.int(30),
         borderSize = new.float(1),
@@ -2804,6 +2806,7 @@ imguiTextures = {
 -- four PNG decodes can never stack into a single frame. Per-texture
 -- read/create timings are printed (Phase 0 data for the DDS decision).
 local textureLoader = {
+    fetching = {},  -- textures whose asset download is in flight
     queue = {},     -- name -> true: wanted, waiting on flag/file
     reading = {},   -- name -> true: byte-read lane in flight
     pending = {},   -- name -> {bytes, readMs}: ready to create
@@ -2885,7 +2888,25 @@ function pumpTextureLoader()
         if imguiTextures[name] ~= nil or loader.failed[name] then
             loader.queue[name] = nil
         elseif not loader.reading[name] and not loader.pending[name]
-            and safeToCreateTextures[name][0] then
+            and not safeToCreateTextures[name][0] then
+            --[[
+                The file is not on disk. With a release manifest that is a
+                LAZY asset (the 19 MB skin atlas, which only the Skins window
+                needs) - fetch that one entry now rather than at startup. One
+                request at a time per texture; without a manifest this does
+                nothing and the old startup download is what supplies it.
+            ]]
+            local assetPath = textureAssets[name]
+            if assetPath and not loader.fetching[name] and core.syncAssets then
+                if core.syncAssets(assetPath, function()
+                        loader.fetching[name] = nil
+                        core.checkImageFiles()
+                    end) then
+                    loader.fetching[name] = true
+                    print(("[assets] %s: fetching %s"):format(name, assetPath))
+                end
+            end
+        elseif not loader.reading[name] and not loader.pending[name] then
             -- prefer the DXT-compressed variant: ~zero decode vs seconds
             local ddsPath = Files[name .. "Dds"]
             local path = (ddsPath and doesFileExist(ddsPath)) and ddsPath
@@ -2929,6 +2950,12 @@ function pumpTextureLoader()
         print(string.format("[assets] %s: texture creation failed after %.0f ms", name, createMs))
     end
 end
+
+--- Which manifest asset supplies which texture, for the lazy fetch above.
+--- Keyed by the texture name the loader uses; the paths match ASSETS.
+textureAssets = {
+    skins = 'autobind/sa_skins.dds',
+}
 
 -- Request a texture. Idempotent and cheap: renderers may call it every
 -- frame (skins/names menus and the HD map request on demand).
@@ -3037,40 +3064,19 @@ cursorMenuPos = scaleM.v2(8, 38)
 -- menu.Confirm.size is already scaled (window-size pass above); scale the
 -- chrome offsets subtracted from it too, so the child fills it proportionally.
 confirmChildSize = imgui.ImVec2(menu.Confirm.size.x - scaleM.f(10), menu.Confirm.size.y - scaleM.f(38))
-confirmGitLinkPos = scaleM.v2(195, 0)
-confirmGitLinkSize = scaleM.v2(65, 25)
-confirmLinkCopyPos = scaleM.v2(250, 3)
-confirmBetaPos = scaleM.v2(145, 0)
-confirmBetaSize = scaleM.v2(45, 25)
-confirmCopyBtnSize = scaleM.v2(18, 18)
-confirmChangesBtnSize = scaleM.v2(75, 30)
+confirmGitLinkSize = scaleM.v2(0, 25) -- width measured per frame (label + copy icon)
+confirmBetaSize = scaleM.v2(55, 25)
+confirmCopyBtnSize = scaleM.v2(19, 19)
+confirmChangesBtnSize = scaleM.v2(80, 25)
 confirmBtnSize = imgui.ImVec2(menu.Confirm.size.x / 3 - scaleM.f(6), scaleM.f(30))
 
 
 -- Phase 2 inline sweep: pixel sizes/spacings scale; column/row counts, char
 -- buffers and icon strings do not. Child sizes derive from the already-scaled
 -- window sizes, with their chrome offsets scaled to match.
-skinColumns = new.int(8)
 skinImageSize = scaleM.v2(50, 80)
-skinBlankSize = scaleM.v2(58, 86)
 skinSpacing = new.float(scaleM.f(10.0))
-skinScrollSize = new.float(scaleM.f(8.0))
-skinSelectedText = new.char[256]()
-skinLinkIcon = getImGuiFontIcon("LINK")
-skinChildSize = imgui.ImVec2(menu.Skins.size.x - scaleM.f(8), menu.Skins.size.y - scaleM.f(8))
-skinUrlWidth = new.float(menu.Skins.size.x / 1.5)
-skinSelectedWidth = new.float(menu.Skins.size.x - scaleM.f(43))
-skinReturnIcon = getImGuiFontIcon("ARROW_LEFT")
-skinReturnButtonSize = scaleM.v2(20, 20)
 
-NameBuffer = new.char[128]("Name")
-NameItemSpacing = scaleM.v2(4, 4)
-NameLinkIcon = getImGuiFontIcon("LINK")
-NameAddButtonSize = scaleM.v2(154, 18)
-NameChildSize = imgui.ImVec2(menu.Names.size.x - scaleM.f(12), menu.Names.size.y - scaleM.f(8))
-NameUrlWidth = new.float(menu.Names.size.x / 1.5)
-NameInputWidth = new.float(scaleM.f(140.0))
-NameRowCount = new.int(3)
 
 lockerWinPadding = scaleM.v2(8, 4)
 lockerAddBtnSize = scaleM.v2(82, 20)
@@ -3084,8 +3090,6 @@ keyEditorPadding = scaleM.v2(8, 6)
 keyEditorComboWidth = new.float(scaleM.f(50.0))
 keyEditorAddBtnSize = scaleM.v2(35, 0)
 keyEditorRemoveBtnSize = scaleM.v2(14, 18.5)
-
-
 
 -- ATM
 -- NEW - renderATM built this ImVec2 inline on every frame. Every other window
@@ -3313,35 +3317,21 @@ topMenuButtons = {
 -- separately-registered windowRegistry:buildSizes() (registered earlier, and
 -- scaleM fires callbacks in registration order, so it runs first); this runs
 -- after, so the child sizes derived from those window sizes are correct. State cdata
--- (NameBuffer, ...) is deliberately NOT touched here.
+-- that the user edits is deliberately NOT touched here.
 -- IMPORTANT: this mirrors the inline definitions above - keep the two in sync.
 function rebuildScaledConstants()
     -- main menu / Settings pages / Confirm window
     button_size_small2 = scaleM.v2(15, 15)
     cursorMenuPos = scaleM.v2(8, 38)
     confirmChildSize = imgui.ImVec2(menu.Confirm.size.x - scaleM.f(10), menu.Confirm.size.y - scaleM.f(38))
-    confirmGitLinkPos = scaleM.v2(195, 0)
-    confirmGitLinkSize = scaleM.v2(65, 25)
-    confirmLinkCopyPos = scaleM.v2(250, 3)
-    confirmBetaPos = scaleM.v2(145, 0)
-    confirmBetaSize = scaleM.v2(45, 25)
-    confirmCopyBtnSize = scaleM.v2(18, 18)
-    confirmChangesBtnSize = scaleM.v2(75, 30)
+    confirmGitLinkSize = scaleM.v2(0, 25) -- width measured per frame (label + copy icon)
+    confirmBetaSize = scaleM.v2(55, 25)
+    confirmCopyBtnSize = scaleM.v2(19, 19)
+    confirmChangesBtnSize = scaleM.v2(80, 25)
     confirmBtnSize = imgui.ImVec2(menu.Confirm.size.x / 3 - scaleM.f(6), scaleM.f(30))
     -- Skins / Names / Lockers / Keybinds inner panels
     skinImageSize = scaleM.v2(50, 80)
-    skinBlankSize = scaleM.v2(58, 86)
     skinSpacing = new.float(scaleM.f(10.0))
-    skinScrollSize = new.float(scaleM.f(8.0))
-    skinChildSize = imgui.ImVec2(menu.Skins.size.x - scaleM.f(8), menu.Skins.size.y - scaleM.f(8))
-    skinUrlWidth = new.float(menu.Skins.size.x / 1.5)
-    skinSelectedWidth = new.float(menu.Skins.size.x - scaleM.f(43))
-    skinReturnButtonSize = scaleM.v2(20, 20)
-    NameItemSpacing = scaleM.v2(4, 4)
-    NameAddButtonSize = scaleM.v2(154, 18)
-    NameChildSize = imgui.ImVec2(menu.Names.size.x - scaleM.f(12), menu.Names.size.y - scaleM.f(8))
-    NameUrlWidth = new.float(menu.Names.size.x / 1.5)
-    NameInputWidth = new.float(scaleM.f(140.0))
     lockerWinPadding = scaleM.v2(8, 4)
     lockerAddBtnSize = scaleM.v2(82, 20)
     keybindSize = scaleM.v2(85, 60)

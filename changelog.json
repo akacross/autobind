@@ -1,6 +1,48 @@
 {
     "entries": [
         {
+            "version": "1.8.32b58",
+            "date": "09/17/26",
+            "changes": [
+                "The update window shows exactly what an update will download: every file, its version change, and anything that would clash with another script you have installed. Update only unlocks once a release has actually been found, and a new Reinstall button downloads your current release again if something is broken.",
+                "The update button can no longer be pressed when the update check failed. It used to show today's date as if a release had just been published.",
+                "Removed the \"Handed to other scripts\" line from the settings window: those features are separate scripts now and are no longer part of autobind.",
+                "autobind now notices when what you are running is newer than the release, which happens on a development build or if you switch beta updates off by accident. It says so instead of claiming you are up to date, offers to turn beta back on, and the update button becomes a downgrade you have to tick a box to allow.",
+                "Every file an update downloads is now checked against a fingerprint from the release, so a half-downloaded or wrong file can never be installed. If you have edited one of the script's files yourself, an update leaves it alone and tells you - only Reinstall puts the published copy back.",
+                "Game assets like the skin atlas now update too. They used to download only if they were missing, so a corrected atlas never reached anyone who already had the old one. The 20 MB skin atlas still downloads only when you first open the Skins window.",
+                "The Skins window no longer hitches when it opens: the skin atlas was the one texture never padded to a power-of-two size, so the game was rescaling 20 MB every time it loaded.",
+                "hud's 46 weapon icons are now one compressed atlas (and compressed singles for the default renderer), so the HUD stops decoding 46 PNGs on its first draw, and fastmap's maps update properly when they are republished."
+            ]
+        },
+        {
+            "version": "1.8.32b57",
+            "date": "09/17/26",
+            "changes": [
+                "Skin lists are now profiles, and every username you play has its own. Switch characters and autobind switches to that name's skins on its own, no reload needed.",
+                "New names start with five profiles, Set 1 to Set 5, one for each of the five lists on the akacross.com skin editor. Each has its own URL, so you can swap any of them for your own share link and keep the rest.",
+                "A profile is either URL (fetched from a link, with optional auto-fetch) or Manual. Manual profiles can finally be edited in game: type IDs like 0, 7, 280-288, or open All skins and click the ones you want. The old Edit Skins grid could not select anything.",
+                "Add, rename and delete profiles, look at another name's profiles, or copy one name's profiles onto another from the new Skins window.",
+                "Your existing skin list and URL move into Set 1 of the first name that loads, so nothing you set up is lost.",
+                "The Names window works the same way now: its own profiles per username, URL or Manual lists, and copy between names. Add a name, remove one with its x, paste a list, or open Online to click players who are on the server right now. The Use Names switch is right there in the window.",
+                "Your existing name list moves into My names, and a link you had set moves into Shared list.",
+                "In Faction mode the Skins window now explains that those are the built-in skins of the factions you guard, and that they only count when Use Skins is on.",
+                "Scrollbars are wider in every autobind window, so they are easier to grab.",
+                "Updates are safer across all of akacross's scripts. Each release now lists exactly which library versions it needs, so autobind, hud, driving, fastmap, wanted and vstorage repair old or missing libraries on startup, and an update only brings the libraries it needs. If an update would break another script you have installed, it is stopped and tells you which one."
+            ]
+        },
+        {
+            "version": "1.8.32b56",
+            "date": "09/16/26",
+            "changes": [
+                "The default AutoVest skin list now comes from the akacross.com skin editor instead of a file on GitLab. If you still had the old default link it is switched over for you; a link you set yourself is left alone.",
+                "Fetching a skin list now replaces your list instead of only adding to it, so a skin removed from the source actually goes away. A broken or failed fetch keeps the list you had.",
+                "Fixed a crash risk in the Skins window with very large lists (all 312 skins).",
+                "Removed stray scrollbars from the update, names and skins windows after the menu theme change.",
+                "The faction badge draws whenever it is turned on again while its conflict check with the hud and badge scripts is reworked.",
+                "Fixed three shared libraries that could stay out of date on existing installs, including the one the other scripts use for keybind labels."
+            ]
+        },
+        {
             "version": "1.8.32b55",
             "date": "09/03/26",
             "changes": [
@@ -30,6 +72,58 @@
                 "HUD element text is re-derived four times a second instead of sixty. Every value on screen is a whole-second countdown, a name, an id or a count, so nothing visibly changes - there is just far less work per frame.",
                 "Menu labels and tooltips no longer restyle themselves when you cycle the SA-MP chat with F7. The black outline behind coloured text was gated on the chat display mode, which had no bearing on text drawn inside autobind's own windows.",
                 "UI scaling is shared code now, so autobind, fastmap, driving, wanted and vstorage all scale through one implementation and behave identically on the same screen."
+            ]
+        },
+        {
+            "version": "1.8.32b52",
+            "date": "07/31/26",
+            "changes": [
+                "Actually fixed the car bucking on the rev limiter in manual mode. The previous attempt fixed it in the wrong place - the game re-triggered it faster than the script could undo it, so the fix now goes into the game code itself and holds for the whole frame.",
+                "Fixed the engine inventing gear-change sounds over and over while you sit on the limiter. The game's audio runs its own gearbox that kept trying to shift into the gear you were already holding.",
+                "A gear change still kicks the body once, when you actually shift. New Quiet Limiter toggle next to Shift Kick in the Driving tab if you want either behaviour back."
+            ]
+        },
+        {
+            "version": "1.8.32b51",
+            "date": "07/31/26",
+            "changes": [
+                "Fixed the car bucking and making gear-change sounds over and over while you hold a gear on the rev limiter in manual mode. The gearbox was holding fine - the game's ENGINE SOUND system runs its own separate gearbox, and the body-jolt it triggers was firing on a loop.",
+                "A gear change now kicks the body once, when you actually shift, and never otherwise. New Shift Kick toggle in the Driving tab if you would rather have no kick at all."
+            ]
+        },
+        {
+            "version": "1.8.32b50",
+            "date": "07/31/26",
+            "changes": [
+                "Fixed the rev needle sitting at idle for the whole lower half of every gear, then jumping. It now sweeps properly - short-shifting reads low revs, winding a gear out reads the limiter.",
+                "Fixed the shift lights going full red while sitting still and revving in neutral. They only light when you are actually in gear now.",
+                "Fixed the rev arc being clipped by the corners of the speedometer panel.",
+                "The speedometer is much easier to read over bright roads: darker dial face, a shadow behind the speed digits, and a less see-through background.",
+                "New upshift cue: the gear block brightens and an arrow flashes above it when it is time to take the next gear, so you do not need the chat messages.",
+                "Bigger gear number, and the MANUAL tag moved out of the way of the needle.",
+                "New over-rev protection: the box refuses a downshift that would blow the engine past the limiter. Shifting up out of neutral now picks the gear that matches your speed instead of slamming first."
+            ]
+        },
+        {
+            "version": "1.8.32b49",
+            "date": "07/31/26",
+            "changes": [
+                "New manual gearbox: take the car off automatic and shift it yourself. Gear Up and Gear Down walk R - N - 1 - 2 up to top gear, and Clutch is a hold that lets the engine rev free. Toggle it with /manual or the Manual Box bind.",
+                "Hold a low gear too long and you bounce off the rev limiter instead of pulling; pick too high a gear and it bogs - the same way a real box behaves.",
+                "Engine sound follows the gear you are actually holding, so it revs and drops with your shifts.",
+                "With Realistic Reverse on, the brake key no longer backs you out of a parking space - you have to select R first.",
+                "Bikes and quads shift too (optional). Helicopters, planes and boats stay automatic.",
+                "New Need for Speed style speedometer: rev arc with a redline, numbered scale, needle, big digital speed, gear block and shift lights that strobe on the limiter. Toggle it with /speedo or the Speedometer bind.",
+                "The speedometer works whether or not you use the manual gearbox, and you can drag it anywhere, resize it, switch it to MPH and recolour it.",
+                "New Driving tab under Settings holds every gearbox and speedometer option.",
+                "Five new rebindable keys in the Keybinds tab: Gear Up, Gear Down, Clutch, Manual Box and Speedometer."
+            ]
+        },
+        {
+            "version": "1.8.32b48",
+            "date": "07/30/26",
+            "changes": [
+                "Fixed the 'last updated' time in the update window being wrong outside the author's timezone (it could be hours off, or read as a negative number of seconds)."
             ]
         },
         {

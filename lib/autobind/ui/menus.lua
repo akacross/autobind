@@ -10,7 +10,7 @@
     autobind.lua.
 ]]
 
-local M = { _VERSION = '0.3.5' }
+local M = { _VERSION = '0.3.10' }
 
 -- render-path locals: every renderer in this file runs per frame while its
 -- window is open; resolving imgui/imgui_funcs as globals on each of the
@@ -91,15 +91,61 @@ function M.init(core)
     getBranchFile = core.getBranchFile
 end
 
--- names added via the "Add Name" button but not yet renamed; co-moved from
--- the entry (renderNames is the only consumer)
-local NewNames = {}
 
+--[[
+    The skin atlas, and why its size is 4096x4096 when the artwork is
+    4012x3928.
+
+    A mipmapped D3D9 texture with a non-power-of-two dimension is decompressed
+    AND RESCALED when it is created - that rescale, not the DXT decode, is the
+    cost, and it is what made opening the Skins window hitch. The maps and the
+    fastmap icon strip were padded to POT for exactly this reason (the strip
+    measured 73 ms at 4096x68 against ~4 ms once padded); the skin atlas was
+    the one left behind.
+
+    The pixels are unchanged and still start at the top-left - the padded
+    region is transparent - so every cell keeps its position and only these
+    denominators move, because the UVs are x/W and y/H.
+]]
 local SKINS_ATLAS = {
-    atlas_sizes = { { 4010, 3928 } },
+    atlas_sizes = { { 4096, 4096 } },
     cell_size = { 165, 300 },
     padding = 2,
 }
+
+-- Reuse the FFI vectors across skin cells to reduce temporary allocations.
+local skinImageSizeVec = imgui.ImVec2(0, 0)
+local skinUv0 = imgui.ImVec2(0, 0)
+local skinUv1 = imgui.ImVec2(1, 1)
+
+-- tint nil draws the skin at full colour.
+local function drawSkinImage(id, tint)
+    if imguiTextures.skins == nil then return end
+    local u0, v0, u1, v1 = getTextureRect(SKINS_ATLAS, tonumber(id))
+    if not (u0 and v0 and u1 and v1) then return end
+    skinImageSizeVec.x, skinImageSizeVec.y = skinImageSize.x, skinImageSize.y
+    skinUv0.x, skinUv0.y = u0, v0
+    skinUv1.x, skinUv1.y = u1, v1
+    imgui.Image(imguiTextures.skins, skinImageSizeVec, skinUv0, skinUv1, tint)
+end
+
+local function skinGridColumns()
+    -- Reserve the scrollbar gutter even before it appears, so the column
+    -- count stays stable when a long list first opens.
+    local width = imgui.GetContentRegionAvail().x - imgui.GetStyle().ScrollbarSize
+    return math.max(1, math.floor((width + scaleM.f(6)) /
+        (skinImageSize.x + scaleM.f(6))))
+end
+
+local function placeSkinCell(x, y)
+    imgui.SetCursorPosX(x)
+    imgui.SetCursorPosY(y)
+    -- Clipped images still need layout space or the child cannot scroll to
+    -- its last row. Reset the cursor to draw over the reserved rectangle.
+    imgui.Dummy(skinImageSize)
+    imgui.SetCursorPosX(x)
+    imgui.SetCursorPosY(y)
+end
 
 local applyUIScale = false
 local function renderAutoBind()
@@ -467,37 +513,21 @@ end
 -- ---------------------------------------------------------------------------
 --[[
     What the window is configuring, live, at the top of it - the pattern autofps
-    settled on and akacross.style.card now carries for every mod in this set.
+    settled on and akacross.style.card now carries for every mod in this set:
+    the roleplay mode and the server.
 
-    The fact it exists to surface HERE is different from the other mods', and
-    it is the one this script has no other way to tell you: which of its
-    features have been handed to a script split out of it.
-
-    Since the extraction (docs/SPLIT_RP.md) a user can be running autobind next
-    to driving, wanted, vstorage or fastmap, and akacross.claims makes autobind
-    stand down for whatever they own. That is the intended behaviour and it is
-    completely invisible - the tab still draws, the checkbox still ticks, and
-    the feature is simply being run by something else. Before this there was
-    nothing anywhere in the UI that said so.
+    It used to carry a status line naming the features "handed to other
+    scripts" (manual gearbox, speedometer, wanted list, fast map, vehicle
+    storage) through akacross.claims. Those were DELETED from autobind in the
+    split, not left to stand down, so the line only ever listed things autobind
+    no longer has. Gone with it; the card is one line tall.
 
     Every string is cached on the value that decides it: the card's callbacks
-    run once per frame, and claims.owner() reads a registry file (it caches,
-    but the string building would not).
+    run once per frame.
 ]]
-local FEATURE_CLAIMS = {
-    {claim = 'gearbox.control', label = 'manual gearbox'},
-    {claim = 'speedo.render',   label = 'speedometer'},
-    {claim = 'wanted.refresh',  label = 'wanted list'},
-    {claim = 'map.render',      label = 'fast map'},
-    {claim = 'vstorage.window', label = 'vehicle storage'},
-}
-
-local CARD_POLL = 2.0   -- seconds; the registry only changes when a script loads
-
 local cardCache = {
     modeFor = nil, mode = 'AUTOBIND',
     serverFor = nil, server = '',
-    statusStamp = -math.huge, statusKey = nil, status = '',
 }
 
 local function cardTitle()
@@ -519,39 +549,6 @@ local function cardRight()
     return cardCache.server
 end
 
---- Which features another script is running. Polled rather than read per
---- frame: the answer only changes when a script is loaded or unloaded, and
---- five registry lookups a frame for that is five too many.
-local function cardStatus()
-    local now = os.clock()
-    if (now - cardCache.statusStamp) >= CARD_POLL then
-        cardCache.statusStamp = now
-
-        local claimsOk, claimsM = pcall(require, 'akacross.claims')
-        local taken = {}
-        if claimsOk and type(claimsM) == 'table' and claimsM.owner then
-            for _, feature in ipairs(FEATURE_CLAIMS) do
-                local okOwner, owner = pcall(claimsM.owner, feature.claim)
-                if okOwner and owner and owner ~= 'autobind' then
-                    taken[#taken + 1] = feature.label
-                end
-            end
-        end
-
-        local key = table.concat(taken, ',')
-        if cardCache.statusKey ~= key then
-            cardCache.statusKey = key
-            if #taken == 0 then
-                cardCache.status = 'Running every feature itself'
-            else
-                cardCache.status = ('Handed to other scripts: %s')
-                    :format(table.concat(taken, ', '))
-            end
-        end
-    end
-    return cardCache.status
-end
-
 --[[
     No onClick. The other mods' cards toggle the one thing the window is about;
     this window is about thirty things and the mode is not a switch - cycling
@@ -561,7 +558,7 @@ end
 local CARD = {
     title = cardTitle,
     right = cardRight,
-    status = cardStatus,
+    height = 34,
     tooltip = 'The roleplay mode this script is running in. Change it on the Autobind page.',
 }
 
@@ -823,415 +820,1156 @@ function M.requestPage(id)
     pendingPage = id
 end
 
-local function renderConfirm()
-    if menu.Confirm.update[0] then
-        -- fetched per frame: core REASSIGNS these on every update check, so
-        -- a load-time binding would go stale
-        local currentContent = coreM.getCurrentContent()
-        local updateStatus = coreM.getUpdateStatus()
-        imgui.SetCursorPos(cursorMenuPos)
-        if imgui.BeginChild("##confirm", confirmChildSize, false) then
-            imgui.PushFont(fontData.medium.ptr)
-            imgui_funcs.TextColoredRGB(string.format('{%06x}Installed: {%06x}%s', 
-                clr_GREY,
-                clr_WHITE,
-                scriptVersion
-            ))
-            imgui_funcs.TextColoredRGB(string.format('{%06x}Latest: {%06x}%s', 
-                clr_GREY, 
-                clr_WHITE,
-                currentContent.version
-            ))
-            imgui_funcs.TextColoredRGB(string.format('{%06x}Last: {%06x}%s',
-                clr_GREY,
-                clr_WHITE,
-                currentContent.lastversion
-            ))
-            imgui_funcs.TextColoredRGB(string.format('{%06x}Channel: {%06x}%s{%06x}%s',
-                clr_GREY,
-                clr_WHITE,
-                getBranchFile(),
-                clr_GREY,
-                Settings.fetchBeta[0] and " (beta updates enabled)" or ""
-            ))
-            imgui_funcs.TextColoredRGB(string.format('{%06x}Updated by: {%06x}%s', 
-                clr_GREY, 
-                clr_WHITE,
-                currentContent.updatedBy
-            ))
-            imgui.SameLine()
-            imgui_funcs.TextColoredRGB(string.format('{%06x}Date: {%06x}%s', 
-                clr_GREY, 
-                clr_WHITE,
-                currentContent.date
-            ))
-            imgui.SameLine()
-            -- Prefer update.json's `timestamp` (UTC epoch, written at deploy).
-            -- The date/time strings are the author's LOCAL wall clock with no
-            -- zone, and os.time(table) reads a table as the CLIENT's local
-            -- time - so the fallback is wrong by the offset between the two
-            -- (6h for Europe, 12h for Asia against an EDT push, and negative
-            -- for anyone ahead of the author). Kept only for update.json files
-            -- published before the timestamp field existed.
-            local published = tonumber(currentContent.timestamp)
-            if not published then
-                local parsedDate = parseDateString(currentContent.date .. " " .. currentContent.time)
-                published = parsedDate and os.time(parsedDate) or nil
-            end
-            if published then
-                imgui_funcs.TextColoredRGB(string.format("(%s)", timeAgoString(published)))
+local confirmCopyBg = imgui.ImVec4(0, 0, 0, 0)
+
+--- Changes / GitLab (copy inside) / Beta, right-aligned on the first row of
+--- the info panel. Leaves the cursor where it found it.
+local function renderConfirmLinks()
+    local startPos = imgui.GetCursorPos()
+    local spacing = imgui.GetStyle().ItemSpacing.x
+    local copyInset = scaleM.f(3)
+    local gitLabel = getImGuiFontIcon("SEARCH_LOCATION") .. ' GitLab'
+    confirmGitLinkSize.x = imgui.CalcTextSize(gitLabel).x + imgui.GetStyle().FramePadding.x * 2
+        + confirmCopyBtnSize.x + copyInset
+    local rowWidth = confirmChangesBtnSize.x + confirmGitLinkSize.x + confirmBetaSize.x + spacing * 2
+    imgui.SetCursorPos(imgui.ImVec2(startPos.x + imgui.GetContentRegionAvail().x - rowWidth, startPos.y))
+
+    -- computed live from the CURRENT branch: update.json's commitURL
+    -- field is branch-agnostic (main mirrors beta 1:1), so relying on
+    -- it showed the wrong branch after a channel switch
+    local commitsUrl = ("%s-/commits/%s/"):format(scriptUrl, getBranchFile())
+    if imgui_funcs.CustomButton(getImGuiFontIcon("QUESTION_CIRCLE") .. ' Changes', Windows.colors.main, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, confirmChangesBtnSize) then
+        os.execute('start ' .. commitsUrl)
+    end
+    imgui_funcs.CustomTooltip(commitsUrl)
+    imgui.SameLine()
+
+    -- The copy button sits over the GitLab button's right edge. Hovering it
+    -- must not also highlight/click GitLab, so test its rect up front.
+    local gitPos = imgui.GetCursorScreenPos()
+    local copyMin = imgui.ImVec2(gitPos.x + confirmGitLinkSize.x - confirmCopyBtnSize.x - copyInset,
+        gitPos.y + (confirmGitLinkSize.y - confirmCopyBtnSize.y) / 2)
+    local copyMax = imgui.ImVec2(copyMin.x + confirmCopyBtnSize.x, copyMin.y + confirmCopyBtnSize.y)
+    local overCopy = imgui.IsWindowHovered() and imgui.IsMouseHoveringRect(copyMin, copyMax)
+
+    imgui.PushStyleVarVec2(imgui.StyleVar.ButtonTextAlign, imgui.ImVec2(0, 0.5))
+    local gitClicked = imgui_funcs.CustomButton(gitLabel, Windows.colors.main,
+        overCopy and Windows.colors.main or Windows.colors.hovered,
+        overCopy and Windows.colors.main or Windows.colors.active,
+        Windows.colors.text, confirmGitLinkSize)
+    imgui.PopStyleVar()
+    if gitClicked and not overCopy then
+        os.execute('start ' .. scriptUrl)
+    end
+    if not overCopy then imgui_funcs.CustomTooltip(scriptUrl) end
+    imgui.SetItemAllowOverlap()
+    imgui.SameLine()
+    local afterGit = imgui.GetCursorScreenPos()
+
+    imgui.SetCursorScreenPos(copyMin)
+    if imgui_funcs.CustomButton(getImGuiFontIcon("COPY") .. '##confirmcopy', confirmCopyBg,
+            Windows.colors.hovered, Windows.colors.active, Windows.colors.text, confirmCopyBtnSize) then
+        setClipboardText(scriptUrl)
+    end
+    imgui_funcs.CustomTooltip("Copy the URL to the clipboard.")
+
+    imgui.SetCursorScreenPos(afterGit)
+    local betaClr = Settings.fetchBeta[0] and imguiRGBA["GREEN"] or Windows.colors.mainAlt
+    local activeClr = Settings.fetchBeta[0] and imguiRGBA["RED"] or imguiRGBA["GREEN"]
+    if imgui_funcs.CustomButton(getImGuiFontIcon("SYNC") .. ' Beta', betaClr, imguiRGBA["GREEN2"], activeClr, Windows.colors.text, confirmBetaSize) then
+        Settings.fetchBeta[0] = not Settings.fetchBeta[0]
+        -- updateCheck owns the main/beta channel choice: it switches
+        -- to beta only when beta is actually ahead of main
+        coreM.updateCheck()
+    end
+    imgui_funcs.CustomTooltip("Pull beta versions when the beta branch is ahead of main.\nThe channel switches back to main automatically once main catches up.")
+
+    imgui.SetCursorPos(startPos)
+end
+
+--[[
+    THE UPDATE WINDOW
+
+    Says what an update will actually do before it does it. Since b57 a release
+    carries a module manifest (akacross.deps TIER 2), so the window lists every
+    file the release needs: what gets downloaded and from which version, what is
+    already fine, and any conflict with another installed mod - the same plan
+    the install runs, read from core.releasePlan, never a guess.
+
+    UPDATE is live only when a check has actually found a release (a version and
+    a publish date) and the plan has no conflict. The fake "published today"
+    date a failed check used to show is gone (core.hasRelease).
+
+    REINSTALL downloads the release again: the entry plus this mod's own files
+    the release still ships compatibly. It never replaces a third-party DLL and
+    never downgrades a shared library another installed mod needs newer.
+]]
+local CONFIRM_DISABLED_BG = imgui.ImVec4(0.24, 0.24, 0.26, 1)
+local CONFIRM_DISABLED_TEXT = imgui.ImVec4(0.55, 0.55, 0.58, 1)
+local CONFIRM_LABEL_W = 92
+local confirmFooterBtn = imgui.ImVec2(0, 0)
+local confirmSegSize = imgui.ImVec2(0, 0)
+local confirmState = {
+    view = 'update',       -- which plan the file list previews: 'update' | 'reinstall'
+    showAll = imgui.new.bool(false),
+    allowBack = imgui.new.bool(false),  -- the downgrade opt-in
+    key = nil, rows = nil, counts = nil, note = nil,
+    headKey = nil, headline = '', channel = '', published = '',
+}
+
+local function confirmStatusHeadline(status, content, hasRelease)
+    if status == 'checking' then return 'Checking for updates...' end
+    if status == 'failed' then return 'Update check failed' end
+    if not hasRelease then return 'No release information yet' end
+    local v = tostring(content.version)
+    if status == 'new_version' then return 'Update available - ' .. v end
+    if status == 'beta_version' then return 'Beta update available - ' .. v end
+    if status == 'outdated' then return 'Update required - ' .. v end
+    if status == 'ahead' then
+        return ('Installed %s is newer than %s %s'):format(tostring(scriptVersion), getBranchFile(), v)
+    end
+    return 'Up to date - ' .. tostring(scriptVersion)
+end
+
+--[[
+    Why this build is ahead of the channel, in the card's second line. The two
+    cases need different advice: a development copy has nothing to go back to
+    and should be left alone, while Beta switched off by accident is one click
+    from being right again.
+]]
+local function confirmAheadNote(status)
+    if status ~= 'ahead' then return nil end
+    local kind = coreM.releaseKind and coreM.releaseKind() or 'unknown'
+    if kind == 'development' then
+        return 'Development build: no branch publishes this version. Nothing to install.'
+    end
+    if kind == 'beta_build' then
+        return Settings.fetchBeta[0]
+            and 'Beta build. Main has not caught up yet.'
+            or 'This is a beta build and Beta updates are off, so the check answered with main.'
+    end
+    return 'This build is newer than the release on this channel.'
+end
+
+local function confirmPublished(content)
+    -- Prefer update.json's `timestamp` (UTC epoch, written at deploy). The
+    -- date/time strings are the author's LOCAL wall clock with no zone, and
+    -- os.time(table) reads a table as the CLIENT's local time - so the fallback
+    -- is wrong by the offset between the two. Kept only for update.json files
+    -- published before the timestamp field existed.
+    local published = tonumber(content.timestamp)
+    if not published then
+        local parsed = parseDateString(tostring(content.date) .. ' ' .. tostring(content.time))
+        published = parsed and os.time(parsed) or nil
+    end
+    return ('Published %s %s by %s%s'):format(tostring(content.date), tostring(content.time),
+        tostring(content.updatedBy), published and (' (' .. timeAgoString(published) .. ')') or '')
+end
+
+local function confirmHeader(content, status, hasRelease)
+    local key = tostring(content) .. status .. tostring(hasRelease) .. getBranchFile()
+        .. tostring(Settings.fetchBeta[0]) .. math.floor(os.clock() / 30)
+    if confirmState.headKey ~= key then
+        confirmState.headKey = key
+        confirmState.headline = confirmStatusHeadline(status, content, hasRelease)
+        confirmState.channel = getBranchFile() .. ' channel'
+        confirmState.published = confirmAheadNote(status)
+            or (hasRelease and confirmPublished(content))
+            or 'Check for updates to see what a release would change.'
+    end
+end
+
+local CONFIRM_CARD = {
+    title = function() return confirmState.headline end,
+    right = function() return confirmState.channel end,
+    status = function() return confirmState.published end,
+}
+
+local function constraintText(row)
+    local parts = {}
+    for _, c in ipairs(row.constraints or {}) do
+        parts[#parts + 1] = ('%s %s'):format(c.mod, c.range ~= '' and c.range or '(present)')
+    end
+    return 'Needed by: ' .. (#parts > 0 and table.concat(parts, ', ') or 'nothing')
+end
+
+--- The file list for the current view, rebuilt only when the plan table, the
+--- view or the show-all toggle changes (the plan itself is cached in core).
+local function confirmRows(content, hasRelease)
+    local force = confirmState.view == 'reinstall'
+    local report = hasRelease and coreM.releasePlan(force) or {kind = 'none'}
+    local key = tostring(report) .. tostring(force) .. tostring(confirmState.showAll[0])
+    if confirmState.key == key then return report end
+    confirmState.key = key
+
+    local rows, counts = {}, {fetch = 0, keep = 0, conflict = 0, modified = 0, bytes = 0}
+    local green, red, accent = imguiRGBA['GREEN'], imguiRGBA['RED'], Windows.colors.main
+
+    if report.kind ~= 'none' then
+        -- the entry always goes: its swap is the commit point of the install
+        local cmp = compareVersions(tostring(content.version), tostring(scriptVersion))
+        local back = cmp == -1
+        rows[#rows + 1] = {
+            icon = getImGuiFontIcon(cmp == 0 and 'REDO' or (back and 'ARROW_UP' or 'ARROW_DOWN')),
+            color = cmp == 0 and nil or (back and imguiRGBA['ORANGE'] or accent),
+            path = scriptName .. '.lua',
+            versions = cmp == 0 and (tostring(content.version) .. ' again')
+                or (tostring(scriptVersion) .. '  ->  ' .. tostring(content.version)),
+            tip = back and 'Going BACK to an older release. The script itself, installed last.'
+                or 'The script itself. Always downloaded, and installed last.',
+        }
+        counts.fetch = 1
+    end
+
+    if report.kind == 'manifest' and report.plan then
+        for _, row in ipairs(report.plan.rows or {}) do
+            local r = {path = 'lib/' .. row.path}
+            if row.action == 'keep' then
+                counts.keep = counts.keep + 1
+                r.icon, r.dim = getImGuiFontIcon('CHECK'), true
+                r.versions = row.installed or 'present'
+                r.tip = 'Already fine for every installed mod.\n' .. constraintText(row)
+            elseif row.action == 'modified' then
+                counts.modified = counts.modified + 1
+                r.icon, r.color = getImGuiFontIcon('PEN'), imguiRGBA['YELLOW']
+                r.versions = tostring(row.installed) .. '  modified here'
+                r.tip = 'The version matches the release but the bytes do not: this copy was edited locally.\nAn update leaves it alone. Reinstall replaces it with the published copy.'
+            elseif row.action == 'conflict' then
+                counts.conflict = counts.conflict + 1
+                r.icon, r.color = getImGuiFontIcon('EXCLAMATION_TRIANGLE'), red
+                r.versions = (row.installed or 'missing') .. '  conflict'
+                r.tip = 'No available copy satisfies every installed mod.\n' .. constraintText(row)
             else
-                imgui_funcs.TextColoredRGB("(unknown)")
-            end
-            imgui.PopFont()
-
-            imgui.PushFont(fontData.large.ptr)
-            imgui_funcs.TextColoredRGB(string.format('{%06x}Are you sure you want to update %s?', clr_GREY, scriptName))
-
-            local mainClr = (updateStatus == "new_version" or updateStatus == "beta_version" or updateStatus == "outdated") and imguiRGBA["GREEN"] or Windows.colors.mainAlt
-            if imgui_funcs.CustomButton(getImGuiFontIcon("CHECK") .. '  Update', mainClr, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, confirmBtnSize) then
-                coreM.updateScript()
-                menu.Confirm.update[0] = false
-                menu.Confirm.window[0] = false
-            end
-            imgui.PushFont(fontData.medium.ptr)
-            imgui_funcs.CustomTooltip(Urls.script)
-            imgui.PopFont()
-            imgui.SameLine()
-            if imgui_funcs.CustomButton(getImGuiFontIcon("TIMES") .. '  Cancel', Windows.colors.mainAlt, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, confirmBtnSize) then
-                menu.Confirm.update[0] = false
-                menu.Confirm.window[0] = false
-
-                if autoReboot_Script[0] then
-                    script.load(workingDir .. "\\AutoReboot.lua")
+                counts.fetch = counts.fetch + 1
+                if row.action == 'install' then
+                    r.icon, r.color, r.versions = getImGuiFontIcon('PLUS'), green, 'missing  ->  ' .. tostring(row.version)
+                elseif row.action == 'downgrade' then
+                    r.icon, r.color = getImGuiFontIcon('ARROW_UP'), imguiRGBA['ORANGE']
+                    r.versions = tostring(row.installed) .. '  ->  ' .. tostring(row.version) .. ' (back)'
+                elseif row.action == 'reinstall' then
+                    r.icon, r.versions = getImGuiFontIcon('REDO'), tostring(row.version) .. ' again'
+                else
+                    r.icon, r.color, r.versions = getImGuiFontIcon('ARROW_DOWN'), accent,
+                        tostring(row.installed) .. '  ->  ' .. tostring(row.version)
                 end
+                r.tip = ('Downloaded from the %s release.\n%s'):format(tostring(row.from), constraintText(row))
             end
-            imgui.PopFont()
-            imgui.PushFont(fontData.medium.ptr)
-            imgui_funcs.CustomTooltip("Close the update menu.")
-            imgui.SameLine()
-            -- computed live from the CURRENT branch: update.json's commitURL
-            -- field is branch-agnostic (main mirrors beta 1:1), so relying on
-            -- it showed the wrong branch after a channel switch
-            local commitsUrl = ("%s-/commits/%s/"):format(scriptUrl, getBranchFile())
-            if imgui_funcs.CustomButton(getImGuiFontIcon("QUESTION_CIRCLE") .. ' Changes', Windows.colors.main, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, confirmChangesBtnSize) then
-                os.execute('start ' .. commitsUrl)
-            end
-            imgui_funcs.CustomTooltip(commitsUrl)
-
-            imgui.SetCursorPos(confirmGitLinkPos)
-            if imgui_funcs.CustomButton(getImGuiFontIcon("SEARCH_LOCATION") .. ' GitLab', Windows.colors.main, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, confirmGitLinkSize) then
-                os.execute('start ' .. scriptUrl)
-            end
-            imgui_funcs.CustomTooltip(scriptUrl)
-            
-            imgui.SetCursorPos(confirmLinkCopyPos)
-            if imgui.Button(getImGuiFontIcon("COPY"), confirmCopyBtnSize) then
-                setClipboardText(scriptUrl)
-            end
-            imgui_funcs.CustomTooltip("Copy the URL to the clipboard.")
-            
-            imgui.SetCursorPos(confirmBetaPos)
-            local betaClr = Settings.fetchBeta[0] and imguiRGBA["GREEN"] or Windows.colors.mainAlt
-            local activeClr = Settings.fetchBeta[0] and imguiRGBA["RED"] or imguiRGBA["GREEN"]
-            if imgui_funcs.CustomButton(getImGuiFontIcon("SYNC") .. ' Beta', betaClr, imguiRGBA["GREEN2"], activeClr, Windows.colors.text, confirmBetaSize) then
-                Settings.fetchBeta[0] = not Settings.fetchBeta[0]
-                -- updateCheck owns the main/beta channel choice: it switches
-                -- to beta only when beta is actually ahead of main
-                coreM.updateCheck()
-            end
-            imgui_funcs.CustomTooltip("Pull beta versions when the beta branch is ahead of main.\nThe channel switches back to main automatically once main catches up.")
-            imgui.PopFont()
+            if not r.dim or confirmState.showAll[0] then rows[#rows + 1] = r end
         end
-        imgui.EndChild()
+        --[[
+            ASSETS - the atlases and icon sets under resource/. They are in the
+            manifest with a hash now, so a REPUBLISHED one is an update rather
+            than something only a fresh install would ever get. A `lazy` asset
+            (the 19 MB skin atlas) is listed but not downloaded until the
+            window that needs it is opened, and says so.
+        ]]
+        local okDeps, depsM = pcall(require, 'akacross.deps')
+        if okDeps and type(depsM) == 'table' and depsM.planAssets and content.modules then
+            local assets = depsM.planAssets(content.modules, {includeLazy = true})
+            for _, a in ipairs(assets.rows) do
+                local mb = a.size and (' (%.1f MB)'):format(a.size / 1048576) or ''
+                local r = {path = 'resource/' .. a.path}
+                if a.action == 'keep' then
+                    counts.keep = counts.keep + 1
+                    r.icon, r.dim, r.versions = getImGuiFontIcon('CHECK'), true, 'up to date' .. mb
+                    r.tip = 'Asset, already the published copy.'
+                else
+                    counts.fetch = counts.fetch + 1
+                    counts.bytes = (counts.bytes or 0) + (a.size or 0)
+                    r.icon = getImGuiFontIcon(a.action == 'install' and 'PLUS' or 'ARROW_DOWN')
+                    r.color = a.action == 'install' and green or accent
+                    r.versions = (a.action == 'install' and 'missing' or 'republished') .. mb
+                        .. (a.lazy and '  on first use' or '')
+                    r.tip = a.lazy
+                        and 'Asset, downloaded the first time the window that draws it is opened.'
+                        or 'Asset, downloaded with the update.'
+                end
+                if not r.dim or confirmState.showAll[0] then rows[#rows + 1] = r end
+            end
+        end
+        confirmState.note = nil
+    elseif report.kind == 'legacy' then
+        for _, path in ipairs(report.files or {}) do
+            counts.fetch = counts.fetch + 1
+            rows[#rows + 1] = {icon = getImGuiFontIcon('REDO'), path = 'lib/' .. tostring(path), versions = 'download again',
+                tip = 'This release has no module manifest, so every listed file is downloaded again.'}
+        end
+        confirmState.note = 'This release has no module manifest: every listed file is downloaded again.'
     else
+        confirmState.note = hasRelease and nil or 'Check for updates to see what a release would change.'
+    end
+
+    confirmState.rows, confirmState.counts = rows, counts
+    return report
+end
+
+local function confirmDetail(label, value)
+    imgui.TextDisabled('%s', label)
+    imgui.SameLine(scaleM.f(CONFIRM_LABEL_W))
+    imgui.Text('%s', tostring(value))
+end
+
+--- A footer button that can be disabled; the tooltip says why.
+local function confirmButton(label, enabled, color, tooltip)
+    local clicked
+    if enabled then
+        clicked = imgui_funcs.CustomButton(label, color, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, confirmFooterBtn)
+    else
+        imgui_funcs.CustomButton(label, CONFIRM_DISABLED_BG, CONFIRM_DISABLED_BG, CONFIRM_DISABLED_BG, CONFIRM_DISABLED_TEXT, confirmFooterBtn)
+    end
+    imgui.PushFont(fontData.medium.ptr)
+    imgui_funcs.CustomTooltip(tooltip)
+    imgui.PopFont()
+    return clicked and enabled
+end
+
+local function renderConfirm()
+    if not menu.Confirm.update[0] then
         imgui.PushFont(fontData.medium.ptr)
         if imgui.Button("Update") then
             menu.Confirm.update[0] = true
         end
         imgui.PopFont()
+        return
     end
+
+    -- fetched per frame: core REASSIGNS these on every update check, so a
+    -- load-time binding would go stale
+    local content = coreM.getCurrentContent()
+    local status = coreM.getUpdateStatus()
+    local hasRelease = coreM.hasRelease()
+    confirmHeader(content, status, hasRelease)
+    local report = confirmRows(content, hasRelease)
+    local counts = confirmState.counts
+
+    imgui.SetCursorPos(cursorMenuPos)
+    -- the ahead state adds the downgrade opt-in above the buttons
+    local footerHeight = scaleM.f(status == 'ahead' and 68 or 44)
+    if imgui.BeginChild("##confirm", imgui.ImVec2(0, math.max(1, imgui.GetContentRegionAvail().y - footerHeight)), false,
+            imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
+        imgui.PushFont(fontData.medium.ptr)
+
+        sharedStyleM.card(CONFIRM_CARD)
+
+        -- links on the right, Check again on the left of the same row
+        renderConfirmLinks()
+        if imgui.Button(getImGuiFontIcon('SYNC') .. ' Check again') then
+            coreM.updateCheck()
+            confirmState.key, confirmState.headKey = nil, nil
+        end
+        imgui_funcs.CustomTooltip(('Fetch update.json from the %s branch again.'):format(getBranchFile()))
+        --[[
+            The one-click way back out of the accident this state usually is:
+            Beta off on a beta build answers with main, which is older than what
+            is installed. Turning it back on re-runs the check, which puts the
+            channel back on beta.
+        ]]
+        if status == 'ahead' and coreM.releaseKind and coreM.releaseKind() == 'beta_build'
+            and not Settings.fetchBeta[0] then
+            imgui.SameLine()
+            if imgui_funcs.CustomButton(getImGuiFontIcon('SYNC') .. ' Turn Beta back on',
+                    imguiRGBA['GREEN'], Windows.colors.hovered, Windows.colors.active, Windows.colors.text, nil) then
+                Settings.fetchBeta[0] = true
+                coreM.updateCheck()
+                confirmState.key, confirmState.headKey = nil, nil
+            end
+            imgui_funcs.CustomTooltip('Beta publishes the version you are running. Switch back to the beta channel.')
+        end
+
+        imgui.Spacing()
+        confirmDetail('Installed', scriptVersion)
+        confirmDetail('Latest', hasRelease and content.version or 'unknown')
+        confirmDetail('Stable', hasRelease and content.lastversion or 'unknown')
+        imgui.TextDisabled('%s', 'Source')
+        imgui.SameLine(scaleM.f(CONFIRM_LABEL_W))
+        imgui.TextDisabled('%s', Urls.update)
+        imgui_funcs.CustomTooltip('Where the release information comes from. Every file URL is pinned to the release tag.')
+
+        sharedStyleM.section('Files')
+        local spacing = imgui.GetStyle().ItemSpacing.x
+        local segW = scaleM.f(96)
+        local function segment(label, view, tip)
+            local active = confirmState.view == view
+            confirmSegSize.x, confirmSegSize.y = segW, 0
+            if imgui_funcs.CustomButton(label, active and Windows.colors.main or Windows.colors.mainAlt,
+                    Windows.colors.hovered, Windows.colors.active, Windows.colors.text, confirmSegSize) and not active then
+                confirmState.view = view
+                confirmState.key = nil
+            end
+            imgui_funcs.CustomTooltip(tip)
+        end
+        segment('Update plan', 'update', 'What pressing Update downloads.')
+        imgui.SameLine(0, spacing / 2)
+        segment('Reinstall plan', 'reinstall', 'What pressing Reinstall downloads.')
+        imgui.SameLine()
+        if imgui.Checkbox('Show unchanged', confirmState.showAll) then confirmState.key = nil end
+        imgui.SameLine()
+        local summary = report.kind == 'none' and ''
+            or ('%d to download%s, %d unchanged%s%s'):format(counts.fetch,
+                (counts.bytes or 0) > 0 and (' (%.1f MB of assets)'):format(counts.bytes / 1048576) or '',
+                counts.keep,
+                counts.modified > 0 and (', ' .. counts.modified .. ' modified') or '',
+                counts.conflict > 0 and (', ' .. counts.conflict .. ' conflict') or '')
+        imgui.SetCursorPosX(imgui.GetWindowContentRegionWidth() - imgui.CalcTextSize(summary).x)
+        if counts.conflict > 0 then
+            imgui_funcs.TextColoredRGB('{FF6B6B}' .. summary)
+        else
+            imgui.TextDisabled('%s', summary)
+        end
+
+        if imgui.BeginChild('##confirmfiles', imgui.ImVec2(0, 0), true) then
+            if confirmState.note then
+                imgui.PushTextWrapPos(0)
+                imgui.TextDisabled('%s', confirmState.note)
+                imgui.PopTextWrapPos()
+            end
+            local width = imgui.GetContentRegionAvail().x
+            local versionX = width * 0.58
+            for i, row in ipairs(confirmState.rows or {}) do
+                imgui.PushIDInt(i)
+                imgui.BeginGroup()
+                if row.color then imgui.PushStyleColor(imgui.Col.Text, row.color) end
+                if row.dim then imgui.TextDisabled('%s', row.icon) else imgui.Text('%s', row.icon) end
+                if row.color then imgui.PopStyleColor() end
+                imgui.SameLine(scaleM.f(24))
+                if row.dim then imgui.TextDisabled('%s', row.path) else imgui.Text('%s', row.path) end
+                imgui.SameLine(versionX)
+                if row.color then imgui.PushStyleColor(imgui.Col.Text, row.color) end
+                if row.dim then imgui.TextDisabled('%s', row.versions) else imgui.Text('%s', row.versions) end
+                if row.color then imgui.PopStyleColor() end
+                imgui.EndGroup()
+                imgui_funcs.CustomTooltip(row.tip)
+                imgui.PopID()
+            end
+            if report.kind == 'manifest' and not confirmState.showAll[0] and counts.keep > 0 then
+                imgui.TextDisabled('%s', ('%d unchanged file(s) hidden'):format(counts.keep))
+            end
+        end
+        imgui.EndChild()
+
+        imgui.PopFont()
+    end
+    imgui.EndChild()
+
+    -- footer
+    imgui.PushFont(fontData.large.ptr)
+    local third = math.max(1, (imgui.GetContentRegionAvail().x - imgui.GetStyle().ItemSpacing.x * 2) / 3)
+    confirmFooterBtn.x, confirmFooterBtn.y = third, scaleM.f(32)
+
+    local updatePlan = hasRelease and coreM.releasePlan(false) or nil
+    local updateConflict = updatePlan and updatePlan.plan and not updatePlan.plan.ok
+    --[[
+        GOING BACK IS OPT-IN. In the `ahead` state the button would install an
+        older entry over newer modules, which is never what someone running a
+        development or beta build wants to do by reflex - so it says Downgrade,
+        stays dead until the checkbox beside it is ticked, and installs that
+        release's own files exactly (core plans it with deps.pinOwnFiles).
+    ]]
+    local back = status == 'ahead'
+    if back then
+        imgui.PushFont(fontData.medium.ptr)
+        imgui.Checkbox('Allow downgrade', confirmState.allowBack)
+        imgui_funcs.CustomTooltip(('Tick to enable going back to %s %s.'):format(getBranchFile(), tostring(content.version)))
+        imgui.PopFont()
+    elseif confirmState.allowBack[0] then
+        confirmState.allowBack[0] = false
+    end
+    local canUpdate = hasRelease and not updateConflict and (not back or confirmState.allowBack[0])
+    local updateTip = not hasRelease and 'No release found yet - press Check again. Update needs a release with a publish date.'
+        or updateConflict and 'The update would break another installed mod - see the conflicts in Update plan.'
+        or back and (confirmState.allowBack[0]
+            and ('Replace %s with the older %s, and its own modules with that release\'s copies.'):format(tostring(scriptVersion), tostring(content.version))
+            or ('You are running %s, which is newer than %s. Tick "Allow downgrade" to install it anyway.'):format(tostring(scriptVersion), tostring(content.version)))
+        or ('Install %s.'):format(tostring(content.version))
+    local updateClr = back and imguiRGBA['ORANGE']
+        or ((status == 'new_version' or status == 'beta_version' or status == 'outdated') and imguiRGBA['GREEN'] or Windows.colors.main)
+    if confirmButton(getImGuiFontIcon(back and 'ARROW_UP' or 'CHECK') .. (back and '  Downgrade' or '  Update'), canUpdate, updateClr, updateTip) then
+        coreM.updateScript()
+        menu.Confirm.update[0] = false
+        menu.Confirm.window[0] = false
+    end
+    imgui.SameLine()
+
+    local reinstallPlan = hasRelease and coreM.releasePlan(true) or nil
+    local reinstallConflict = reinstallPlan and reinstallPlan.plan and not reinstallPlan.plan.ok
+    local canReinstall = hasRelease and not reinstallConflict and (not back or confirmState.allowBack[0])
+    local reinstallTip = not hasRelease and 'No release found yet - press Check again.'
+        or reinstallConflict and 'A reinstall would break another installed mod - see Reinstall plan.'
+        or back and ('Download %s again over your newer build. Tick "Allow downgrade" first.'):format(tostring(content.version))
+        or ('Download %s again: the script and its own files. Shared libraries another mod needs newer are left alone.'):format(tostring(content.version))
+    if confirmButton(getImGuiFontIcon('REDO') .. '  Reinstall', canReinstall, Windows.colors.mainAlt, reinstallTip) then
+        coreM.reinstallScript()
+        menu.Confirm.update[0] = false
+        menu.Confirm.window[0] = false
+    end
+    imgui.SameLine()
+
+    if confirmButton(getImGuiFontIcon('TIMES') .. '  Cancel', true, Windows.colors.mainAlt, 'Close the update window.') then
+        menu.Confirm.update[0] = false
+        menu.Confirm.window[0] = false
+        if autoReboot_Script[0] then
+            script.load(workingDir .. "\\AutoReboot.lua")
+        end
+    end
+    imgui.PopFont()
+end
+
+--[[
+    SKINS AND NAMES WINDOWS
+
+    Both edit the logged-in username's profiles (autobind.skins and
+    autobind.names, on akacross.profiles) with one editor. A sidebar lists the
+    profiles - the highlighted one is what the vest check uses - and the panel
+    beside it edits the selected profile: a URL profile fetches its list
+    (read-only), a Manual profile is typed or picked. What differs between the
+    two is the KIND table below: its words, how a list is drawn, and the picker
+    (every skin, or the players online).
+
+    Faction mode's Skins window shows the built-in skins of the factions being
+    guarded instead, read-only, with a note saying exactly that.
+]]
+local skinsM = require('autobind.skins')
+local namesM = require('autobind.names')
+
+local PROFILE_SIDEBAR_W = 150
+local skinTintDim = imgui.ImVec4(1, 1, 1, 0.35)
+local skinTintHover = imgui.ImVec4(1, 1, 1, 0.7)
+local profSegSize = imgui.ImVec2(0, 0)
+local profAutoFetch = imgui.new.bool(false)
+local profFullSize = imgui.ImVec2(0, 0)
+local skinCellMin, skinCellMax = imgui.ImVec2(0, 0), imgui.ImVec2(0, 0)
+
+local function newProfileUi(textSize)
+    return {
+        viewUser = nil,  -- nil follows the logged-in name
+        showPicker = false, -- manual: the picker instead of the selected list
+        urlBuf = imgui.new.char[512](),
+        nameBuf = imgui.new.char[48](),
+        textBuf = imgui.new.char[textSize](),
+        textTooLong = false,
+        bufProfile = nil,
+        bufRevision = -1,
+        editing = false,
+        confirm = nil,   -- {text, action} awaiting a yes/no
+        openConfirm = false,
+        note = nil,      -- {text, ok, at} short feedback under the controls
+        cache = {profile = nil, revision = -1, items = {}, text = ''},
+    }
+end
+
+local function setProfileBuffer(buf, text)
+    text = tostring(text or '')
+    local limit = sizeof(buf) - 1
+    if #text > limit then text = text:sub(1, limit) end
+    copy(buf, text, #text + 1)
+end
+
+local function profileNote(K, text, ok)
+    K.ui.note = {text = text, ok = ok ~= false, at = os.clock()}
+end
+
+-- Sorted items and their text for one profile, rebuilt only when the store's
+-- revision moves or another profile is shown.
+local function profileItems(K, p)
+    local c = K.ui.cache
+    if c.profile ~= p or c.revision ~= K.mod.revision then
+        c.profile, c.revision = p, K.mod.revision
+        c.items = K.mod.sorted(K.mod.items(p))
+        c.text = table.concat(c.items, ', ')
+    end
+    return c.items, c.text
+end
+
+local function syncProfileBuffers(K, p)
+    local ui = K.ui
+    if ui.editing then return end
+    if ui.bufProfile == p and ui.bufRevision == K.mod.revision then return end
+    ui.bufProfile, ui.bufRevision = p, K.mod.revision
+    setProfileBuffer(ui.urlBuf, p.url)
+    setProfileBuffer(ui.nameBuf, p.name)
+    local _, text = profileItems(K, p)
+    -- A list longer than the buffer must never be edited as text: Apply would
+    -- replace it with the truncated copy.
+    ui.textTooLong = #text + 1 > sizeof(ui.textBuf)
+    setProfileBuffer(ui.textBuf, ui.textTooLong and '' or text)
+end
+
+local function emptyHint(text)
+    imgui.Spacing()
+    imgui.PushTextWrapPos(0)
+    imgui.TextDisabled('%s', text)
+    imgui.PopTextWrapPos()
+end
+
+--- Segmented control half. Returns true when the inactive half is clicked.
+local function profileSegment(label, active, width)
+    profSegSize.x, profSegSize.y = width, 0
+    local c = active and Windows.colors.main or Windows.colors.mainAlt
+    local clicked = imgui_funcs.CustomButton(label, c, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, profSegSize)
+    return clicked and not active
+end
+
+local function askProfileConfirm(K, text, action)
+    K.ui.confirm = {text = text, action = action}
+    K.ui.openConfirm = true
+end
+
+local function renderProfileConfirm(K)
+    local ui = K.ui
+    if ui.openConfirm then
+        imgui.OpenPopup('##profileconfirm')
+        ui.openConfirm = false
+    end
+    if imgui.BeginPopup('##profileconfirm') then
+        local c = ui.confirm
+        if c then
+            imgui.Text('%s', c.text)
+            imgui.Spacing()
+            if imgui_funcs.CustomButton(getImGuiFontIcon('CHECK') .. ' Yes', imguiRGBA['RED'], Windows.colors.hovered, Windows.colors.active, Windows.colors.text, nil) then
+                c.action()
+                ui.confirm = nil
+                imgui.CloseCurrentPopup()
+            end
+            imgui.SameLine()
+            if imgui.Button('Cancel') then
+                ui.confirm = nil
+                imgui.CloseCurrentPopup()
+            end
+        else
+            imgui.CloseCurrentPopup()
+        end
+        imgui.EndPopup()
+    end
+end
+
+--[[
+    Skins: image grids
+]]
+local allSkinIds = {}
+for id = 0, skinsM.MAX_SKIN do allSkinIds[#allSkinIds + 1] = id end
+
+--- ids: array of skin IDs. selected: set to highlight (nil = plain grid).
+--- onToggle: makes each cell a button.
+local function drawSkinGrid(ids, selected, onToggle)
+    local startPos = imgui.GetCursorPos()
+    local columns = skinGridColumns()
+    local stepX = skinImageSize.x + scaleM.f(6)
+    local stepY = skinImageSize.y + (skinSpacing[0] / 4) + scaleM.f(5)
+    local dl = imgui.GetWindowDrawList()
+    local accent = imgui.GetColorU32Vec4(Windows.colors.main)
+    for index, skinId in ipairs(ids) do
+        local posX = startPos.x + ((index - 1) % columns) * stepX
+        local posY = startPos.y + math.floor((index - 1) / columns) * stepY
+        placeSkinCell(posX, posY)
+        if imgui.IsRectVisible(skinImageSize) then
+            if onToggle then
+                local isSelected = selected[tostring(skinId)] == true
+                imgui.PushIDInt(skinId)
+                if imgui.InvisibleButton('##skincell', skinImageSize) then onToggle(skinId) end
+                imgui.PopID()
+                local hovered = imgui.IsItemHovered()
+                imgui_funcs.CustomTooltip(('Skin %d - click to %s'):format(skinId, isSelected and 'remove' or 'add'))
+                imgui.SetCursorPosX(posX)
+                imgui.SetCursorPosY(posY)
+                local tint = nil
+                if not isSelected then tint = hovered and skinTintHover or skinTintDim end
+                drawSkinImage(skinId, tint)
+                if isSelected then
+                    local a, b = imgui.GetItemRectMin(), imgui.GetItemRectMax()
+                    skinCellMin.x, skinCellMin.y = a.x - 1, a.y - 1
+                    skinCellMax.x, skinCellMax.y = b.x + 1, b.y + 1
+                    dl:AddRect(skinCellMin, skinCellMax, accent, scaleM.f(4), 15, scaleM.f(2))
+                end
+            else
+                drawSkinImage(skinId)
+                imgui_funcs.CustomTooltip('Skin ' .. skinId)
+            end
+        end
+    end
+end
+
+--[[
+    Names: chips
+]]
+local chipSize = imgui.ImVec2(0, 0)
+local nameAddBuf = imgui.new.char[32]()
+local nameFilterBuf = imgui.new.char[32]()
+
+--- Wrapping row of name chips. opts.onRemove adds an x to each chip;
+--- opts.selected + opts.onToggle make each chip a toggle (the online picker).
+local function drawNameChips(names, opts)
+    opts = opts or {}
+    local style = imgui.GetStyle()
+    local avail = imgui.GetContentRegionAvail().x
+    local removeW = imgui.CalcTextSize('x').x + style.FramePadding.x * 2
+    local x = 0
+    for i, name in ipairs(names) do
+        local w = imgui.CalcTextSize(name).x + style.FramePadding.x * 2
+        local total = opts.onRemove and (w + removeW) or w
+        if i > 1 and x + style.ItemSpacing.x + total <= avail then
+            imgui.SameLine()
+            x = x + style.ItemSpacing.x + total
+        else
+            x = total
+        end
+        imgui.PushIDStr(name)
+        chipSize.x, chipSize.y = w, 0
+        if opts.onToggle then
+            local isSelected = opts.selected[name] == true
+            local bg = isSelected and Windows.colors.main or Windows.colors.mainAlt
+            if imgui_funcs.CustomButton(name, bg, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, chipSize) then
+                opts.onToggle(name)
+            end
+            imgui_funcs.CustomTooltip(isSelected and 'Click to remove' or 'Click to add')
+        else
+            imgui_funcs.CustomButton(name, Windows.colors.mainAlt, Windows.colors.mainAlt, Windows.colors.mainAlt, Windows.colors.text, chipSize)
+            if opts.onRemove then
+                imgui.SameLine(0, 0)
+                if imgui_funcs.CustomButton('x', Windows.colors.mainAlt, imguiRGBA['RED'], imguiRGBA['RED'], Windows.colors.text, nil) then
+                    opts.onRemove(name)
+                end
+                imgui_funcs.CustomTooltip('Remove ' .. name)
+            end
+        end
+        imgui.PopID()
+    end
+end
+
+-- Connected players' nicknames, refreshed at most once a second.
+local onlineCache = {at = -math.huge, list = {}, filter = nil, filtered = {}}
+local function onlinePlayers(filter)
+    local now = os.clock()
+    if now - onlineCache.at >= 1 then
+        onlineCache.at = now
+        local list = {}
+        if isSampAvailable() then
+            local okMax, maxId = pcall(sampGetMaxPlayerId, false)
+            for id = 0, okMax and tonumber(maxId) or -1 do
+                if isValidPlayerId(id) then
+                    local nick = sampGetPlayerNickname(id)
+                    if type(nick) == 'string' and nick ~= '' then list[#list + 1] = nick end
+                end
+            end
+        end
+        onlineCache.list = namesM.sorted((function()
+            local set = {}
+            for _, n in ipairs(list) do set[n] = true end
+            return set
+        end)())
+        onlineCache.filter = nil
+    end
+    if onlineCache.filter ~= filter then
+        onlineCache.filter = filter
+        local needle, out = filter:lower(), {}
+        for _, n in ipairs(onlineCache.list) do
+            if needle == '' or n:lower():find(needle, 1, true) then out[#out + 1] = n end
+        end
+        onlineCache.filtered = out
+    end
+    return onlineCache.filtered, #onlineCache.list
+end
+
+--[[
+    Kinds
+]]
+local skinsKind = {
+    id = 'skins', mod = skinsM, ui = newProfileUi(2048),
+    word = 'skin', words = 'skins', Words = 'Skins',
+    urlSourceTip = 'Fetch the list from a URL, such as an akacross.com skin list share link.',
+    urlTip = 'Skin list URL. Each akacross.com list (1-5) has its own share URL;\npaste your own to use your lists.',
+    textTip = 'Skin IDs separated by commas or spaces. Ranges work: 280-288',
+    pickerLabel = 'All skins',
+    pickerTip = 'Show every skin and click to add or remove.',
+    emptyUrl = 'This list is empty. Fetch it, or check the URL.',
+    emptyManual = 'No skins yet. Open "All skins" and click the ones to guard, or type IDs above.',
+    drawList = function(K, p, items) drawSkinGrid(items) end,
+    drawPicker = function(K, p)
+        drawSkinGrid(allSkinIds, p.skins, function(skinId) skinsM.toggleSkin(p, skinId) end)
+    end,
+}
+
+local namesKind = {
+    id = 'names', mod = namesM, ui = newProfileUi(16384),
+    word = 'name', words = 'names', Words = 'Names',
+    urlSourceTip = 'Fetch the list from a URL: a JSON array of names.',
+    urlTip = 'Name list URL: a JSON array of names, or {"names": [...]}.',
+    textTip = 'Names separated by commas, spaces or new lines.',
+    pickerLabel = 'Online',
+    pickerTip = 'Show the players on the server and click to add or remove.',
+    emptyUrl = 'This list is empty. Fetch it, or check the URL.',
+    emptyManual = 'No names yet. Add one below, pick from "Online", or type names above.',
+    extraUserRow = function()
+        local label = 'Use Names'
+        imgui.SameLine(imgui.GetWindowContentRegionWidth() - imgui.CalcTextSize(label).x - imgui.GetFrameHeight() - imgui.GetStyle().ItemInnerSpacing.x)
+        imgui.Checkbox(label, AutoVest.useNames)
+        imgui_funcs.CustomTooltip('Guard the players in your active name profile, whatever the mode.')
+    end,
+    drawList = function(K, p, items)
+        if p.source == 'manual' then
+            local label = getImGuiFontIcon('PLUS') .. ' Add'
+            local btnW = imgui.CalcTextSize(label).x + imgui.GetStyle().FramePadding.x * 2
+            imgui.PushItemWidth(math.min(scaleM.f(220), imgui.GetContentRegionAvail().x - btnW - imgui.GetStyle().ItemSpacing.x))
+            local submitted = imgui.InputText('##nameadd', nameAddBuf, sizeof(nameAddBuf), imgui.InputTextFlags.EnterReturnsTrue)
+            imgui.PopItemWidth()
+            if imgui.IsItemActive() then K.ui.editing = true end
+            imgui_funcs.CustomTooltip('Type a name and press Enter')
+            imgui.SameLine()
+            if imgui.Button(label) or submitted then
+                local name = _str(nameAddBuf)
+                if namesM.add(p, name) then
+                    setProfileBuffer(nameAddBuf, '')
+                    profileNote(K, ('Added %s.'):format(namesM.normalize(name)))
+                elseif namesM.normalize(name) then
+                    profileNote(K, 'Already in the list.', false)
+                else
+                    profileNote(K, 'Not a valid SA-MP name.', false)
+                end
+            end
+            imgui.Spacing()
+        end
+        if #items == 0 then
+            emptyHint(p.source == 'url' and K.emptyUrl or K.emptyManual)
+            return
+        end
+        drawNameChips(items, {onRemove = p.source == 'manual' and function(name) namesM.remove(p, name) end or nil})
+    end,
+    drawPicker = function(K, p)
+        local icon = getImGuiFontIcon('SEARCH')
+        imgui.AlignTextToFramePadding()
+        imgui.Text('%s', icon)
+        imgui.SameLine()
+        imgui.PushItemWidth(scaleM.f(220))
+        imgui.InputText('##namefilter', nameFilterBuf, sizeof(nameFilterBuf))
+        imgui.PopItemWidth()
+        imgui_funcs.CustomTooltip('Filter the players online')
+        local list, total = onlinePlayers(_str(nameFilterBuf))
+        imgui.SameLine()
+        imgui.TextDisabled('%s', ('%d of %d online'):format(#list, total))
+        imgui.Spacing()
+        if total == 0 then
+            emptyHint('No players online, or not connected to a server.')
+            return
+        end
+        drawNameChips(list, {selected = p.names, onToggle = function(name) namesM.toggle(p, name) end})
+    end,
+}
+
+--[[
+    The editor
+]]
+local function renderProfileUserRow(K, current, viewing)
+    local mod, ui = K.mod, K.ui
+    imgui.AlignTextToFramePadding()
+    imgui.Text('%s', getImGuiFontIcon('USER'))
+    imgui_funcs.CustomTooltip(K.Words .. ' profiles are stored per username.\nThe one you are logged in as is marked (you).')
+    imgui.SameLine()
+    imgui.PushItemWidth(scaleM.f(190))
+    if imgui.BeginCombo('##profuser', viewing == current and (viewing .. ' (you)') or viewing) then
+        for _, name in ipairs(mod.userNames()) do
+            local label = name == current and (name .. ' (you)') or name
+            if imgui.Selectable(label, name == viewing) then
+                ui.viewUser = name ~= current and name or nil
+                ui.bufProfile = nil
+            end
+        end
+        imgui.EndCombo()
+    end
+    imgui.PopItemWidth()
+
+    local users = mod.userNames()
+    if #users > 1 then
+        imgui.SameLine()
+        imgui.PushItemWidth(scaleM.f(130))
+        if imgui.BeginCombo('##profcopy', getImGuiFontIcon('CLONE') .. ' Copy from') then
+            for _, name in ipairs(users) do
+                if name ~= viewing and imgui.Selectable(name) then
+                    askProfileConfirm(K, ("Replace every %s profile of %s with a copy of %s's?"):format(K.word, viewing, name), function()
+                        mod.copyUser(name, viewing)
+                        ui.bufProfile = nil
+                        profileNote(K, ("Copied %s's profiles."):format(name))
+                    end)
+                end
+            end
+            imgui.EndCombo()
+        end
+        imgui.PopItemWidth()
+        imgui_funcs.CustomTooltip('Copy another username\'s profiles into this one.')
+    end
+
+    if viewing ~= current then
+        imgui.SameLine()
+        if imgui.Button(getImGuiFontIcon('TRASH') .. '##profuserdel') then
+            askProfileConfirm(K, ('Delete every %s profile stored for %s?'):format(K.word, viewing), function()
+                mod.removeUser(viewing)
+                ui.viewUser = nil
+            end)
+        end
+        imgui_funcs.CustomTooltip('Delete this username\'s profiles.')
+    end
+
+    if K.extraUserRow then K.extraUserRow(K) end
+end
+
+local function renderProfileSidebar(K, user, viewing)
+    local mod, ui = K.mod, K.ui
+    sharedStyleM.section('Profiles')
+    imgui_funcs.CustomTooltip(('The highlighted profile is the list autobind uses while you play as %s.'):format(viewing))
+    local rowH = scaleM.f(24)
+    local width = imgui.GetContentRegionAvail().x
+    for index, p in ipairs(user.profiles) do
+        local isActive = index == user.active
+        profFullSize.x, profFullSize.y = width, rowH
+        imgui.PushIDInt(index)
+        local rowY = imgui.GetCursorPosY()
+        if imgui.Selectable('##profile', isActive, 0, profFullSize) then
+            mod.setActive(index, viewing)
+        end
+        imgui_funcs.CustomTooltip(p.source == 'url' and p.url or 'Manual list')
+        imgui.SameLine(scaleM.f(6))
+        imgui.SetCursorPosY(rowY + (rowH - imgui.GetTextLineHeight()) / 2)
+        imgui.Text('%s', getImGuiFontIcon(p.source == 'url' and 'LINK' or 'PEN'))
+        imgui.SameLine(scaleM.f(26))
+        imgui.Text('%s', p.name)
+        local countText = tostring(p.count or 0)
+        imgui.SameLine(width - imgui.CalcTextSize(countText).x - scaleM.f(6))
+        imgui.TextDisabled('%s', countText)
+        imgui.SetCursorPosY(rowY + rowH + imgui.GetStyle().ItemSpacing.y)
+        imgui.PopID()
+    end
+    imgui.Spacing()
+    profFullSize.x, profFullSize.y = width, 0
+    if imgui.Button(getImGuiFontIcon('PLUS') .. ' New profile', profFullSize) then
+        mod.addProfile('', viewing)
+        ui.showPicker = true
+        ui.bufProfile = nil
+    end
+    imgui_funcs.CustomTooltip('Adds an empty Manual profile and makes it active.')
+end
+
+local function profileStatusText(K, p)
+    if K.mod.isFetching(p) then return 'Fetching...', true end
+    local err = K.mod.lastError(p)
+    if err then return 'Fetch failed: ' .. err, false end
+    if p.source == 'url' then
+        if (p.fetchedAt or 0) == 0 then return 'Not fetched yet', true end
+        return ('%d %s, fetched %s'):format(p.count or 0, K.words, timeAgoString(p.fetchedAt)), true
+    end
+    return ('%d %s selected'):format(p.count or 0, K.words), true
+end
+
+local function renderProfileEditor(K, user, viewing)
+    local mod, ui = K.mod, K.ui
+    local p, index = user.profiles[user.active], user.active
+    syncProfileBuffers(K, p)
+    ui.editing = false
+    local spacing = imgui.GetStyle().ItemSpacing.x
+
+    -- name + delete
+    local trash = getImGuiFontIcon('TRASH')
+    local trashW = imgui.CalcTextSize(trash).x + imgui.GetStyle().FramePadding.x * 2
+    imgui.PushItemWidth(imgui.GetContentRegionAvail().x - trashW - spacing)
+    imgui.InputText('##profname', ui.nameBuf, sizeof(ui.nameBuf))
+    imgui.PopItemWidth()
+    if imgui.IsItemActive() then ui.editing = true end
+    if imgui.IsItemDeactivatedAfterEdit() then mod.renameProfile(p, _str(ui.nameBuf)) end
+    imgui_funcs.CustomTooltip('Profile name')
+    imgui.SameLine()
+    if #user.profiles > 1 then
+        if imgui.Button(trash .. '##profdel') then
+            askProfileConfirm(K, ('Delete the profile "%s"?'):format(p.name), function()
+                mod.removeProfile(index, viewing)
+                ui.bufProfile = nil
+            end)
+        end
+        imgui_funcs.CustomTooltip('Delete this profile')
+    else
+        imgui.TextDisabled('%s', trash)
+        imgui_funcs.CustomTooltip('The last profile cannot be deleted.')
+    end
+
+    -- source
+    local half = (imgui.GetContentRegionAvail().x - spacing) / 2
+    if profileSegment(getImGuiFontIcon('LINK') .. ' URL', p.source == 'url', half) then
+        mod.setSource(p, 'url')
+        ui.showPicker = false
+    end
+    imgui_funcs.CustomTooltip(K.urlSourceTip)
+    imgui.SameLine()
+    if profileSegment(getImGuiFontIcon('PEN') .. ' Manual', p.source == 'manual', half) then
+        mod.setSource(p, 'manual')
+        ui.showPicker = true
+    end
+    imgui_funcs.CustomTooltip(('Pick %s yourself. The current list is kept as the starting point.'):format(K.words))
+
+    if p.source == 'url' then
+        local label = getImGuiFontIcon('DOWNLOAD') .. ' Fetch'
+        local btnW = imgui.CalcTextSize(label).x + imgui.GetStyle().FramePadding.x * 2
+        imgui.PushItemWidth(imgui.GetContentRegionAvail().x - btnW - spacing)
+        if imgui.InputText('##profurl', ui.urlBuf, sizeof(ui.urlBuf), imgui.InputTextFlags.EnterReturnsTrue) then
+            mod.setUrl(p, _str(ui.urlBuf))
+            mod.fetch(p)
+        end
+        imgui.PopItemWidth()
+        if imgui.IsItemActive() then ui.editing = true end
+        if imgui.IsItemDeactivatedAfterEdit() then mod.setUrl(p, _str(ui.urlBuf)) end
+        imgui_funcs.CustomTooltip(K.urlTip)
+        imgui.SameLine()
+        if imgui.Button(label) then
+            mod.setUrl(p, _str(ui.urlBuf))
+            mod.fetch(p, function(ok, result)
+                if ok then profileNote(K, ('Fetched %d %s.'):format(result, K.words)) end
+            end)
+        end
+        imgui_funcs.CustomTooltip('Replace this list with the one at the URL. A failed fetch keeps the current list.')
+
+        profAutoFetch[0] = p.autoFetch == true
+        if imgui.Checkbox('Auto-fetch', profAutoFetch) then mod.setAutoFetch(p, profAutoFetch[0]) end
+        imgui_funcs.CustomTooltip('Fetch at startup and whenever this profile becomes active.')
+        imgui.SameLine()
+    else
+        local label = getImGuiFontIcon('CHECK') .. ' Apply'
+        local btnW = imgui.CalcTextSize(label).x + imgui.GetStyle().FramePadding.x * 2
+        if ui.textTooLong then
+            imgui.AlignTextToFramePadding()
+            imgui.TextDisabled('%s', ('Too many %s to edit as text - use the list below.'):format(K.words))
+        else
+            imgui.PushItemWidth(imgui.GetContentRegionAvail().x - btnW - spacing)
+            local submitted = imgui.InputText('##proftext', ui.textBuf, sizeof(ui.textBuf), imgui.InputTextFlags.EnterReturnsTrue)
+            imgui.PopItemWidth()
+            if imgui.IsItemActive() then ui.editing = true end
+            imgui_funcs.CustomTooltip(K.textTip)
+            imgui.SameLine()
+            if imgui.Button(label) or submitted then
+                local set, count, invalid = mod.parseText(_str(ui.textBuf))
+                mod.setItems(p, set)
+                if #invalid > 0 then
+                    profileNote(K, ('%d %s set, ignored: %s'):format(count, K.words, table.concat(invalid, ' ', 1, math.min(#invalid, 6))), false)
+                else
+                    profileNote(K, ('%d %s set.'):format(count, K.words))
+                end
+                ui.bufProfile = nil
+            end
+        end
+
+        local third = (imgui.GetContentRegionAvail().x - spacing * 2) / 3
+        if profileSegment('Selected', not ui.showPicker, third) then ui.showPicker = false end
+        imgui.SameLine()
+        if profileSegment(K.pickerLabel, ui.showPicker, third) then ui.showPicker = true end
+        imgui_funcs.CustomTooltip(K.pickerTip)
+        imgui.SameLine()
+        profSegSize.x, profSegSize.y = third, 0
+        if imgui.Button(getImGuiFontIcon('ERASER') .. ' Clear', profSegSize) and (p.count or 0) > 0 then
+            askProfileConfirm(K, ('Remove all %d %s from "%s"?'):format(p.count, K.words, p.name), function()
+                mod.setItems(p, {})
+            end)
+        end
+    end
+
+    -- status line + copy
+    local status, ok = profileStatusText(K, p)
+    local note = ui.note
+    if note and os.clock() - note.at < 4 then status, ok = note.text, note.ok end
+    local copyLabel = getImGuiFontIcon('COPY')
+    imgui.AlignTextToFramePadding()
+    if ok then imgui.TextDisabled('%s', status) else imgui_funcs.TextColoredRGB('{FF6B6B}' .. status) end
+    imgui.SameLine(imgui.GetWindowContentRegionWidth() - imgui.CalcTextSize(copyLabel).x - imgui.GetStyle().FramePadding.x * 2)
+    if imgui.Button(copyLabel .. '##profcopyitems') then
+        local _, text = profileItems(K, p)
+        setClipboardText(text)
+        profileNote(K, K.Words .. ' copied.')
+    end
+    imgui_funcs.CustomTooltip('Copy the ' .. K.words)
+
+    imgui.Separator()
+    if imgui.BeginChild('##proflist', imgui.ImVec2(0, 0), false) then
+        local items = profileItems(K, p)
+        if p.source == 'manual' and ui.showPicker then
+            K.drawPicker(K, p)
+        elseif K.id == 'skins' and #items == 0 then
+            emptyHint(p.source == 'url' and K.emptyUrl or K.emptyManual)
+        else
+            K.drawList(K, p, items)
+        end
+    end
+    imgui.EndChild()
+end
+
+--- The whole window body for one kind: user row, sidebar, editor.
+local function renderProfileWindow(K)
+    local current = K.mod.currentUser()
+    local viewing = K.ui.viewUser or current
+    renderProfileUserRow(K, current, viewing)
+    local user = K.mod.user(viewing)
+    if viewing ~= current then
+        imgui.TextDisabled('%s', ('These profiles apply when you play as %s.'):format(viewing))
+    end
+    imgui.Spacing()
+
+    if imgui.BeginChild('##profsidebar', imgui.ImVec2(scaleM.f(PROFILE_SIDEBAR_W), 0), false) then
+        renderProfileSidebar(K, user, viewing)
+    end
+    imgui.EndChild()
+    imgui.SameLine()
+    if imgui.BeginChild('##profeditor', imgui.ImVec2(0, 0), false, imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
+        renderProfileEditor(K, user, viewing)
+    end
+    imgui.EndChild()
+end
+
+local function renderFactionSkins()
+    local skinList = cachedList("factionSkins", 0.25, function()
+        local list, active = {}, {}
+        for skinId in pairs(factions.skins) do list[#list + 1] = tonumber(skinId) end
+        table.sort(list)
+        for name in pairs(factions.active) do active[#active + 1] = name end
+        table.sort(active)
+        return { list = list, status = 'Guarding: ' .. (#active > 0 and table.concat(active, ', ') or 'none') }
+    end)
+
+    sharedStyleM.card({
+        title = function() return 'Faction skins' end,
+        right = function() return 'read-only' end,
+        status = function() return skinList.status end,
+    })
+    imgui.PushTextWrapPos(0)
+    imgui.TextDisabled('%s', 'These are the skins the factions you guard use. They are built into autobind and are only checked when "Use Skins" is on; otherwise guarding goes by player colour.')
+    imgui.PopTextWrapPos()
+    imgui.Separator()
+    if imgui.BeginChild('##factionskins', imgui.ImVec2(0, 0), false) then
+        if #skinList.list == 0 then
+            emptyHint('No faction is being guarded right now.')
+        else
+            drawSkinGrid(skinList.list)
+        end
+    end
+    imgui.EndChild()
 end
 
 local function renderSkins()
     waitAndLoadTexture("skins") -- on-demand: atlas loads on first open
     local mode = _str(Settings.mode)
     imgui.PushFont(fontData.medium.ptr)
-    imgui.PushStyleVarFloat(imgui.StyleVar.ScrollbarSize, skinScrollSize[0])
-    if mode == "Family" or mode == "Civilian" then
-        if not menu.Skins.editingSkins[0] then
-            imgui.SetCursorPos(cursorMenuPos)
-            
-
-            imgui.PushItemWidth(skinUrlWidth[0])
-            imgui.InputText('##skins_url', AutoVest.skinsUrl, sizeof(AutoVest.skinsUrl))
-
-            local skinsUrl = _str(AutoVest.skinsUrl)
-            imgui_funcs.CustomTooltip(string.format('URL to fetch skins from, must be a JSON array of skin IDs,\n%s "%s"', skinLinkIcon, skinsUrl))
-            imgui.PopItemWidth()
-
-            imgui.SameLine()
-
-            if imgui.Button("Fetch") then
-                coreM.fetchJsonDataDirectlyFromURL(skinsUrl, function(data)
-                    if type(data) ~= "table" then
-                        formattedAddChatMessage("Failed to fetch skins, check the URL and your connection.")
-                        return
-                    end
-                    for _, skinId in ipairs(data) do
-                        AutoVest.skins[tostring(skinId)] = true
-                    end
-                end)
-            end
-            imgui_funcs.CustomTooltip("Fetches skins from provided URL")
-            imgui.SameLine()
-            imgui.Checkbox("Auto", AutoVest.autoFetchSkins)
-            imgui_funcs.CustomTooltip("Fetch skins at startup")
-            imgui.SameLine()
-
-            if imgui.Button("Clear") then
-                AutoVest.skins = {}
-            end
-
-            local skinList = cachedList("familySkins", 0.25, function()
-                local list = {}
-                for skinId, _ in pairs(AutoVest.skins) do
-                    list[#list + 1] = tonumber(skinId)
-                end
-                table.sort(list)
-                copy(skinSelectedText, table.concat(list, ","))
-                list[#list + 1] = "__edit_button__"
-                return { list = list }
-            end).list
-
-            imgui.SetCursorPosX(scaleM.f(8))
-            imgui.PushItemWidth(skinSelectedWidth[0])
-            imgui.InputText("##selected_skins", skinSelectedText, sizeof(skinSelectedText), imgui.InputTextFlags.ReadOnly)
-            imgui.PopItemWidth()
-            imgui_funcs.CustomTooltip("Selected skins used in family or civilian mode")
-
-            imgui.SameLine()
-
-            if imgui.Button(getImGuiFontIcon("COPY")) then
-                setClipboardText(_str(skinSelectedText))
-            end
-            imgui_funcs.CustomTooltip("Copy selected skin IDs to clipboard")
-
-            imgui.SetCursorPosX(scaleM.f(8))
-            skinChildSize.y = menu.Skins.size.y - imgui.GetCursorPos().y - scaleM.f(8)
-            if imgui.BeginChild("mainSkinList", skinChildSize, false) then
-                local startPos = imgui.GetCursorPos()
-                for index, skinId in ipairs(skinList) do
-                    local column = (index - 1) % skinColumns[0]
-                    local row = math.floor((index - 1) / skinColumns[0])
-                    local posX = startPos.x + column * (skinImageSize.x + skinSpacing[0])
-                    local posY = startPos.y + row * (skinImageSize.y + (skinSpacing[0] / 4) + scaleM.f(5))
-                    imgui.SetCursorPosX(posX)
-                    imgui.SetCursorPosY(posY)
-                    
-                    if skinId == "__edit_button__" then
-                        if imgui.Button(" Edit\nSkins", skinBlankSize) then
-                            menu.Skins.editingSkins[0] = not menu.Skins.editingSkins[0]
-                        end
-                        imgui_funcs.CustomTooltip("Edit the skin list")
-                    else
-                        if imguiTextures.skins ~= nil then
-                            local u0, v0, u1, v1 = getTextureRect(SKINS_ATLAS, tonumber(skinId))
-                            imgui.Image(imguiTextures.skins, imgui.ImVec2(skinImageSize.x, skinImageSize.y),
-                                    imgui.ImVec2(u0, v0), imgui.ImVec2(u1, v1))
-                        end
-                        --imgui.Button(imguiTextures.skins ~= nil and "" or "No\nTexture", skinBlankSize)
-                        imgui_funcs.CustomTooltip("Skin " .. skinId)
-                    end
-                end
-            end
-            imgui.EndChild()
+    imgui.SetCursorPos(cursorMenuPos)
+    if imgui.BeginChild('##skinsbody', imgui.ImVec2(0, 0), false, imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
+        if mode == "Faction" then
+            renderFactionSkins()
         else
-            imgui.SetCursorPos(cursorMenuPos)
-            skinChildSize.y = menu.Skins.size.y - imgui.GetCursorPos().y - scaleM.f(8)
-            if imgui.BeginChild("SkinList", skinChildSize, false) then
-                imgui.SetCursorPosY(imgui.GetScrollY())
-                if imgui.BeginChild("ReturnButton", skinReturnButtonSize, false) then
-                    if imgui.Button(skinReturnIcon) then
-                        menu.Skins.editingSkins[0] = not menu.Skins.editingSkins[0]
-                    end
-                    imgui_funcs.CustomTooltip("Return to the main menu")
-                end
-                imgui.EndChild()
-
-                imgui.SetCursorPosY(0)
-                local startPos = imgui.GetCursorPos()
-                for skinId = 0, 311 do
-                    local column = skinId % skinColumns[0]
-                    local row = math.floor(skinId / skinColumns[0])
-                    local posX = startPos.x + column * (skinImageSize.x + skinSpacing[0])
-                    local posY = startPos.y + row * (skinImageSize.y + (skinSpacing[0] / 4) + scaleM.f(5))
-                    imgui.SetCursorPosX(posX)
-                    imgui.SetCursorPosY(posY)
-
-                    local isSelected = AutoVest.skins[tostring(skinId)] == true
-                    if isSelected then
-                        imgui.PushStyleColor(imgui.Col.Button, imguiRGBA["REALGREEN2"])
-                        imgui.PushStyleColor(imgui.Col.ButtonHovered, imguiRGBA["REALGREEN3"])
-                        imgui.PushStyleColor(imgui.Col.ButtonActive, imguiRGBA["REALGREEN"])
-                    end
-
-                    if imguiTextures.skins ~= nil then
-                        local u0, v0, u1, v1 = getTextureRect(SKINS_ATLAS, skinId)
-                        imgui.Image(imguiTextures.skins, imgui.ImVec2(skinImageSize.x, skinImageSize.y), imgui.ImVec2(u0, v0), imgui.ImVec2(u1, v1))
-                    end
-
-                    --[[if imgui.Button(imguiTextures.skins ~= nil and "" or "No\nTexture", skinBlankSize) then
-                        if isSelected then
-                            AutoVest.skins[tostring(skinId)] = nil
-                        else
-                            AutoVest.skins[tostring(skinId)] = true
-                        end
-                    end]]
-                    
-
-                    if isSelected then
-                        imgui.PopStyleColor(3)
-                    end
-
-                    imgui_funcs.CustomTooltip("Skin " .. skinId)
-                end
-            end
-            imgui.EndChild()
+            renderProfileWindow(skinsKind)
         end
-    elseif mode == "Faction" then
-        local skinList = cachedList("factionSkins", 0.25, function()
-            local list = {}
-            for skinId, _ in pairs(factions.skins) do
-                list[#list + 1] = skinId
-            end
-            table.sort(list, function(a, b) return tonumber(a) < tonumber(b) end)
-            return { list = list }
-        end).list
-
-        imgui.SetCursorPos(cursorMenuPos)
-        skinChildSize.y = menu.Skins.size.y - imgui.GetCursorPos().y - 8
-        if imgui.BeginChild("SkinList", skinChildSize, false) then
-            local startPos = imgui.GetCursorPos()
-            for index, skinId in ipairs(skinList) do
-                local isSelected = factions.skins[skinId] == true
-                if isSelected then
-                    local column = (index - 1) % skinColumns[0]
-                    local row = math.floor((index - 1) / skinColumns[0])
-                    local posX = startPos.x + column * (skinImageSize.x + skinSpacing[0])
-                    local posY = startPos.y + row * (skinImageSize.y + (skinSpacing[0] / 4) + scaleM.f(5))
-                    imgui.SetCursorPosX(posX)
-                    imgui.SetCursorPosY(posY)
-
-                    if imguiTextures.skins ~= nil then
-                        local u0, v0, u1, v1 = getTextureRect(SKINS_ATLAS, skinId)
-                        imgui.Image(imguiTextures.skins, imgui.ImVec2(skinImageSize.x, skinImageSize.y),
-                                imgui.ImVec2(u0, v0), imgui.ImVec2(u1, v1))
-                    end
-                    
-                    --imgui.Button(imguiTextures.skins ~= nil and "" or "No\nTexture", skinBlankSize)
-                    imgui_funcs.CustomTooltip("Skin " .. skinId)
-                end
-            end
-        end
-        imgui.EndChild()
+        renderProfileConfirm(skinsKind)
     end
+    imgui.EndChild()
     imgui.PopFont()
-
-    imgui.PopStyleVar()
 end
 
 local function renderNames()
-    waitAndLoadTexture("skins") -- on-demand: shares the skins atlas
     imgui.PushFont(fontData.medium.ptr)
-
     imgui.SetCursorPos(cursorMenuPos)
-    local url = _str(AutoVest.namesUrl)
-    imgui.PushItemWidth(NameUrlWidth[0])
-    imgui.InputText('##names_url', AutoVest.namesUrl, sizeof(AutoVest.namesUrl))
-    imgui_funcs.CustomTooltip(string.format("%s '%s'", NameLinkIcon, url))
-    imgui.SameLine()
-    imgui.PopItemWidth()
-    if imgui.Button("Fetch") then
-        coreM.fetchJsonDataDirectlyFromURL(url, function(data)
-            if type(data) ~= "table" then
-                formattedAddChatMessage("Failed to fetch names, check the URL and your connection.")
-                return
-            end
-            for _, name in ipairs(data) do
-                AutoVest.names[tostring(name)] = true
-            end
-            NewNames = {}
-        end)
-    end
-    imgui_funcs.CustomTooltip("URL to fetch names must be a JSON formatted array of names.")
-    imgui.SameLine()
-    imgui.Checkbox("Auto", AutoVest.autoFetchNames)
-    imgui_funcs.CustomTooltip("Fetch names at startup")
-    imgui.SameLine()
-
-    if imgui.Button("Clear") then
-        AutoVest.names = {}
-    end
-
-    imgui.SetCursorPosX(scaleM.f(8))
-    local getCursorPos = imgui.GetCursorPos()
-    NameChildSize.y = menu.Names.size.y - getCursorPos.y - 8
-    if imgui.BeginChild("##names", NameChildSize, false) then
-        imgui.PushStyleVarVec2(imgui.StyleVar.ItemSpacing, NameItemSpacing)
-
-        local index = 0
-        for name, _ in pairs(AutoVest.names) do
-            if not NewNames[name] then
-                imgui.PushItemWidth(NameInputWidth[0])
-                copy(NameBuffer, name, sizeof(NameBuffer))
-                if imgui.InputText('##Nickname'..name, NameBuffer, sizeof(NameBuffer), imgui.InputTextFlags.EnterReturnsTrue) then
-                    AutoVest.names[name] = nil
-                    AutoVest.names[_str(NameBuffer)] = true
-                end
-                imgui.PopItemWidth()
-                imgui.SameLine()
-                imgui.SetCursorPosX(imgui.GetCursorPosX() - scaleM.f(4))
-                if imgui.Button("x##"..name) then
-                    AutoVest.names[name] = nil
-                end
-                index = index + 1
-                if index % NameRowCount[0] ~= 0 then
-                    imgui.SameLine()
-                end
-            end
-        end
-
-        for name, _ in pairs(NewNames) do
-            imgui.PushItemWidth(NameInputWidth[0])
-            copy(NameBuffer, name, sizeof(NameBuffer))
-            if imgui.InputText('##Nickname'..name, NameBuffer, sizeof(NameBuffer), imgui.InputTextFlags.EnterReturnsTrue) then
-                NewNames[name] = nil
-                AutoVest.names[name] = nil
-                AutoVest.names[_str(NameBuffer)] = true
-            end
-            imgui.PopItemWidth()
-            imgui.SameLine()
-            imgui.SetCursorPosX(imgui.GetCursorPosX() - scaleM.f(4))
-            if imgui.Button("x##"..name) then
-                NewNames[name] = nil
-                AutoVest.names[name] = nil
-            end
-            index = index + 1
-            if index % NameRowCount[0] ~= 0 then
-                imgui.SameLine()
-            end
-        end
-        imgui.PopStyleVar()
-
-        if imgui.Button("Add Name", NameAddButtonSize) then
-            local newName = "Name"
-            AutoVest.names[newName] = true
-            NewNames[newName] = true
-        end
+    if imgui.BeginChild('##namesbody', imgui.ImVec2(0, 0), false, imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
+        renderProfileWindow(namesKind)
+        renderProfileConfirm(namesKind)
     end
     imgui.EndChild()
-
     imgui.PopFont()
 end
 

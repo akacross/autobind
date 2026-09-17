@@ -56,13 +56,19 @@
             onAvailable = function(remote) ... end,   -- raise your prompt
             onBegin     = function() ... end,         -- persist updateInProgress
             onFail      = function(why) ... end,
+            -- 0.2.0, optional: a release manifest. With it an update installs
+            -- the entry AND every library the new release needs (see
+            -- akacross.deps TIER 2); without it, or when it cannot be
+            -- fetched, only the entry is replaced, as before.
+            mod         = 'hud',
+            manifestUrl = function() return updateJsonUrl end,
         }
 
         updater:check(announce)   -- announce = also say "up to date"
         updater:install()         -- what the prompt's Confirm calls
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.2.0' }
 
 local Updater = {}
 Updater.__index = Updater
@@ -91,7 +97,11 @@ function M.new(cfg)
         onAvailable = cfg.onAvailable or function() end,
         onBegin     = cfg.onBegin or function() end,
         onFail      = cfg.onFail or function() end,
+        mod         = cfg.mod,
+        manifestUrl = cfg.manifestUrl,
+        decodeJson  = cfg.decodeJson,
         pending     = nil,
+        release     = nil,   -- the pending release's manifest, when it had one
     }, Updater)
 end
 
@@ -194,6 +204,36 @@ function Updater:pendingVersion() return self.pending end
     silent check at startup does not.
 ]]
 function Updater:check(announce)
+    local manifestUrl = resolve(self.manifestUrl)
+    local decode = self.decodeJson or decodeJson
+    if manifestUrl and self.mod and self.versionFile and type(decode) == 'function' then
+        local path = self.versionFile .. '.update.json'
+        local deps = require('akacross.deps')
+        M.fetch({{url = manifestUrl, path = path, replace = true}}, function(started)
+            local file = started and io.open(path, 'r')
+            local content = file and file:read('*a')
+            if file then file:close() end
+            local okDecode, data = pcall(decode, content or '')
+            local release = okDecode and type(data) == 'table' and type(data.modules) == 'table'
+                and deps.checkManifest(data.modules)
+            if not (release and release.mod == self.mod and type(release.version) == 'string') then
+                -- No usable manifest (an older release branch): the plain
+                -- version file still works.
+                return self:checkVersionFile(announce)
+            end
+            if deps.compareVersions(self.version, release.version) < 0 then
+                self.pending, self.release = release.version, release
+                self.onAvailable(release.version)
+            elseif announce then
+                self.say(('Up to date (%s).'):format(self.version))
+            end
+        end)
+        return
+    end
+    return self:checkVersionFile(announce)
+end
+
+function Updater:checkVersionFile(announce)
     local url = resolve(self.versionUrl)
     local path = self.versionFile
     if not (url and path) then return end
@@ -245,13 +285,33 @@ end
     handle is still on either file.
 ]]
 function Updater:install()
+    local deps = require('akacross.deps')
+    if self.release and deps.installRelease then
+        self.say(('Downloading %s %s and the libraries it needs...'):format(self.label, self.release.version))
+        deps.installRelease({
+            manifest = self.release,
+            mod = self.mod,
+            scriptPath = self.scriptPath,
+            log = self.log,
+            beforeInstall = function() self.onBegin() end,
+        }, function(ok, message, count)
+            if not ok then
+                self.onFail(message)
+                self.say(('Update failed: %s. Your copy is untouched.'):format(tostring(message)))
+                return
+            end
+            self.say(('Update installed (%d file(s)). Reloading the script now.'):format(count or 0))
+            self.reload()
+        end)
+        return
+    end
+
     local url = resolve(self.scriptUrl)
     if not url then
         self.onFail('no update URL')
         return
     end
 
-    local deps = require('akacross.deps')
     local staging = self.scriptPath .. '.new'
     os.remove(staging)
 

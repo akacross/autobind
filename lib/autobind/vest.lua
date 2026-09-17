@@ -11,7 +11,12 @@
     that is its job until the entry itself is ever converted.
 ]]
 
-local M = { _VERSION = '0.2.0' }
+local M = { _VERSION = '0.2.1' }
+
+-- Family/Civilian skin lists are per-username profiles now (pure module, safe
+-- to top-require whatever the entry's require order).
+local skinsM = require('autobind.skins')
+local namesM = require('autobind.names')
 
 local function resetAccepterAndBodyguard()
     accepter = deepCopyCdata(accepterDefaults)
@@ -30,18 +35,18 @@ end
 
 local modeTypes = {
     Civilian = function(playerData)
-        return AutoVest.skins[tostring(playerData.skinId)] ~= nil -- Family skins are used for civilian mode
+        return skinsM.hasSkin(playerData.skinId) -- Family skins are used for civilian mode
     end,
     Faction = function(playerData)
         return factions.colors[colors.stripAlpha(playerData.playerColor)] and (not AutoVest.useSkins[0] or factions.skins[playerData.skinId]) ~= nil
     end,
     Family = function(playerData)
-        return AutoVest.skins[tostring(playerData.skinId)] ~= nil
+        return skinsM.hasSkin(playerData.skinId)
     end
 }
 
 local function vestModeConditions(playerData)
-    if (AutoVest.everyone[0]) or (AutoVest.useNames[0] and AutoVest.names[playerData.playerName]) or (modeTypes[_str(Settings.mode)](playerData)) then
+    if (AutoVest.everyone[0]) or (AutoVest.useNames[0] and namesM.has(playerData.playerName)) or (modeTypes[_str(Settings.mode)](playerData)) then
         return true
     end
     return false

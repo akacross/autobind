@@ -93,7 +93,7 @@
     load, the tests pass fakes through setup().
 ]]
 
-local M = { _VERSION = '0.2.0' }
+local M = { _VERSION = '0.3.0' }
 
 local render = require('akacross.render')
 
@@ -239,6 +239,20 @@ end
 function nativeBackend.texture(tex, x, y, w, h, angle, color)
     if tex == nil or not natives.drawTexture then return end
     natives.drawTexture(tex, x, y, w, h, angle or 0, color)
+end
+
+--[[
+    textureUV - one cell of a texture atlas.
+
+    The native renderer CANNOT do this: renderDrawTexture takes a texture and a
+    rectangle on screen, and there is no way to say "this part of it". So the
+    native backend declines (returns false) and the caller keeps its per-file
+    textures; the ImGui backend, which draws through AddImage and already takes
+    UVs, does it. That is what lets hud ship one DXT5 icon atlas instead of 46
+    PNGs while the native path still works.
+]]
+function nativeBackend.textureUV()
+    return false
 end
 
 function nativeBackend.loadTexture(path)
@@ -490,6 +504,19 @@ end
 
 function M.texture(tex, x, y, w, h, angle, color)
     return active.texture(tex, x, y, w, h, angle, color)
+end
+
+--[[
+    textureUV(tex, x, y, w, h, angle, color, u0, v0, u1, v1) -> drew?
+
+    One cell of an atlas. OPTIONAL, not part of CONTRACT: the native renderer
+    has no way to express it (renderDrawTexture takes a whole texture), so it
+    returns false and a consumer keeps whatever per-file textures it had. Ask
+    `draw.can('atlas')` before building an atlas path around it.
+]]
+function M.textureUV(tex, x, y, w, h, angle, color, u0, v0, u1, v1)
+    if not active.textureUV then return false end
+    return active.textureUV(tex, x, y, w, h, angle, color, u0, v0, u1, v1)
 end
 
 function M.loadTexture(path)

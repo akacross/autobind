@@ -4,6 +4,296 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b58] - 2026-09-17 - an update window that shows its work
+
+### Changed
+- **The update window is rebuilt (580x500).** It shows what an update will do before
+  it does it: a status card (update/beta/required/up to date/failed, channel,
+  publish date and author), installed/latest/stable versions and the source
+  URL, and a **Files** list read from the release manifest - every file to
+  download with its version change, what is new, what is already fine
+  (**Show unchanged**) and any conflict with another installed mod, with a
+  tooltip naming which mods need each file. **Update plan** / **Reinstall plan**
+  preview either action. **Update** is enabled only when a check has found a
+  release with a publish date and the plan has no conflict. The failed-check
+  path used to fill in today's date, so the window showed a plausible
+  "published today" and allowed Update on it. **Reinstall** (new) downloads the
+  release again - the script plus its own files - without replacing a
+  third-party DLL or downgrading a shared library another mod needs newer.
+  **Check again**, Changes, GitLab (with copy) and Beta stay in the window.
+- **Settings card.** The "Handed to other scripts: manual gearbox, speedometer,
+  wanted list, fast map, vehicle storage" line is gone: those features were
+  deleted from autobind in the split rather than left to stand down, so it
+  listed things autobind no longer has. The card is one line (mode and server).
+
+### Added
+- **The update window knows when the installed build is NEWER than the
+  release** - a development copy, or a beta build whose owner turned Beta off
+  and got answered with main. Both used to read "up to date" with a live Update
+  button that would install an older entry over newer modules.
+  - New `ahead` status. The card says which it is: "Development build: no
+    branch publishes this version" or "This is a beta build and Beta updates
+    are off, so the check answered with main", with a **Turn Beta back on**
+    button for the second.
+  - Update becomes **Downgrade**, dead until **Allow downgrade** is ticked.
+  - A downgrade pins this mod's OWN files to that release's copies
+    (`deps.pinOwnFiles`, new `=<version>` exact ranges) - an entry and its
+    modules are one set, and "at least" would leave newer modules under an
+    older entry. Shared `akacross` libraries keep `>=`, so going back cannot
+    drag one out from under another installed mod. Those rows read
+    `0.3.9 -> 0.3.8 (back)`.
+  - `core.releaseKind()` ("release" / "beta_build" / "development" / "unknown")
+    from both branch manifests, and a development build records itself in the
+    sync state so startup stops asking for a manifest no branch can serve.
+
+- **Every file in a release is hashed (SHA-256), and the hash is what counts.**
+  - **`akacross.hash` 0.1.0** (new, shared): `crypto_lua.dll`'s native sha256
+    when the install has it, else a pure-LuaJIT implementation (~99 MB/s, NIST
+    vectors in `hash_test.lua`). Files stream in 64 KB chunks.
+  - **Downloads are verified against the manifest** before anything installs -
+    a stale CDN copy or a truncated-but-valid Lua file passes "it parses" and
+    fails this. A mismatch discards the whole batch.
+  - **A file whose version matches but whose bytes do not is reported as
+    modified here**, not overwritten: that is someone editing a library in
+    place (this repo is also a game folder). An update leaves it alone and says
+    so; only **Reinstall** replaces it with the published copy.
+  - **Hashes are cached** in `config/akacross/hashes.lua` against each file's
+    size and modification time, so a normal launch hashes nothing.
+  - The generator writes `sha256`/`size` per file and for the entry, and the
+    release checks compare hashes rather than text.
+
+- **Assets are in the manifest too** (`akacross.deps` 0.7.0, `assets` section):
+  the files under `resource/` a mod draws with - autobind's skin atlas today,
+  fastmap's map set and hud's icons to follow.
+  - They were fetched only when MISSING, so a REPUBLISHED atlas never reached
+    an existing install. That is the failure the fastmap icon-atlas change ran
+    into: a new DDS layout needs the new DDS. Now each asset carries a sha256
+    and a size, and a changed hash is fetched.
+  - **`lazy` assets** are listed but not downloaded at startup: the skin atlas
+    is 20 MB and is only needed when the Skins window is first opened, so the
+    texture loader asks for that one asset then.
+  - A failed primary download falls back to the other variant once (the PNG
+    beside a DDS), which is what the old `fallbackUrl` pair did.
+  - The entry declares them in an `ASSETS` table (literal paths and URLs - the
+    generator reads them out of the file), `--assets-root` hashes them into the
+    manifest, and the update window lists them with their download size.
+
+- **The skin atlas loads without the hitch.** `sa_skins.dds` was 4012x3928 -
+  not power-of-two - and a mipmapped D3D9 texture with a non-POT dimension is
+  decompressed AND RESCALED at load. That rescale is the cost (the fastmap icon
+  strip measured 73 ms at 4096x68 against ~4 ms once padded), and the skin
+  atlas was the one asset never repadded. It is 4096x4096 now, the artwork
+  unmoved in the top-left and the original DXT5 blocks copied across rather
+  than re-encoded, so nothing is re-compressed twice. `SKINS_ATLAS.atlas_sizes`
+  follows, since the UVs are x/W and y/H.
+- **fastmap and hud declare their assets too.** fastmap: the map, the icon
+  strip, and the HD map as `lazy` (11 MB nobody needs until HD is turned on).
+  hud: one icon atlas.
+- **hud's 46 weapon icons are a DXT5 atlas** (1024x1024, 128 px cells, ids in
+  order with 19-21 skipped). One read and a free GPU decode instead of 46 reads
+  and 46 PNG decodes, and one file to fetch instead of 46 URLs.
+  - Only the ImGui renderer can draw a cell, so `akacross.draw` grew an
+    optional `textureUV` (declined by the native backend, which has no way to
+    name a sub-rectangle) and a `can('atlas')` capability.
+  - hud's DEFAULT renderer is the native one, so the per-icon files are DXT5
+    now as well and are preferred over the PNGs - the same free decode without
+    an atlas. The PNGs remain the fallback.
+  - `lib/hud/test/icons_test.lua` pins hud's UV maths against the generator's
+    layout (285 checks): they are two separate pieces of arithmetic and a
+    mismatch would draw the wrong weapon.
+
+### Fixed
+- **Update could be pressed without a release.** The failed-check path (and the
+  initial state) filled `date`/`time` with the current time, so the window read
+  "published today" and the button went live on it. They are "N/A" until a
+  check succeeds; `core.hasRelease()` gates both buttons and `updateScript`.
+
+### Added
+- `core.hasRelease()`, `core.releasePlan(force)` (the plan the window shows,
+  cached 2 s) and `core.reinstallScript()`.
+- `akacross.deps` 0.5.1: `plan` returns a row for every file (keep / update /
+  install / reinstall / conflict) and takes `force = <mod>` for a reinstall;
+  `deps.planRelease(cfg)` plans an update or reinstall for display, and
+  `installRelease` takes `force`. Tests cover the reinstall rules: a
+  presence-only third-party file is never replaced, and a shared library
+  another mod needs newer is never downgraded.
+
+### Versions
+- `akacross.hash` 0.1.0 (new), `akacross.deps` 0.7.0, `akacross.draw` 0.3.0,
+  `akacross.draw_imgui` 0.2.0, `autobind.core` 0.4.0, `autobind.ui.menus` 0.3.10.
+- NEW ASSETS MUST BE UPLOADED BY HAND to gitlab.com/akacross/assets (it is not
+  reachable from the build machine): the repadded `sa_skins.dds` and hud's
+  `hud_weapons.dds`/`.png`; hud's per-icon `.dds` go to the hud repo beside the
+  PNGs. The generators are `make_skins_dds.py` and `make_hud_icons_dds.py`.
+
+## [1.8.32b57] - 2026-09-17 - skin and name profiles per username
+
+The Skins and Names windows are rebuilt around profiles. Family and Civilian
+vesting used one global skin list and "Use Names" one global name list, each
+with one URL; every character on the same install shared them. The skin picker
+could not actually select anything - the click handler had been commented out,
+so "Edit Skins" was a read-only grid - and names were edited as a grid of
+free-text boxes that renamed on Enter.
+
+### Added
+- **`akacross.profiles` 0.1.0**, in the shared runtime so any mod can use it:
+  per-username list profiles, URL/Manual sources, validated fetching and the
+  store format. A mod supplies a small kind table (how to parse a response and
+  typed text, how to sort, the default profiles, an optional migration) and
+  registers the store with its config set. Pinned as a required dependency.
+- **`autobind.skins` 0.2.0**, the skin kind, which owns the skin lists. Each SA-MP
+  nickname has its own profile list and its own active profile, stored in
+  `config/autobind/skinprofiles.json` under `users[name]`. The logged-in name is
+  polled about once a second, so switching characters switches lists without a
+  reload. Until a name is known the last one seen is used, and before any name
+  has ever been seen, a `default` entry.
+- **Five default profiles, one URL each.** A name seen for the first time gets
+  `Set 1` - `Set 5`, pointing at the akacross.com skin editor's five lists
+  (`entry_number=1..5`). Each is stored as its own full URL, so any one can be
+  replaced with a user's own share URL without touching the others. Profiles can
+  be added, renamed and deleted; the last one cannot.
+- **A source per profile.** `URL` profiles fetch their list (read-only grid,
+  optional auto-fetch at startup and when the profile becomes active). `Manual`
+  profiles are edited in game: type IDs with ranges (`0, 7, 280-288`) or open
+  **All skins** and click cells to add or remove them. Switching URL -> Manual
+  keeps the current list as the starting point.
+- **Username tools.** A picker to view any stored name's profiles, **Copy from**
+  to clone another name's profiles, and delete for names other than your own.
+- **`autobind.names` 0.1.0 and the same editor for names.** Every nickname has
+  its own name profiles in `config/autobind/nameprofiles.json`. A new name gets
+  **My names** (Manual) and **Shared list** (URL, the branch's `names.json`,
+  auto-fetch off). Manual editing: an Add box, an x on each name, typed names
+  (commas, spaces or new lines; `[AK]` tags and dots allowed, invalid names
+  reported), or **Online** - the players on the server with a filter, click to
+  add or remove. URL lists accept a JSON array or `{"names": [...]}`. A
+  **Use Names** toggle sits in the window. Names still match exactly as SA-MP
+  reports them.
+- **Faction mode note.** The faction grid now says what it is: the built-in
+  skins of the factions being guarded, only checked when "Use Skins" is on.
+
+### Changed
+- The vest check reads `skins.hasSkin()` and `names.has()` (the current name's
+  active profiles) instead of `AutoVest.skins` and `AutoVest.names`.
+- One editor draws both windows; only the list view and picker differ.
+- The first name seeded inherits the old `autovest.json` list, URL and
+  auto-fetch setting into `Set 1`, unless it was still the untouched default
+  (skins 123 and 124). `AutoVest.skins/skinsUrl/autoFetchSkins` stay declared
+  only so that migration can read them. Names migrate the same way: the old
+  list into **My names** (which stays active, since auto-fetched names were
+  merged into it), a custom URL and the auto-fetch flag into **Shared list**,
+  unless it was still the untouched default (Cross_Lynch, Allen_Lynch).
+- A fetched name list now replaces the profile's list instead of being merged
+  into it, the same as skins.
+- A fetch whose URL is edited while the request is in flight is discarded, and
+  a failed or malformed reply still never replaces a working list.
+- **Wider scrollbars in every autobind window.** `apply_custom_style` sets a
+  16px bar (grab 10px, was 2px in the Skins window, which forced 8px) after the
+  shared theme is applied, so the sibling mods keep theirs.
+- Skins window 640x520 (was 495x480), Names window 640x440 (was 495x218).
+
+### Removed
+- `core.applyFetchedSkins` (parsing lives in `autobind.skins`) and the dead
+  Skins-window constants (`skinSelectedText`, `skinChildSize`, `skinUrlWidth`,
+  `skinSelectedWidth`, `skinReturnIcon`, `skinReturnButtonSize`, `skinLinkIcon`,
+  `skinBlankSize`, `skinColumns`, `skinScrollSize`, `menu.Skins.editingSkins`),
+  and the Names ones (`NameBuffer`, `NameItemSpacing`, `NameLinkIcon`,
+  `NameAddButtonSize`, `NameChildSize`, `NameUrlWidth`, `NameInputWidth`,
+  `NameRowCount`, `NewNames`).
+- `test/skins_buffer_test.lua`, replaced by `test/skins_test.lua` (parsing,
+  per-username seeding, migration, profile edits, fetch handling and a
+  carbJsonConfig round trip of the store), plus `test/names_test.lua`.
+
+### Library updates: release manifests replace version pins
+Pins lived in the entry and covered only what the entry itself uses. When one
+library started needing a newer copy of ANOTHER library nothing asked for it,
+the hand-kept pins fell behind their files twice (b54, b55, and hud again in
+b56), and `update.json` `files` overwrote every listed file on update - which
+could hand an older sibling mod a library it cannot use. The satellite mods'
+updater replaced only their entry script, whatever the new entry needed.
+
+- **`akacross.deps` 0.5.0 - the resolver (TIER 2).** Every release carries a
+  generated manifest, `lib/<mod>/manifest.lua`: each file the mod needs with
+  the version it was built against, a URL pinned to the release tag, and a
+  requirement range. `deps.plan` reads every installed mod's manifest and the
+  versions on disk (from file text - never `require()`, so a stale module that
+  would crash on load is still inspected), keeps what satisfies every mod,
+  fetches the highest offered copy that does, and reports a conflict - naming
+  the mods and ranges - instead of installing something that breaks one.
+- **`_COMPAT`.** A library may declare the oldest version it is still a drop-in
+  for; it is raised only on a breaking change, which keeps older mods from
+  receiving that copy.
+- **Editable after release.** The release branch's `update.json` carries the
+  same manifest as `modules`. A maintainer can cap a range (`>=0.8.0 <0.9.0`)
+  or point a file at an older tag's URL, and installs follow it.
+- **Startup.** autobind (before any module is required), hud, driving, fastmap,
+  wanted and vstorage call `deps.sync`: repair missing, stale or incompatible
+  libraries, then reload. Without a manifest for the running version they fetch
+  it once (the branch copy when its version matches, else the tag's); failing
+  that, the missing-files heal from before still runs. An `akacross.deps` too
+  old to have `sync` is refetched once per script version.
+- **Updates.** autobind's `updateScript` and `akacross.updater` 0.2.0 (hud)
+  install through `deps.installRelease` when the release has a manifest: the
+  new entry plus only the libraries it needs, all validated before anything is
+  installed, entry last, refused with the reason on a conflict. Releases
+  without one still update the old way.
+- **Release tooling.** `lib/akacross/test/manifest.lua <mod>` generates
+  `manifest.lua` and merges `modules` (and a `files` list safe for pre-b57
+  clients, including the manifest itself) into `update.json`. Its checks run in
+  every mod's `check.sh`: each owned file has a `_VERSION` and a sane
+  `_COMPAT`, and with `BASELINE=<previous release tree>` a changed file must
+  have a new version and a removed export must raise `_COMPAT`.
+- Removed: the entry's `version =` pins, the module pin list and
+  `depsync.json`. `akacross.draw_imgui` gained the `_VERSION` it lacked.
+
+### Versions
+- `akacross.profiles` 0.1.0 (new, required dependency), `autobind.skins` 0.2.0
+  and `autobind.names` 0.1.0 (new, in the module manifest), `akacross.deps`
+  0.5.0, `akacross.updater` 0.2.0, `akacross.draw_imgui` 0.1.0,
+  `autobind.core` 0.3.8, `autobind.ui.style` 0.3.3, `autobind.ui.menus` 0.3.7,
+  `autobind.vest` 0.2.1. Minimums now come from the release manifest; the b56
+  hud pin drift (0.3.1 against a 0.3.2 file) is the last of its kind.
+
+## [1.8.32b56] - 2026-09-16 - skins from akacross.com, pins that pin
+
+### Changed
+- **AutoVest skins come from the akacross.com API.** The default skin URL is
+  `https://akacross.com/api/skins?user_id=...&entry_number=1&format=json`
+  instead of the static `skins.json` on the GitLab branch. Installs still saved
+  with the old default are moved over on load; a URL set by hand is left alone.
+- **A fetch replaces the list instead of adding to it**, and only after the
+  whole response validates (`status`, `skinlist`, integer IDs 0-311). An empty
+  successful list clears it; a failed or malformed reply keeps the current one.
+  The old handler merged `ipairs(data)` into the selection, so a skin removed
+  upstream never left.
+- Confirm, Names and Skins windows reworked for the shared theme; they no
+  longer show stray scrollbars.
+- `FactionBadge` ignores the `badge.render` claim for now and draws whenever
+  its element is on. The ownership check was hiding it; to be revisited.
+
+### Fixed
+- **Buffer overflow in the Skins panel.** The selected-IDs text was copied into
+  a 256-byte buffer with no size check; all 312 skins need 1138 bytes. The
+  buffer grows before the copy (`test/skins_buffer_test.lua`).
+- **Pins that had fallen behind their files again.** `akacross.imgui_funcs`
+  0.2.1 -> 0.2.2 (the file had grown `mouseCapture`, `mouseAllUp` and
+  `mouseCaptureReset` under an unchanged version) and `akacross.style` 0.7.0 ->
+  0.8.0 (the second time this pin drifted).
+- **A `version` on an optional dependency was never checked.** The pin loop
+  only visited `required` deps, so `akacross.keybinds` - carried for the sibling
+  mods, which cannot repair a stale copy themselves - could ship a fix and reach
+  nobody. Optional deps with a version are now pinned when the module loads, and
+  absence is still left to the downloader. `akacross.keybinds` is pinned 0.1.1.
+
+### Shared runtime carried
+- `akacross.keybinds` 0.1.1: `KEY_ABBREV` keyed on the names `vkeys` actually
+  returns (eight of eleven entries never matched), plus the mouse buttons.
+- `akacross.style` 0.8.0: `tabs()`; caller strings are passed to
+  `Text`/`SetTooltip` as data, so a `%` in a caption cannot break formatting.
+- `akacross.pad` 0.4.0: sniper zoom helpers (`ZOOM`, `sniperZoomIn`,
+  `sniperZoomOut`, `getSniperZoomMode`).
+- `akacross.imgui_funcs` 0.2.2: mouse capture for the rebind editors.
+- `autobind.core` 0.3.6, `autobind.hud` 0.3.2.
+
 ## [1.8.32b55] - 2026-09-03 - one theme, one answer for Escape
 
 Two things autobind had its own copy of now come from the shared runtime, so
@@ -177,6 +467,206 @@ autobind.
   deleted here rather than left to arbitrate, and a deleted feature has nothing
   to contend for. The split mods declare `supersedes = {'autobind'}` and win by
   default against a script that never claims.
+
+## [1.8.32b52] - 2026-07-31 - phantom shifting, actually fixed
+
+b51 diagnosed this correctly but fixed it in the wrong place. Clearing
+`vehicleFlags.bAudioChangingGear` from Lua does not work: the audio entity
+re-raises it after our tick and before the next physics read, and nothing
+guarantees where a MoonLoader tick lands inside the frame. A code patch is in
+force for the whole frame, so it is immune to ordering.
+
+### Fixed
+- **The bucking on the rev limiter.** `0x6B24C9`, the `imm8` of
+  `test al, 0x20` guarding the gear-change body nod in
+  `CAutomobile::ProcessControl`, is patched `20` -> `00` while the manual box is
+  engaged, so the block never runs. It is armed back on for the length of a
+  shift, so a real gear change still kicks the body like stock.
+- **The phantom shift sounds.** `CAEVehicleAudioEntity::JustFinishedAcceleration
+  Loop` (`0x4F5E50`) is the "has the accel sound looped, should I change gear"
+  test. Pinned on the limiter, the audio gearbox steps `m_AuGear`, gets clamped
+  straight back down by `m_AuGear = clamp(min(RealGear, m_AuGear), 1, NumGears-1)`,
+  and retries forever. It is stubbed to `xor eax,eax; ret` once the revs have
+  been pinned for ~0.6 s (`Gearbox.QuietLimiter`).
+
+### Notes
+- Both addresses were verified by disassembling this exact build (1.0 US
+  HOODLUM, md5 `ab3bcfde711302c96140e65fbfebadf5`). The same disassembly
+  independently confirms `m_GasPedal` 0x49C, `m_BrakePedal` 0x4A0,
+  `m_pHandlingData` 0x384 and `m_nModelFlags` 0xCC; and `0x6B210D`'s
+  `and byte [esi+0x42B], 0xDE` - the `skipPhysics` path clearing
+  `bAudioChangingGear` + `bVehicleColProcessed` together - pins the flag to bit 5
+  of `CVehicle + 0x42B`.
+- `JustFinishedAccelerationLoop` has exactly **one** caller (`0x4FC633`), inside
+  the player-only engine path, so no other vehicle's audio is touched.
+- The audio stub is gated on a dwell timer rather than left on, because
+  `m_AuGear` can only climb through the stubbed call and the engine note's pitch
+  is derived from it - stubbing it permanently would ratchet the note down to
+  first-gear pitch and hold it there.
+- **Both patches are reverted by `shutdown()`** from `onScriptTerminate`, the
+  same contract `camera.lua` has. Leave either in and the game's gear feel and
+  engine audio stay broken until it restarts.
+- New **Quiet Limiter** toggle alongside **Shift Kick** in the Driving tab.
+
+## [1.8.32b51] - 2026-07-31 - stop the phantom shifting
+
+### Fixed
+- **The car bucked as if shifting repeatedly while held on the rev limiter, with
+  shift sounds to match, even though the gearbox was correctly holding its
+  gear.** The gear was never the problem - `CAEVehicleAudioEntity` runs a
+  *second*, independent gearbox (`m_AuGear`), stepped by its own acceleration
+  sound loop rather than by `m_nCurrentGear`, and it raises
+  `vehicleFlags.bAudioChangingGear` every time it thinks it shifted.
+  That flag is not cosmetic: `CAutomobile::ProcessControl` reads it and applies
+  `ApplyTurnForce(min(turnMass, 2500) * -0.008 * up, -forward)`, the body nod
+  you feel on a gear change. Its gate - gas > 0.4, brake < 0.1, rolling forward
+  - is precisely the state of a car on the limiter, so the audio box kept
+  "shifting" and the nod kept firing.
+- `gearbox.lua` (`_VERSION` 0.3.0) now owns that flag while the manual box is
+  engaged: cleared every tick, raised for exactly one frame when the driver
+  actually shifts, so a real gear change still kicks the body the way the stock
+  game does and nothing else can.
+- New **Shift Kick** toggle (`Gearbox.ShiftKick`, default on) to drop the nod
+  entirely.
+
+### Notes
+- The flag is bit 29 of the `vehicleFlags` word at `CVehicle + 0x428`. That
+  offset sits on the same cumulative chain that puts `m_GasPedal` at 0x49C and
+  `m_nCurrentGear` at 0x4B4, both confirmed working in game, so it is fixed by
+  construction rather than guessed.
+- The engine *note* still comes from the audio entity's own state machine, which
+  is left alone deliberately - it is what makes the revs track the held gear.
+  Only the physical kick is taken over.
+
+## [1.8.32b50] - 2026-07-31 - gearbox/speedo tuning from in-game frames
+
+Driven by a 569-frame in-game capture of b49 (`speedo/`), which showed up
+behaviour the headless preview could not.
+
+### Fixed
+- **The rev needle was pinned at idle for the lower half of every gear.** The
+  model mapped the gear's band `[prev.max, this.max]` onto `[idle, redline]`, so
+  a driver who short-shifts - who sits *below* `prev.max` - got a flat idle
+  reading that then leapt. In the capture, 148 mph in top read idle and 170 mph
+  read 5500. `gearbox.lua` (`_VERSION` 0.2.0) now uses `vel / gear.MaxVelocity`:
+  a gear's `MaxVelocity` **is** its ratio expressed as a road speed, so this is
+  engine speed directly - continuous across the gear, 1.0 exactly at the
+  limiter. The same frames now read ~6.2k and ~6.4k.
+- **Shift lights went full red at a standstill.** Blipping the throttle in
+  neutral drove the strip from raw revs. Free revving is now capped by
+  `Gearbox.FreeRevCeiling` (0.75) below the redline, and the strip, the upshift
+  arrow and the over-rev state are all gated on `state.driving` - in a driving
+  gear, clutch out, shift cut closed.
+- **The arc was clipped by the panel's rounded corners** at the bottom-left and
+  bottom-right ends. `RADIUS_FRAC` 0.45 -> 0.425 (ASPECT 0.72 -> 0.70) puts ~19
+  design px of clearance there instead of ~11.
+- **The gauge washed out over bright tarmac.** Added a dial-face disc inside the
+  arc, a drop shadow on the speed digits, and raised the default background
+  alpha 0.55 -> 0.82.
+- The `MANUAL` caption hung under the gear block, which is exactly where the
+  needle sweeps at high revs - it was drawn over the needle. Moved to the panel
+  corner, which is dead space at every size.
+
+### Added
+- **Over-rev guard** (`Gearbox.BlockOverRev`, `Gearbox.OverRevLimit` 1.05x): a
+  change into a driving gear is refused when it would land the engine past the
+  limiter. Checked in both directions, not just downshifts - an upshift passes
+  for free, but re-engaging out of neutral does not.
+- Shifting up **out of neutral** now re-engages at the gear matching road speed
+  instead of stepping to first. Without this the over-rev guard would correctly
+  refuse first and strand the driver in neutral, since a sequential box only
+  moves one gate at a time.
+- **Upshift cue**: the gear block brightens and a chevron strobes above it once
+  revs pass `Gearbox.ShiftUpAt` (0.90) with a taller gear available. Bigger gear
+  glyph to go with it - it is the one thing a manual driver reads at speed.
+- Driving tab gained Block Over-Rev, Over-rev allowed, Free rev ceiling and
+  Shift up at.
+
+### Notes
+- Shift Messages is off by default and stays a setting, but its tooltip now says
+  plainly that it fires on every shift and fills the chat log - the capture
+  showed a chat window that was almost entirely `Gear: 4` lines. The gear block
+  and upshift arrow are the intended feedback.
+
+## [1.8.32b49] - 2026-07-31 - manual gearbox + NFS speedometer
+
+### Added
+- **Manual transmission** (`lib/autobind/gearbox.lua`, 0.1.0). Sequential box:
+  **Gear Up** / **Gear Down** walk `R - N - 1 - 2 - ... - top`, **Clutch** is a
+  hold that disengages drive. `/manual` and the **Manual Box** bind toggle it;
+  settings live in the new Settings > **Driving** tab and persist to
+  `config/autobind/gearbox.json`.
+  - Writing `m_nCurrentGear` alone does nothing:
+    `cTransmission::CalculateDriveAcceleration` (0x6D05E0) re-derives the gear
+    from velocity on every physics step. So the driven vehicle's 0xE0-byte
+    `tHandlingData` is cloned into a persistent ffi buffer,
+    `CVehicle::m_pHandlingData` (+0x384) is repointed at the copy, and the
+    selected gear's shift band is fenced open (`+/-INF`) each tick. Cloning is
+    what keeps traffic of the same model out of it.
+  - `gear.MaxVelocity` is left alone on purpose - the tail of that same
+    function already fades drive to zero past it, so the game's own per-gear
+    rev limiter does the work.
+  - Neutral / clutch / the post-shift torque cut zero the clone's
+    `m_EngineAcceleration`; braking is a separate field and is unaffected.
+  - Realistic reverse: with a forward gear engaged the brake key no longer
+    backs you up (it is suppressed only below 0.01 velocity, where the game
+    already reports `brakePedal = 0`), so R has to be selected.
+  - Engine audio follows the held gear for free - `CAEVehicleAudioEntity`
+    reads the gear and the ratios from the same two places.
+  - Helis/planes/boats always stay automatic; bikes/quads are opt-in (on).
+- **Speedometer** (`lib/autobind/speedo.lua`, 0.1.0). NFS-Underground-style
+  gauge registered as a window like FastMap/MiniMap/VehicleStorage/Wanted -
+  draggable, pivoted, open state in `windows.json`, look in `speedo.json`.
+  One `ImDrawList` pass (220-degree rev arc + redline, numbered scale, tapered
+  needle, digital readout, gear block, strobing shift lights), no textures and
+  no extra baked font, so it scales to any Size and UI scale. `/speedo` and the
+  **Speedometer** bind toggle it.
+  - The needle is the speed's real position inside the current gear's velocity
+    band, read from `cTransmission` - and the telemetry refreshes whether or not
+    the manual box is engaged, so it works on the stock automatic too.
+- Five new binds in the Keybinds editor: **Gear Up** (Z), **Gear Down** (X),
+  **Clutch** (Left Ctrl, a hold), **Manual Box** (Alt+G), **Speedometer**
+  (Alt+H).
+- New commands `/manual` and `/speedo`.
+
+### Changed
+- Settings' top tab strip is now **5 columns** instead of 4. The strip
+  (`child_size2`) is a fixed two-row height and the layout only ever opens
+  three groups, so the 9th tab (Driving) at 4 columns would have landed on a
+  clipped, unclickable third row.
+
+### Notes
+- Displayed speed is `getCarSpeed(car) * Speedo.SpeedFactor`. `getCarSpeed` is
+  `m_vecMoveSpeed.Magnitude() * 50`, i.e. m/s; the default factor **4.80** is
+  the scale SA speedometers conventionally use (mph = 4.80 / 1.609344 = 2.98,
+  the usual pair), and 3.60 is physically exact km/h. The gear-band maths
+  divides the same native value by 50 to get back to the per-frame unit the
+  gear table uses, so the needle is independent of the display factor.
+- `onScriptTerminate` MUST restore the handling pointer (it does, via
+  `gearboxM.shutdown()`): the game holds our buffer's address in `CVehicle`,
+  and that buffer dies with the Lua state. `restore()` also runs on every
+  vehicle change and on disable, and pool-checks with `doesVehicleExist` first.
+
+## [1.8.32b48] - 2026-07-30 - timezone-correct "last updated"
+
+### Fixed
+- The update window's "(x hours ago)" was computed from `update.json`'s `date` +
+  `time`, which are the author's **local wall clock with no zone**, while
+  `os.time(table)` on the client reads those fields as the **client's** local
+  time. The result was skewed by the offset between the two - about 6h for
+  Europe and 12h for Asia against an EDT push - and for any player *ahead* of
+  the author the difference went negative and rendered as `-21600 secs ago`.
+- `ui/menus.lua` (`_VERSION` 0.3.3) now prefers a new `timestamp` field in
+  `update.json` (**UTC epoch seconds**, absolute and zone-free), falling back to
+  the old naive parse only for manifests published before the field existed.
+- `akacross/functions.lua` (`_VERSION` 0.0.4, **pin bumped 0.0.3 -> 0.0.4**):
+  `timeAgoString` clamps a future timestamp to "just now" instead of printing a
+  negative count. That also covers a player whose own clock is simply behind.
+
+### Deploy note
+`update.json` must now carry `"timestamp": <UTC epoch>` alongside `date`/`time`
+(the strings stay - they are what the window displays). Generate it with
+`date -u +%s` at deploy time.
 
 ## [1.8.32b47] - 2026-07-30 - refcounted cursor/input ownership
 
