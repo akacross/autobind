@@ -1,4 +1,4 @@
-local M = {_VERSION = '0.1.1'}
+local M = {_VERSION = '0.1.2'}
 local selected, instance
 local builds = {
     ['1.72'] = 'akacross.mimgui.v1_72',
@@ -27,6 +27,22 @@ function M.load(version)
             M.compat = {applied = added, missing = compat.missing}
         else
             M.compat = {applied = 0, error = compat}
+        end
+    end
+    -- Keep clicks out of a context whose window another script's covers.
+    -- Installed from here, around the runtime, because the versioned bundles
+    -- are only installed when missing and so never receive an edit. Soft: a
+    -- failure leaves every mouse message delivered, exactly as before.
+    -- Only modules the runtime itself already loaded: this never loads one.
+    local dx9 = package.loaded[builds[version] .. '.dx9']
+    local imguiM = package.loaded[builds[version] .. '.imgui']
+    if type(dx9) == 'table' and type(imguiM) == 'table' then
+        local okGate, gateM = pcall(require, 'akacross.mimgui.gate')
+        if okGate then
+            local ok, err = pcall(gateM.install, instance, dx9, imguiM, version)
+            if not ok then M.gateError = err end
+        else
+            M.gateError = gateM
         end
     end
     return instance

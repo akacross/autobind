@@ -1,6 +1,16 @@
 {
     "entries": [
         {
+            "version": "1.8.32b61",
+            "date": "09/23/26",
+            "changes": [
+                "Clicks no longer pass through overlapping windows from different mods: only the window drawn on top reacts to a click, the wheel or hover. Drags keep working across another window.",
+                "The settings menu is shorter (456 instead of 480), sized to its tallest page with a little room above the footer.",
+                "A download manager missing its fetch methods no longer throws every tick; the update check and changelog show their normal 'could not fetch' state instead.",
+                "Fixed gangzones throwing \"undeclared or implicit tag 'stGangzonePool'\" on every refresh."
+            ]
+        },
+        {
             "version": "1.8.32b60",
             "date": "09/23/26",
             "changes": [

@@ -22,7 +22,7 @@ local captureM = require('autobind.capture') -- cached (entry loads it earlier);
 local vestM = require('autobind.vest') -- cached (entry loads it earlier); vest send/accept loop bodies
 local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); createKeybinds loop body
 
-local M = { _VERSION = '0.2.4' }
+local M = { _VERSION = '0.2.5' }
 
 local dialogIds = {
     abCommand = {
@@ -337,10 +337,14 @@ local functionsToRun = {
         id = 1,
         name = "DownloadManager",
         func = function()
-            if downloads then
-                if downloads.isDownloading then
-                    downloads:updateDownloads()
-                end
+            if not downloads then return end
+            -- A downloads object without the pump methods (a mismatched
+            -- akacross.downloads) threw from here every 100ms. Pump what is
+            -- there; core.lua reports the missing half once, where it is used.
+            if downloads.isDownloading and type(downloads.updateDownloads) == 'function' then
+                downloads:updateDownloads()
+            end
+            if type(downloads.updateFetches) == 'function' then
                 downloads:updateFetches()
             end
         end,

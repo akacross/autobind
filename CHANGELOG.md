@@ -4,6 +4,35 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b61] - 2026-09-23 - clicks stay in the top window, shorter menu, startup guards
+
+### Fixed
+- **Clicks no longer pass through overlapping windows from different mods.**
+  Every mod's menu is fed the same mouse, so a click on the menu drawn on top
+  also pressed whatever sat under it in the other one - buttons fired, sliders
+  moved, title bars started drags, and hover lit up through the top window.
+  The overlay host now decides who owns the mouse at a point, and the window
+  underneath sees no click, wheel or hover there. A drag keeps going across
+  another window until the button is released, and without the overlay host
+  every click is delivered exactly as before.
+- **A broken download manager no longer throws on every tick.** An install
+  whose `akacross.downloads` lacked the fetch methods threw from the download
+  loop every 100ms and from the update check and every auto-fetch. Each call
+  now checks first, logs the problem once, and fails like a failed download:
+  the update check and changelog page show their normal "could not fetch"
+  state.
+- **Gangzones no longer throw "undeclared or implicit tag
+  'stGangzonePool'".** The gangzone structs are declared one at a time, so one
+  already declared by another library no longer blocks the other, and a pool
+  that still cannot be read counts as "no gangzones" instead of an error on
+  every refresh.
+
+### Changed
+- The settings menu is 456 tall instead of 480 (design px). It is sized to its
+  tallest real content - Black Market's seven weapon rows - with ~20px to the
+  footer, instead of carrying empty space under every page. Keybinds still
+  scrolls, as it did.
+
 ## [1.8.32b60] - 2026-09-23 - cross-mod window order, shared runtime catch-up
 
 ### Added

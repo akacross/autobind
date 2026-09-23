@@ -11,7 +11,7 @@ per-mod version bumps.
 
 | Mod | Entry file | Current version | Changelog source |
 | --- | --- | --- | --- |
-| autobind | `autobind.lua` | `1.8.32b60` | [CHANGELOG.md](../CHANGELOG.md) |
+| autobind | `autobind.lua` | `1.8.32b61` | [CHANGELOG.md](../CHANGELOG.md) |
 | autofps | `autofps.lua` | `0.5.1` | this file |
 | autologin | `autologin.lua` | `0.3.1` | this file |
 | camera | `camera.lua` | `0.1.1` | this file |
@@ -32,6 +32,37 @@ Versions are the values declared by each entry script on 2026-09-23. A shared
 runtime change does not automatically mean a mod's own version should be
 bumped; bump the entry only when that mod's published behavior or release
 payload changes.
+
+## Unreleased
+
+### Shared runtime
+
+- Clicks no longer pass through overlapping windows from different mods. The
+  mimgui loader installs a mouse gate (`akacross.mimgui.gate`, loader 0.1.2)
+  that asks the overlay host (`coveredAt`, overlay_host 0.2.4) whether another
+  script's window is on top at the cursor. If so, that script's ImGui sees no
+  click, wheel or position there. A drag keeps its route until release.
+- The host ranks windows by the layer each script was actually painted at, so
+  hit-testing matches the screen (overlay_windows 0.1.1, overlay_client 0.1.2,
+  window 0.5.3).
+- The vendored runtimes (`lib/akacross/mimgui/v1_72`, `v1_92_8`) are
+  unchanged: the gate wraps them from the loader, because the updater only
+  installs those bundles when they are missing.
+
+### Menus
+
+Every settings menu is sized to its tallest real content with ~20px above
+the footer, measured in moondev at 1.00x.
+
+- wanted and vstorage: each live preview moved to its own Preview tab, so the
+  Window tab no longer sets the menu height. wanted 650 -> 568, vstorage
+  700 -> 618.
+- driving: Rev Needle split out of Transmission into its own tab. 540 -> 512.
+- fastmap: 580 -> 553 (Route Line is tallest; Routing scrolls a little only
+  while GPS data is missing).
+- autobind: 480 -> 456 (Black Market's weapon rows are tallest). Shipped in
+  1.8.32b61 (beta).
+- hud: unchanged at 600; its Server tab already fits with ~20px.
 
 ## 2026-09-22 workspace update
 

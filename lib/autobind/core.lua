@@ -14,7 +14,7 @@
     so consumers must not hold a stale binding).
 ]]
 
-local M = { _VERSION = '0.4.2' }
+local M = { _VERSION = '0.4.3' }
 
 -- entry-script context, injected once via M.setup
 local Paths, Files, Urls
@@ -327,7 +327,46 @@ local function configs()
     return ensureSet()
 end
 
+--[[
+    Can the download manager do `method`?
+
+    `downloads` is built in the entry from akacross.downloads, a SHARED file
+    in lib/akacross. An install can end up holding a copy without the method
+    (reported in the wild: "attempt to call method 'queueFetch' (a nil
+    value)"), or with no manager at all, and calling it anyway throws out of
+    the update check and every auto-fetch. So each entry point checks first,
+    reports the problem once, and fails the way a failed download already
+    fails: the caller's callback fires with no data on the next tick, and the
+    path it already has for "the network said no" takes over.
+]]
+local reportedMissing = {}
+local function downloadsCan(method)
+    if downloads ~= nil and type(downloads[method]) == 'function' then return true end
+    if not reportedMissing[method] then
+        reportedMissing[method] = true
+        logToFile(("download manager has no %s (akacross.downloads %s) - skipping; " ..
+            "reinstalling autobind restores it"):format(method,
+            tostring(downloads and downloads._VERSION or 'missing')), "error")
+    end
+    return false
+end
+
+-- Fire `fn` on the next tick: a real download never completes inside the
+-- call that queued it, and callers set their "checking..." state after it.
+local function later(fn, ...)
+    local args = {...}
+    if lua_thread and lua_thread.create then
+        lua_thread.create(function() fn(unpack(args)) end)
+    else
+        fn(unpack(args))
+    end
+end
+
 local function downloadFilesFromURL(urls, progress, callback)
+    if not downloadsCan('queueDownloads') then
+        later(callback, false, {})
+        return
+    end
     local function onComplete(downloadsFinished, fileData)
         callback(downloadsFinished, fileData)
     end
@@ -348,6 +387,11 @@ local function downloadFilesFromURL(urls, progress, callback)
 end
 
 local function fetchJsonDataDirectlyFromURL(url, callback)
+    -- Always fires its callback, even with no manager: nil is "fetch failed".
+    if not downloadsCan('queueFetch') then
+        later(callback, nil)
+        return
+    end
     local function onComplete(decodedData)
         callback(decodedData)
     end

@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b60")
+script_version("1.8.32b61")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -1926,8 +1926,11 @@ menu = {
         -- The body is MEASURED now (menus.lua bodySize), so this is the whole
         -- window rather than a number that had to agree with a stack of
         -- hand-positioned children. The pages scroll inside whatever is left
-        -- after the card, the tab bar and the footer.
-        size = imgui.ImVec2(588, 480),
+        -- after the card, the tab bar and the footer. 456 is measured in
+        -- moondev: Black Market's seven weapon rows (the tallest real
+        -- content; Lockers' side panels just take whatever height is left)
+        -- end ~20px above the footer. Keybinds is a grid that scrolls anyway.
+        size = imgui.ImVec2(588, 456),
         pivot = imgui.ImVec2(0.5, 0.5),
 		pageId = 1,
         dragging = new.bool(true),
