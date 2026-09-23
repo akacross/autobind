@@ -10,7 +10,7 @@
     by the /version command are injected via M.init(core).
 ]]
 
-local M = { _VERSION = '0.4.1' }
+local M = { _VERSION = '0.4.3' }
 
 
 -- autobind.vest loads after this module in the entry sequence, so it can't
@@ -44,7 +44,7 @@ end
 
 -- injected from autobind.lua via M.init (values come from core.setup)
 local coreM -- the core module table itself (config save/load, fetch helpers)
-local scriptName, scriptVersion, shortName, getBranchFile, Urls
+local scriptName, scriptVersion, shortName, getBranchFile
 
 function M.init(core)
     coreM = core
@@ -52,7 +52,6 @@ function M.init(core)
     scriptVersion = core.scriptVersion
     shortName = core.shortName
     getBranchFile = core.getBranchFile
-    Urls = core.Urls -- same table the entry mutates on branch switch
 end
 
 local clientCommands = {
@@ -111,7 +110,7 @@ local clientCommands = {
                 if autofind.enable[0] then
                     formattedAddChatMessage("You are no longer finding anyone.")
                     autofind.enable[0] = false
-                    copy(autofind.playerName, "", sizeof(autofind.playerName))
+                    setBuffer(autofind.playerName, "")
                     autofind.playerId[0] = -1
                 else
                     formattedAddChatMessage(string.format("USAGE: /%s [playerid/partofname]", cmd))
@@ -136,11 +135,11 @@ local clientCommands = {
             end
     
             autofind.playerId[0] = playerid
-            copy(autofind.playerName, name, sizeof(autofind.playerName))
+            setBuffer(autofind.playerName, name)
             if autofind.enable[0] then
                 local displayName = name and name:gsub("_", " ") or "N/A"
                 formattedAddChatMessage(string.format("Now finding: {%06x}%s (ID %d).", clr_REALGREEN, displayName, playerid))
-                copy(autofind.location, "", sizeof(autofind.location))
+                setBuffer(autofind.location, "")
                 return
             end
     
@@ -348,17 +347,17 @@ local clientCommands = {
                 local modeName = "Civilian"
                 formattedAddChatMessage(string.format("You have changed your mode to {%06x}%s.", clr_GREY, modeName))
 
-                copy(Settings.mode, modeName)
+                setBuffer(Settings.mode, modeName)
             elseif params:match("^[Ff][Aa][Cc]$") then
                 local modeName = "Faction"
                 formattedAddChatMessage(string.format("You have changed your mode to {%06x}%s.", clr_ARES, modeName))
 
-                copy(Settings.mode, modeName)
+                setBuffer(Settings.mode, modeName)
             elseif params:match("^[Ff][Aa][Mm]$") then
                 local modeName = "Family"
                 formattedAddChatMessage(string.format("You have changed your mode to {%06x}%s.", clr_YELLOW, modeName))
 
-                copy(Settings.mode, modeName)
+                setBuffer(Settings.mode, modeName)
             else
                 formattedAddChatMessage(string.format("USAGE: /%s [civ|fac|fam]", cmd))
             end
@@ -675,7 +674,7 @@ local autobindCommands = {
         if #newParams < 1 then
             formattedAddChatMessage(string.format("%s | Type '/%s %s desc' to display the description of all commands.", cmd:upperFirst(), alias, cmd), clr_GREY)
             formattedAddChatMessage(string.format("/%s {%06x}cmds, detectmode, getskin, getanim, reload, debug, saveall, loadall", alias, clr_GREY))
-            formattedAddChatMessage(string.format("/%s {%06x}skins, names, bms, locker, errors, changelog, perf", alias, clr_GREY))
+            formattedAddChatMessage(string.format("/%s {%06x}skins, names, bms, locker, errors, perf", alias, clr_GREY))
         elseif newParams:match("^desc$") then
             local commandDescriptions = {
                 {cmd = "", desc = "Opens the autobind main menu"},
@@ -693,7 +692,6 @@ local autobindCommands = {
                 {cmd = "saveall", desc = "Saves all configs"},
                 {cmd = "loadall", desc = "Loads all configs"},
                 {cmd = "errors", desc = "Shows error stats; 'toggle' switches remote reporting"},
-                {cmd = "changelog", desc = "Shows recent changes for your update branch"},
                 {cmd = "perf", desc = "Toggles the UI performance overlay (frame ms, allocations, per-window cost)"},
                 {cmd = "cursor", desc = "Shows cursor/input refcounts and which guard is suppressing the cursor"}
             }
@@ -905,47 +903,6 @@ local autobindCommands = {
         menu.Settings.pageId = 7        -- topMenuButtons id 7 = Colors
         menu.Settings.window[0] = true
     end,
-    ["changelog"] = function(newParams, cmd, alias)
-        formattedAddChatMessage("Fetching changelog...")
-        coreM.fetchJsonDataDirectlyFromURL(Urls.changelog, function(data)
-            -- expected shape: { entries = { { version, date, changes = {...} }, ... } }, newest first.
-            -- The file is branch-agnostic (main mirrors beta 1:1); the dialog
-            -- title reports the LOCAL branch, which is where it was fetched from.
-            if type(data) ~= "table" or type(data.entries) ~= "table" or #data.entries == 0 then
-                formattedAddChatMessage("Failed to fetch the changelog, please try again later.")
-                return
-            end
-
-            local text = ""
-            local truncated = false
-            for _, entry in ipairs(data.entries) do
-                local block = string.format("{%06x}%s%s\n", clr_YELLOW, entry.version or "?", entry.date and string.format(" {%06x}- %s", clr_GREY, entry.date) or "")
-                for _, change in ipairs(entry.changes or {}) do
-                    block = block .. string.format("{%06x}* {%06x}%s\n", clr_GREY, clr_WHITE, change)
-                end
-                block = block .. "\n"
-
-                -- SA-MP dialog text caps at ~4096 bytes; cut at entry boundaries
-                if #text + #block > 3600 then
-                    truncated = true
-                    break
-                end
-                text = text .. block
-            end
-            if truncated then
-                text = text .. string.format("{%06x}(older entries truncated - full history: %s)", clr_GREY, "CHANGELOG.md in the repository")
-            end
-
-            sampShowDialog(
-                features().dialogIds.abCommand.changelog,
-                string.format("{%06x}%s{%06x} - Changelog (%s branch)", clr_GREY, shortName:upper(), clr_WHITE, getBranchFile()),
-                text,
-                "Close",
-                "",
-                0
-            )
-        end)
-    end,
     ["perf"] = function()
         perfStats.enabled = not perfStats.enabled
         if perfStats.enabled then
@@ -1026,8 +983,16 @@ local autobindCommands = {
                 "Errors this session: %d unique (%d total) | queued: %d, sent: %d | reporting: %s%s",
                 stats.unique, stats.total, stats.queued, stats.sent,
                 stats.enabled and "enabled" or "disabled",
-                stats.remote and "" or " (no DSN configured)"
+                -- `remote` false with reporting enabled has two causes now;
+                -- naming the right one keeps this from reading as broken
+                stats.remote and "" or (stats.heldBack and " (held back)" or " (no DSN configured)")
             ), clr_GREY)
+            if stats.integrity == "modified" then
+                formattedAddChatMessage(string.format(
+                    "{%06x}%d file(s) of this build were edited locally. Remote reports are %s: a traceback from edited code does not describe the release. Reinstall from the update window puts the published copies back.",
+                    clr_YELLOW, stats.modifiedCount,
+                    stats.heldBack and "held back" or "tagged"), clr_GREY)
+            end
             if stats.lastResult then
                 local r = stats.lastResult
                 formattedAddChatMessage(string.format("Last delivery (%s): %s", r.when,

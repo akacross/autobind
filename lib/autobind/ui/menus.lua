@@ -10,13 +10,13 @@
     autobind.lua.
 ]]
 
-local M = { _VERSION = '0.3.10' }
+local M = { _VERSION = '0.3.13' }
 
 -- render-path locals: every renderer in this file runs per frame while its
 -- window is open; resolving imgui/imgui_funcs as globals on each of the
 -- hundreds of calls per frame is wasted work (same cached instances the
 -- dependency loop later injects into _G)
-local imgui = require('mimgui')
+local imgui = require('akacross.mimgui')
 local imgui_funcs = require('akacross.imgui_funcs')
 -- cached (entry loads commands earlier); bound once so the many
 -- "/<cmd>" label sites read clientCommands.<name>.cmd unchanged
@@ -614,7 +614,7 @@ end
 ]]
 local TAB_SET_SELECTED = 2
 do
-    local ok, lib = pcall(function() return require('mimgui.imgui').lib end)
+    local ok, lib = pcall(function() return require('akacross.mimgui').lib end)
     if ok and lib then
         local okFlag, value = pcall(function() return lib.ImGuiTabItemFlags_SetSelected end)
         if okFlag and type(value) == 'number' then TAB_SET_SELECTED = value end
@@ -633,25 +633,84 @@ end
 local pendingPage = nil
 local lastDrawnPage = nil
 
-local settingsBody = imgui.ImVec2(0, 0)
+--[[
+    THE WATERMARK
+
+    Name, version and copyright, dim, in the bottom-right corner of the
+    settings, update, skins and names windows. It exists so a screenshot
+    answers "which build is this?" without anyone having to ask - the update
+    window was the only place the version appeared, and it appeared there as a
+    row in a plan, not as something you could read off a picture.
+
+    Two short lines rather than one long one: it shares its band with a footer
+    row, and one line of this runs into the last button at the narrower window
+    sizes.
+
+    NOT the ATM window: 350x256 already overflows into a scrollbar, and its
+    buttons reach the corner.
+
+    Drawn LAST in each render function and positioned absolutely, so it costs
+    the layout nothing: nothing is drawn after it, and the cursor it moves is
+    about to be discarded. `small` is the 10pt face; the icon glyphs are merged
+    into it like every other, though this draws none.
+]]
+local WATERMARK_AUTHOR = '(C) 2026 akacross'
+local watermarkLines
+
+-- built on first draw, not at load: scriptName/scriptVersion arrive with
+-- M.init, which runs after this file is required
+local function watermarkText()
+    if not watermarkLines then
+        watermarkLines = {
+            ('%s %s'):format(tostring(scriptName), tostring(scriptVersion)),
+            WATERMARK_AUTHOR,
+        }
+    end
+    return watermarkLines
+end
 
 --[[
-    Height for a tab body: MEASURED, never guessed.
+    The room a footer has to leave the watermark.
 
-    GetContentRegionAvail is already past the title bar, the card and the tab
-    bar by the time this runs inside a tab item, so the only thing to reserve
-    is the footer - one button row, the spacing above it and the window padding
-    below. The old code reserved nothing and hard-coded 278px instead, which is
-    why the page had dead space under it at one scale and clipped at another.
+    Settings, Skins and Names have footers that stop well short of the right
+    edge, so the corner is already free. The update window's does not: its
+    buttons split the whole content width between them, and the watermark
+    landed on the last one. Its two footers subtract this first.
 ]]
-local function bodySize()
-    local avail = imgui.GetContentRegionAvail()
-    local st = imgui.GetStyle()
-    local footer = imgui.GetFrameHeightWithSpacing() + st.ItemSpacing.y + st.WindowPadding.y
-    settingsBody.x = 0
-    settingsBody.y = math.max(avail.y - footer, scaleM.i(120))
-    return settingsBody
+local function watermarkWidth()
+    local lines = watermarkText()
+    imgui.PushFont(fontData.small.ptr)
+    local width = 0
+    for i = 1, #lines do
+        width = math.max(width, imgui.CalcTextSize(lines[i]).x)
+    end
+    imgui.PopFont()
+    return width + imgui.GetStyle().ItemSpacing.x * 2
 end
+
+local function watermark()
+    local lines = watermarkText()
+    imgui.PushFont(fontData.small.ptr)
+    local line = imgui.GetTextLineHeight()
+    -- ContentRegionMax, not GetWindowSize: it is already in the cursor's own
+    -- coordinates and already excludes a visible scrollbar. ScrollY puts the
+    -- block at the VISIBLE bottom of a window that scrolls, since SetCursorPos
+    -- is relative to the content origin and that origin scrolls away.
+    local right = imgui.GetWindowContentRegionMax().x
+    local bottom = imgui.GetWindowHeight() - imgui.GetStyle().WindowPadding.y + imgui.GetScrollY()
+    local top = bottom - line * #lines
+    for i = 1, #lines do
+        local text = lines[i]
+        imgui.SetCursorPos(imgui.ImVec2(right - imgui.CalcTextSize(text).x, top + line * (i - 1)))
+        imgui.TextDisabled('%s', text)
+    end
+    imgui.PopFont()
+end
+
+--- Height for a tab body: measured, never guessed. akacross.style owns the
+--- rule now - this was one of ten identical copies, and the hard-coded-278px
+--- story that used to be written out above is in its comment.
+local bodySize = sharedStyleM.tabBodySize
 
 --[[
     The footer, which is what the unlabelled side column became.
@@ -785,11 +844,11 @@ local function renderMainSettings()
     imgui.SameLine()
     if imgui.Button(mode ~= '' and mode or 'N/A') then
         if mode == 'Civilian' then
-            copy(Settings.mode, 'Faction')
+            setBuffer(Settings.mode, 'Faction')
         elseif mode == 'Faction' then
-            copy(Settings.mode, 'Family')
+            setBuffer(Settings.mode, 'Family')
         else
-            copy(Settings.mode, 'Civilian')
+            setBuffer(Settings.mode, 'Civilian')
         end
     end
     imgui_funcs.CustomTooltip('The roleplay mode this script runs in. Cycles Civilian - Faction - Family.')
@@ -811,6 +870,7 @@ local function renderMainSettings()
     end
     imgui_funcs.CustomTooltip('Click me!')
 
+    watermark()
     imgui.PopFont()
 end
 
@@ -819,6 +879,81 @@ end
 function M.requestPage(id)
     pendingPage = id
 end
+
+--[[
+    THE CHANGELOG PAGE
+
+    Changes used to open GitLab's commit list in a browser, and `/ab changelog`
+    printed the same history into a SA-MP dialog - which caps at ~4 KB, so it
+    was cut off mid-history and said so. Both are gone. The history is
+    published as changelog.json beside update.json, so Changes now opens it as
+    a PAGE of this window, Back where the plan was: nothing truncated, nothing
+    written for the author rather than for the person deciding whether to press
+    Update, and no alt-tab out of the game to read it.
+
+    The file is fetched per channel - Urls.changelog follows the branch - and
+    an answer that arrives after a channel switch is dropped rather than shown
+    under the new channel's name.
+]]
+local changelogState = {
+    open = false,
+    status = 'idle',  -- idle | loading | ready | failed
+    branch = nil,     -- the channel the loaded copy came from
+    entries = nil,
+    note = nil,
+}
+
+--- Where the commits behind these releases live. Computed live from the
+--- CURRENT branch: update.json's commitURL field is branch-agnostic (main
+--- mirrors beta 1:1), so relying on it showed the wrong branch after a switch.
+local function changelogCommitsUrl()
+    return ("%s-/commits/%s/"):format(scriptUrl, getBranchFile())
+end
+
+local function changelogFetch(force)
+    local branch = getBranchFile()
+    if changelogState.status == 'loading' then return end
+    if not force and changelogState.status == 'ready' and changelogState.branch == branch then return end
+    changelogState.status, changelogState.branch = 'loading', branch
+    changelogState.note = ('Fetching changelog.json from the %s branch...'):format(branch)
+    coreM.fetchJsonDataDirectlyFromURL(Urls.changelog, function(data)
+        -- the callback always fires (nil on failure), so a dead network leaves
+        -- a Refresh that works rather than a page stuck on "Fetching"
+        if changelogState.branch ~= branch then return end -- channel switched mid-flight
+        if type(data) ~= 'table' or type(data.entries) ~= 'table' or #data.entries == 0 then
+            changelogState.status = 'failed'
+            changelogState.note = ('Could not read changelog.json from the %s branch.'):format(branch)
+            return
+        end
+        local entries = {}
+        for _, entry in ipairs(data.entries) do
+            local version = tostring(entry.version or '?')
+            local changes = {}
+            for _, change in ipairs(entry.changes or {}) do
+                changes[#changes + 1] = tostring(change)
+            end
+            entries[#entries + 1] = {
+                version = version,
+                date = entry.date and tostring(entry.date) or nil,
+                changes = changes,
+                cmp = compareVersions(version, tostring(scriptVersion)),
+            }
+        end
+        changelogState.entries, changelogState.status = entries, 'ready'
+        changelogState.note = ('%d release(s), newest first. You are running %s.'):format(#entries, tostring(scriptVersion))
+    end)
+end
+
+local function changelogOpen()
+    changelogState.open = true
+    changelogFetch(false)
+end
+
+local CHANGELOG_CARD = {
+    title = function() return 'Changelog' end,
+    right = function() return (changelogState.branch or getBranchFile()) .. ' channel' end,
+    status = function() return changelogState.note or 'Press Refresh to fetch the published history.' end,
+}
 
 local confirmCopyBg = imgui.ImVec4(0, 0, 0, 0)
 
@@ -834,14 +969,10 @@ local function renderConfirmLinks()
     local rowWidth = confirmChangesBtnSize.x + confirmGitLinkSize.x + confirmBetaSize.x + spacing * 2
     imgui.SetCursorPos(imgui.ImVec2(startPos.x + imgui.GetContentRegionAvail().x - rowWidth, startPos.y))
 
-    -- computed live from the CURRENT branch: update.json's commitURL
-    -- field is branch-agnostic (main mirrors beta 1:1), so relying on
-    -- it showed the wrong branch after a channel switch
-    local commitsUrl = ("%s-/commits/%s/"):format(scriptUrl, getBranchFile())
     if imgui_funcs.CustomButton(getImGuiFontIcon("QUESTION_CIRCLE") .. ' Changes', Windows.colors.main, Windows.colors.hovered, Windows.colors.active, Windows.colors.text, confirmChangesBtnSize) then
-        os.execute('start ' .. commitsUrl)
+        changelogOpen()
     end
-    imgui_funcs.CustomTooltip(commitsUrl)
+    imgui_funcs.CustomTooltip(('Read the full %s changelog here, without leaving the game.'):format(getBranchFile()))
     imgui.SameLine()
 
     -- The copy button sits over the GitLab button's right edge. Hovering it
@@ -1123,13 +1254,121 @@ local function confirmButton(label, enabled, color, tooltip)
     return clicked and enabled
 end
 
+--[[
+    The page itself. Same shape as the plan view - card, a row of actions, a
+    scrolling body, a footer - so Back lands somewhere that already looks like
+    where it came from.
+
+    Every release is a collapsing header. What opens on first sight is the part
+    that answers "what would Update give me": the installed release and
+    everything published after it. Older ones are one click away, and ImGui
+    remembers which the reader opened.
+]]
+local function renderChangelog()
+    imgui.SetCursorPos(cursorMenuPos)
+    local footerHeight = scaleM.f(44)
+    if imgui.BeginChild("##changelog", imgui.ImVec2(0, math.max(1, imgui.GetContentRegionAvail().y - footerHeight)), false,
+            imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
+        imgui.PushFont(fontData.medium.ptr)
+
+        sharedStyleM.card(CHANGELOG_CARD)
+
+        if imgui.Button(getImGuiFontIcon('SYNC') .. ' Refresh') then
+            changelogFetch(true)
+        end
+        imgui_funcs.CustomTooltip(('Fetch changelog.json from the %s branch again.'):format(getBranchFile()))
+
+        local commitsUrl = changelogCommitsUrl()
+        local gitLabel = getImGuiFontIcon('SEARCH_LOCATION') .. ' Commits on GitLab'
+        imgui.SameLine()
+        imgui.SetCursorPosX(imgui.GetWindowContentRegionWidth()
+            - imgui.CalcTextSize(gitLabel).x - imgui.GetStyle().FramePadding.x * 2)
+        if imgui.Button(gitLabel) then
+            os.execute('start ' .. commitsUrl)
+        end
+        imgui_funcs.CustomTooltip(commitsUrl .. '\nThe commits behind these releases, in a browser.')
+
+        sharedStyleM.section('History')
+
+        if imgui.BeginChild('##changeloglist', imgui.ImVec2(0, 0), true) then
+            local entries = changelogState.entries
+            if changelogState.status == 'loading' or (changelogState.status == 'idle' and not entries) then
+                imgui.TextDisabled('%s', 'Fetching...')
+            elseif not entries then
+                imgui.PushTextWrapPos(0)
+                imgui.TextDisabled('%s', changelogState.note or 'No changelog loaded yet - press Refresh.')
+                imgui.PopTextWrapPos()
+            else
+                for i, e in ipairs(entries) do
+                    local tag = e.cmp == 0 and '   installed'
+                        or (e.cmp == 1 and '   newer than yours' or '')
+                    local label = ('%s%s%s##cl%d'):format(e.version,
+                        e.date and ('   -   ' .. e.date) or '', tag, i)
+                    imgui.SetNextItemOpen(e.cmp >= 0, imgui.Cond.FirstUseEver)
+                    local mark = e.cmp == 0 and imguiRGBA['GREEN']
+                        or (e.cmp == 1 and Windows.colors.main or nil)
+                    if mark then imgui.PushStyleColor(imgui.Col.Text, mark) end
+                    local open = imgui.CollapsingHeader(label)
+                    if mark then imgui.PopStyleColor() end
+                    if open then
+                        if #e.changes == 0 then
+                            imgui.TextDisabled('%s', 'No entries for this release.')
+                        end
+                        imgui.PushTextWrapPos(0)
+                        for _, change in ipairs(e.changes) do
+                            imgui.Bullet()
+                            imgui.TextWrapped('%s', change)
+                        end
+                        imgui.PopTextWrapPos()
+                        imgui.Spacing()
+                    end
+                end
+            end
+        end
+        imgui.EndChild()
+
+        imgui.PopFont()
+    end
+    imgui.EndChild()
+
+    -- footer: Back to the plan, and the same Cancel the plan view ends with,
+    -- so the window is still closable from here.
+    imgui.PushFont(fontData.large.ptr)
+    local room = imgui.GetContentRegionAvail().x - watermarkWidth()
+    local half = math.max(1, (room - imgui.GetStyle().ItemSpacing.x) / 2)
+    confirmFooterBtn.x, confirmFooterBtn.y = half, scaleM.f(32)
+
+    if confirmButton(getImGuiFontIcon('ARROW_LEFT') .. '  Back', true, Windows.colors.main,
+            'Back to the update plan.') then
+        changelogState.open = false
+    end
+    imgui.SameLine()
+    if confirmButton(getImGuiFontIcon('TIMES') .. '  Cancel', true, Windows.colors.mainAlt, 'Close the update window.') then
+        changelogState.open = false
+        menu.Confirm.update[0] = false
+        menu.Confirm.window[0] = false
+        if autoReboot_Script[0] then
+            script.load(workingDir .. "\\AutoReboot.lua")
+        end
+    end
+    imgui.PopFont()
+
+    watermark()
+end
+
 local function renderConfirm()
     if not menu.Confirm.update[0] then
+        changelogState.open = false
         imgui.PushFont(fontData.medium.ptr)
         if imgui.Button("Update") then
             menu.Confirm.update[0] = true
         end
         imgui.PopFont()
+        return
+    end
+
+    if changelogState.open then
+        renderChangelog()
         return
     end
 
@@ -1180,6 +1419,29 @@ local function renderConfirm()
         confirmDetail('Installed', scriptVersion)
         confirmDetail('Latest', hasRelease and content.version or 'unknown')
         confirmDetail('Stable', hasRelease and content.lastversion or 'unknown')
+        --[[
+            Whether this install still is what was published. A working copy
+            reads "not verified", which is the honest answer for a build no
+            branch ships - not a warning. An edited one is yellow, because it
+            changes what a bug report from this build means and it is why
+            remote error reporting goes quiet (errors.lua).
+        ]]
+        local integrity = coreM.integrity and coreM.integrity() or {state = 'unverified'}
+        imgui.TextDisabled('%s', 'Integrity')
+        imgui.SameLine(scaleM.f(CONFIRM_LABEL_W))
+        if integrity.state == 'modified' then
+            imgui_funcs.TextColoredRGB('{E8C547}' .. coreM.integritySummary())
+            local names = {}
+            for _, path in ipairs(integrity.own or {}) do names[#names + 1] = path end
+            for _, path in ipairs(integrity.runtime or {}) do names[#names + 1] = path end
+            imgui_funcs.CustomTooltip(('An update leaves these alone; Reinstall replaces them:\n%s')
+                :format(table.concat(names, '\n')))
+        else
+            imgui.TextDisabled('%s', coreM.integritySummary and coreM.integritySummary() or 'unknown')
+            imgui_funcs.CustomTooltip(integrity.state == 'clean'
+                and 'Every file matches the sha256 the release manifest names.'
+                or 'No release manifest matches this version, so there is nothing to check against.\nThat is what a working copy looks like.')
+        end
         imgui.TextDisabled('%s', 'Source')
         imgui.SameLine(scaleM.f(CONFIRM_LABEL_W))
         imgui.TextDisabled('%s', Urls.update)
@@ -1253,7 +1515,8 @@ local function renderConfirm()
 
     -- footer
     imgui.PushFont(fontData.large.ptr)
-    local third = math.max(1, (imgui.GetContentRegionAvail().x - imgui.GetStyle().ItemSpacing.x * 2) / 3)
+    local room = imgui.GetContentRegionAvail().x - watermarkWidth()
+    local third = math.max(1, (room - imgui.GetStyle().ItemSpacing.x * 2) / 3)
     confirmFooterBtn.x, confirmFooterBtn.y = third, scaleM.f(32)
 
     local updatePlan = hasRelease and coreM.releasePlan(false) or nil
@@ -1312,6 +1575,8 @@ local function renderConfirm()
         end
     end
     imgui.PopFont()
+
+    watermark()
 end
 
 --[[
@@ -1357,11 +1622,11 @@ local function newProfileUi(textSize)
     }
 end
 
+-- Was its own truncate-and-copy; setBuffer (akacross.functions) is the same
+-- clamp plus the zero-fill this one skipped, so the tail of a shortened
+-- profile name no longer keeps the bytes of the longer one behind its NUL.
 local function setProfileBuffer(buf, text)
-    text = tostring(text or '')
-    local limit = sizeof(buf) - 1
-    if #text > limit then text = text:sub(1, limit) end
-    copy(buf, text, #text + 1)
+    setBuffer(buf, tostring(text or ''))
 end
 
 local function profileNote(K, text, ok)
@@ -1959,6 +2224,7 @@ local function renderSkins()
         renderProfileConfirm(skinsKind)
     end
     imgui.EndChild()
+    watermark()
     imgui.PopFont()
 end
 
@@ -1970,6 +2236,7 @@ local function renderNames()
         renderProfileConfirm(namesKind)
     end
     imgui.EndChild()
+    watermark()
     imgui.PopFont()
 end
 
@@ -2066,7 +2333,8 @@ end
     is unconditional.
 ]]
 local function renderATM()
-    local shown = imgui.BeginChild("##atm_content", atmChildSize, false)
+    local shown = imgui.BeginChild("##atm_content", atmChildSize, false,
+        imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse)
     if shown then
         imgui.PushFont(fontData.large.ptr)
         imgui.SetCursorPosX(0)
@@ -2113,7 +2381,7 @@ local function renderATM()
         local enabled = amount ~= nil
 
         imgui.SetCursorPosY(imgui.GetCursorPosY() + scaleM.f(30))
-        imgui.SetCursorPosX((menu.ATM.size.x - scaleM.f(300)) / 2)
+        imgui.SetCursorPosX((menu.ATM.size.x - scaleM.f(325)) / 2)
         if atmSendButton("Deposit", enabled, atmDepositColor, atmDepositHoverClr, atmDepositActClr) then
             sampSendChat("/adeposit " .. amount)
         end
@@ -2147,16 +2415,16 @@ function renderATMTargetInput() -- assigns the forward-declared local above
         imgui.PushStyleColor(imgui.Col.Text, imgui.ImVec4(0.5, 0.5, 0.5, 1.0))
         if imgui.InputText("##atm_target", menu.ATM._targetPlaceholder, 32) then
             if _str(menu.ATM._targetPlaceholder) == "" then
-                copy(menu.ATM._targetPlaceholder, "ID or Username...", sizeof(menu.ATM._targetPlaceholder))
+                setBuffer(menu.ATM._targetPlaceholder, "ID or Username...")
             else
                 copy(menu.ATM.inputTarget, menu.ATM._targetPlaceholder, sizeof(menu.ATM._targetPlaceholder))
             end
         end
         if imgui.IsItemHovered() then
-            copy(menu.ATM._targetPlaceholder, "", sizeof(menu.ATM._targetPlaceholder))
+            setBuffer(menu.ATM._targetPlaceholder, "")
         else
             if _str(menu.ATM._targetPlaceholder) ~= "ID or Username..." then
-                copy(menu.ATM._targetPlaceholder, "ID or Username...", sizeof(menu.ATM._targetPlaceholder))
+                setBuffer(menu.ATM._targetPlaceholder, "ID or Username...")
             end
         end
         imgui.PopStyleColor()

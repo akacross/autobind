@@ -93,7 +93,7 @@
     load, the tests pass fakes through setup().
 ]]
 
-local M = { _VERSION = '0.3.0' }
+local M = { _VERSION = '0.4.0' }
 
 local render = require('akacross.render')
 
@@ -273,6 +273,7 @@ nativeBackend.acquireFont = render.acquire
 nativeBackend.swapFont    = render.swap
 nativeBackend.releaseFont = render.release
 nativeBackend.height      = render.height
+nativeBackend.describeFont = render.describe
 
 --- Strip the inline tags HERE: render.measure takes plain text by contract,
 --- and the interface takes raw. See the CONTRACT note.
@@ -314,6 +315,42 @@ local generation = 0
 -- has to hand it to the new one, and the consumer must not have to re-attach
 -- every time it changes renderer.
 local attachedPass, attachedVisible = nil, nil
+local central, recording, localReplay, itemLayer = nil, nil, nil, 0
+local texturePaths = {}
+
+-- Opt-in per producer: both existing backends keep their measurement and
+-- resource ownership; only the final primitives move to the central owner.
+function M.central(name, priority)
+    central = require('akacross.overlay_client').new(name, priority)
+end
+
+function M.layer(priority)
+    assert(type(priority) == 'number' and priority == priority and math.abs(priority) < math.huge)
+    itemLayer = priority
+end
+
+local function record(op, args, resource)
+    local localArgs = {}
+    for i, value in ipairs(args) do localArgs[i] = value end
+    if resource ~= nil then args[1] = resource end
+    recording[#recording + 1] = {op = op, args = args, layer = itemLayer}
+    localReplay[#localReplay + 1] = {op = op, args = localArgs}
+    return true
+end
+
+local function dispatchPass()
+    if not central or not central:ready() then return attachedPass() end
+    local commands, fallback = {}, {}
+    recording, localReplay, itemLayer = commands, fallback, 0
+    local ok, err = pcall(attachedPass)
+    recording, localReplay = nil, nil
+    if not ok then error(err, 0) end
+    if not central:submit(activeName, commands) then
+        -- Replay the already-computed pass locally on a host failure. Calling
+        -- the producer twice would also apply dragging/game logic twice.
+        for _, c in ipairs(fallback) do active[c.op](unpack(c.args)) end
+    end
+end
 
 --[[
     register(name, impl) -> true, or nil and a message naming what is missing.
@@ -415,7 +452,7 @@ function M.use(name)
     if attachedPass then active.detach() end
     activeName, active = name, impl
     generation = generation + 1
-    if attachedPass then active.attach(attachedPass, attachedVisible) end
+    if attachedPass then active.attach(dispatchPass, attachedVisible) end
     return true, true
 end
 
@@ -435,7 +472,7 @@ function M.attach(drawPass, visible)
     if type(drawPass) ~= 'function' then return false end
     if attachedPass then active.detach() end
     attachedPass, attachedVisible = drawPass, visible
-    active.attach(drawPass, visible)
+    active.attach(dispatchPass, visible)
     return true
 end
 
@@ -495,14 +532,22 @@ end
     would look like a module that exports nothing.
 ]]
 function M.box(x, y, w, h, color, rounding)
+    if recording then return record('box', {x, y, w, h, color or -1, rounding or 0}) end
     return active.box(x, y, w, h, color, rounding)
 end
 
 function M.boxBorder(x, y, w, h, color, bsize, bcolor, rounding)
+    if recording then return record('boxBorder', {x, y, w, h, color or -1, bsize or 0, bcolor or -1, rounding or 0}) end
     return active.boxBorder(x, y, w, h, color, bsize, bcolor, rounding)
 end
 
 function M.texture(tex, x, y, w, h, angle, color)
+    if recording then
+        if tex == nil then return end
+        local path = texturePaths[tex]
+        assert(path, 'central overlay texture must be loaded through akacross.draw')
+        return record('texture', {tex, x, y, w, h, angle or 0, color or -1}, path)
+    end
     return active.texture(tex, x, y, w, h, angle, color)
 end
 
@@ -515,15 +560,25 @@ end
     `draw.can('atlas')` before building an atlas path around it.
 ]]
 function M.textureUV(tex, x, y, w, h, angle, color, u0, v0, u1, v1)
+    if recording then
+        if not M.can('atlas') or tex == nil then return false end
+        local path = texturePaths[tex]
+        assert(path, 'central overlay texture must be loaded through akacross.draw')
+        return record('textureUV', {tex, x, y, w, h, angle or 0, color or -1,
+            u0 or 0, v0 or 0, u1 or 1, v1 or 1}, path)
+    end
     if not active.textureUV then return false end
     return active.textureUV(tex, x, y, w, h, angle, color, u0, v0, u1, v1)
 end
 
 function M.loadTexture(path)
-    return active.loadTexture(path)
+    local tex = active.loadTexture(path)
+    if tex ~= nil then texturePaths[tex] = path end
+    return tex
 end
 
 function M.releaseTexture(tex)
+    if tex ~= nil then texturePaths[tex] = nil end
     return active.releaseTexture(tex)
 end
 
@@ -548,6 +603,12 @@ function M.height(font)
 end
 
 function M.text(font, str, x, y, color)
+    if recording then
+        if font == nil or type(str) ~= 'string' or str == '' then return false end
+        local spec = active.describeFont and active.describeFont(font)
+        assert(spec, 'central overlay font has no description')
+        return record('text', {font, str, x, y, color or -1}, spec)
+    end
     return active.text(font, str, x, y, color)
 end
 

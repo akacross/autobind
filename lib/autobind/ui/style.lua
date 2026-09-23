@@ -15,9 +15,9 @@
     sideMenuButtons) still live in autobind.lua.
 ]]
 
-local M = { _VERSION = '0.3.3' }
+local M = { _VERSION = '0.3.4' }
 
-local imgui = require('mimgui')
+local imgui = require('akacross.mimgui')
 local imgui_funcs = require('akacross.imgui_funcs') -- render path: avoid per-call global lookups
 local colors = require('akacross.colors')
 local scaleM = require('autobind.ui.scale') -- resolution-aware UI scaling (leaf module; no cycle)

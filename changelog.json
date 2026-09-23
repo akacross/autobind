@@ -1,6 +1,28 @@
 {
     "entries": [
         {
+            "version": "1.8.32b60",
+            "date": "09/22/26",
+            "changes": [
+                "FastMap and MiniMap visibility are independent; the MiniMap remains visible above the fullscreen map and can be dragged only while the FastMap settings window is open.",
+                "Shared overlay drawing and window ownership now keep cross-mod render order and input behavior consistent.",
+                "The mimgui compatibility layer and carbJsonConfig fork are documented, including the reason persisted vector settings remain readable across the 1.72 and 1.92.8 bindings.",
+                "Menu defaults no longer allow accidental scrolling, and the ATM panel has enough width for its action buttons without clipping.",
+                "With menus from two different mods open, clicking either one brings it to the front immediately instead of only after clicking an empty spot; newly opened menus also come forward.",
+                "Release documentation records manifest generation, SHA-256 integrity checks, staged updates, and the separate autobind release snapshot."
+            ]
+        },
+        {
+            "version": "1.8.32b59",
+            "date": "09/18/26",
+            "changes": [
+                "The Changes button in the update window now opens the changelog inside the window, with a Back button, instead of opening GitLab's commit list in a browser. Every published release is listed, newest first, with the one you are running and anything newer already open; older ones are one click away.",
+                "Removed /ab changelog. It printed the same history into a chat dialog that caps at about 4 KB, so it was cut off partway down and said so. The update window shows all of it.",
+                "The settings, update, skins and names windows now show the script name, version and copyright in their bottom-right corner, so a screenshot says which build it came from.",
+                "autobind now checks itself against the release it came from and shows the result in the update window. If you have edited any of its files, error reports stop being sent: a traceback from edited code describes something that was never published. Local error logs are unaffected, and a working copy is exempt because nothing published it."
+            ]
+        },
+        {
             "version": "1.8.32b58",
             "date": "09/17/26",
             "changes": [

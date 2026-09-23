@@ -25,7 +25,7 @@
     and so akacross.downloads keeps the first lanes.configure() call.
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.1.1' }
 
 -- Distribution default: set your project's public DSN here (or per-install
 -- in config/autobind/errors.json). Example:
@@ -38,6 +38,9 @@ local cfg = {
     dsn = DEFAULT_DSN,
     includeNickname = false,
     maxPerSession = 20,
+    -- Hold back remote reports from a published build whose code has been
+    -- edited locally. See the integrity block below for what that is worth.
+    reportModified = false,
     lastCrashHash = ""
 }
 
@@ -195,10 +198,66 @@ local function parseTracebackFrames(traceback)
     return nil
 end
 
+--[[
+    A MODIFIED BUILD DOES NOT REPORT.
+
+    core.integrity() compares this install against the release manifest that
+    shipped with it: "modified" means a file whose version is exactly what the
+    release names has different bytes, which is somebody editing code in place
+    (this repo is also a game folder). A traceback from that build describes
+    code that was never published - line numbers that match nothing, a stack
+    through a function that does not exist upstream - so it is noise at best
+    and a wrong bug report at worst. Local logging is untouched: the person
+    doing the editing still gets their full traceback in logs/autobind/.
+
+    A working copy reports "unverified" and is NOT held back: a development
+    build is the author's own, and its reports are wanted.
+
+    WHAT THIS IS AND IS NOT. It is tamper EVIDENCE - it catches a half-applied
+    hand edit, a stale hand-copied library, someone patching a file and then
+    reporting a bug that is not the author's. It is not tamper-proofing, and
+    it cannot be: hash.lua, deps.lua, the manifest and this check are all
+    plaintext Lua in the user's own folder, and anyone willing to edit core
+    code is one line from deleting the gate. Set reportModified = true in
+    errors.json to report anyway - the event is tagged either way, so a report
+    that does arrive from an edited build says so.
+
+    Primed from the pump rather than from an error handler: the first pass
+    hashes every file in the manifest, and that belongs on an ordinary frame,
+    not inside the handler for the error someone is already having. It is one
+    stat per file on every launch after the first (deps caches hashes against
+    size and mtime).
+]]
+local integrity  -- {state, own, runtime} from core.integrity(), once
+
+local function integrityState()
+    if not integrity then
+        local ok, result = pcall(function() return core.integrity and core.integrity() end)
+        integrity = (ok and type(result) == "table") and result
+            or {state = "unverified", own = {}, runtime = {}}
+    end
+    return integrity
+end
+
+--- "unverified" / "clean" / "own" / "runtime" / "own+runtime" - one string,
+--- because a Sentry tag is one string and the two scopes are different
+--- arguments about a build.
+local function integrityTag()
+    local r = integrityState()
+    if r.state ~= "modified" then return r.state end
+    local parts = {}
+    if #(r.own or {}) > 0 then parts[#parts + 1] = "own" end
+    if #(r.runtime or {}) > 0 then parts[#parts + 1] = "runtime" end
+    return table.concat(parts, "+")
+end
+
 local function gameContext()
     local tags = {
         moonloader = tostring(getMoonloaderVersion and getMoonloaderVersion() or "?"),
-        branch = core.getBranchFile and core.getBranchFile() or "?"
+        branch = core.getBranchFile and core.getBranchFile() or "?",
+        -- searchable in Sentry: a report from an edited build is a different
+        -- population from a report about the published one
+        integrity = integrityTag()
     }
     local okAvail, avail = pcall(isSampAvailable)
     if okAvail and avail then
@@ -232,6 +291,11 @@ local function buildEvent(component, message, traceback, level)
     }
     if event.exception.values[1].stacktrace and not event.exception.values[1].stacktrace.frames then
         event.exception.values[1].stacktrace = nil
+    end
+    local edited = integrityState()
+    if edited.state == "modified" then
+        event.extra.modified_own = table.concat(edited.own or {}, ", ")
+        event.extra.modified_runtime = table.concat(edited.runtime or {}, ", ")
     end
     if cfg.includeNickname then
         local ok, name = pcall(function() return _str(CurrentPlayerInfo.name) end)
@@ -310,7 +374,9 @@ local function ensureWorker()
 end
 
 local function remoteReady()
-    return cfg.enabled and dsnInfo ~= nil
+    if not (cfg.enabled and dsnInfo ~= nil) then return false end
+    if not cfg.reportModified and integrityState().state == "modified" then return false end
+    return true
 end
 
 -- ---------------------------------------------------------------- capture
@@ -438,6 +504,8 @@ function M.update()
     if now < nextPump then return end
     nextPump = now + 1
 
+    integrityState() -- first tick pays for the hashing; every later one is free
+
     local worker = _G['lanes.error_reporter']
 
     -- drain results
@@ -509,6 +577,7 @@ function M.getStats()
         unique = unique + 1
         total = total + count
     end
+    local edited = integrityState()
     return {
         enabled = cfg.enabled,
         remote = remoteReady(),
@@ -516,7 +585,12 @@ function M.getStats()
         total = total,
         queued = #queue,
         sent = sentCount,
-        lastResult = lastResult
+        lastResult = lastResult,
+        integrity = edited.state,
+        -- the reason `remote` is false when a DSN IS configured and reporting
+        -- IS enabled, so /ab errors never reads as "silently broken"
+        heldBack = edited.state == "modified" and not cfg.reportModified,
+        modifiedCount = #(edited.own or {}) + #(edited.runtime or {})
     }
 end
 
@@ -524,6 +598,9 @@ end
 -- (bypasses dedup via the timestamp in the message).
 function M.sendTest()
     if not remoteReady() then
+        if integrityState().state == "modified" and not cfg.reportModified then
+            return false, "this build's code has been edited locally - reports are held back"
+        end
         return false, "no DSN configured or reporting disabled"
     end
     table.insert(queue, buildEvent("test", ("test event from /%s errors test (%s)")

@@ -1,7 +1,8 @@
 # Startup & Dependency System
 
 How autobind gets from "MoonLoader loads the script" to "fully running",
-and how it heals a broken install along the way. State as of 1.8.32b28.
+and how it heals a broken install along the way. Current entry version:
+1.8.32b60.
 
 ## Design goals
 
@@ -22,7 +23,8 @@ and how it heals a broken install along the way. State as of 1.8.32b28.
   downloaded, validated, and initialization continues in the same launch.
   `thisScript():reload()` exists only as a last-resort fallback.
 - **Validate before trust**: no downloaded file is used until it is
-  non-empty, not an HTML error page, and (for `.lua`) actually parses.
+  non-empty, not an HTML error page, and (for `.lua`) actually parses. When
+  the release supplies a manifest hash, the SHA-256 must also match.
 - **Fully logged**: every phase prints a timestamped `[startup]` line, and
   a native progress window mirrors it on screen while downloading.
 

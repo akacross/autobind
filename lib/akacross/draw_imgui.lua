@@ -50,17 +50,21 @@
         being used stays baked. It is deduped by file and size, and a spec that
         is dropped BEFORE the next rebuild never gets baked at all - which is
         what stops dragging a size slider from 8 to 30 baking twenty-two fonts.
+      - a file that bakes with NO GLYPHS has to be caught here, because ImGui
+        will not: an icon font or a Webdings produces a perfectly valid ImFont*
+        that faults the first time it is drawn with. See "A baked face that
+        cannot draw" below; it is the only hard crash this backend has had.
 
     Expect the metrics to differ from GDI's. Different rasteriser, different
     hinting, so a line of text is not the same number of pixels wide as it was
     and centred text moves by a fraction.
 ]]
 
-local M = { _VERSION = '0.2.0' }
+local M = { _VERSION = '0.3.2' }
 
 local ffi = require('ffi')
 local bit = require('bit')
-local imgui = require('mimgui')
+local imgui = require('akacross.mimgui')
 local fontsM = require('akacross.fonts')
 local renderM = require('akacross.render')
 local draw = require('akacross.draw')
@@ -357,6 +361,16 @@ local MAX_FONTS = 64
 local entries = {}    -- file\0size -> {file, size, imfont, refs, height, key}
 local handles = {}    -- file\0size\0flags -> {entry, flags, refs, key}
 local pending = {}    -- entries wanting a bake
+--[[
+    Files that baked with NO GLYPHS - see "A baked face that cannot draw".
+
+    Declared up here with the rest of the state because `acquireFont` reads it
+    long before the bake that writes it. Keyed by FILE: glyph coverage is a
+    property of the file and not of the size it was baked at, so the same family
+    at another size must not bake, check and reject the same dead face all over
+    again. The atlas is append-only and every one of those would be permanent.
+]]
+local glyphless = {}
 local baked = 0
 local cappedWarned = false
 
@@ -368,7 +382,9 @@ local glyphRanges = nil
 local function closestEntry(file, size)
     local best, bestGap
     for _, e in pairs(entries) do
-        if e.imfont ~= nil then
+        -- `usable` and not merely baked: at the cap, the face handed out is the
+        -- one that gets drawn with, and a glyph-less one faults.
+        if e.imfont ~= nil and e.usable then
             local gap = math.abs((e.bakeSize or e.configSize) - size)
                         + (e.file == file and 0 or 1000)
             if not bestGap or gap < bestGap then best, bestGap = e, gap end
@@ -543,6 +559,12 @@ function M.acquireFont(family, size, flags)
 
     local file = fontsM.resolve(family, flags)
     if not file then return nil end
+    --[[
+        A file that has already baked to nothing. Baking it again would add
+        another permanent dead face to an append-only atlas and arrive at the
+        same answer, so this reads as "no such font", which is what it is.
+    ]]
+    if glyphless[file] then return nil end
 
     local entry = entryFor(family, size, flags, file, faceKeyOf(family, flags))
     if not entry then return nil end
@@ -584,6 +606,12 @@ function M.releaseFont(handle)
     return true
 end
 
+function M.describeFont(handle)
+    if handle and handle.entry then
+        return {handle.entry.family, handle.entry.configSize, handle.flags}
+    end
+end
+
 function M.swapFont(old, family, size, flags)
     local handle = M.acquireFont(family, size, flags)
     if handle == nil then return old end
@@ -595,11 +623,172 @@ function M.swapFont(old, family, size, flags)
     return handle
 end
 
+--[[
+    `size` is the pixel height the face was baked at and is always a number by
+    the time a public path gets here, but a face that is not DRAWABLE must never
+    reach this either - not because CalcTextSizeA would fault on one (it reads
+    FallbackAdvanceX and answers 0) but because a caller that gets a width back
+    reasonably concludes there is something to draw. `drawableOf` is the gate;
+    this is the floor under it.
+]]
+-- FFI namespace indexing may throw (MoonLoader) or return nil (moondev).
+-- Cache both ABI probes; never allocate an output vector in the hot path.
+local okMeasure, measureOut = pcall(function() return imgui.lib.ImFont_CalcTextSizeA_nonUDT end)
+if not okMeasure then measureOut = nil end
+local measureValue
+if not measureOut then
+    local ok, fn = pcall(function() return imgui.lib.ImFont_CalcTextSizeA end)
+    if ok then measureValue = fn end
+    assert(measureValue, 'mimgui has no supported ImFont text measurement API')
+end
 local function measureRaw(font, size, text, from, to)
     if font == nil or text == nil or text == '' then return 0 end
-    imgui.lib.ImFont_CalcTextSizeA_nonUDT(sizeOut, font, size, 3.4028234663853e+38, 0,
-        from or text, to, nil)
-    return sizeOut.x
+    if type(size) ~= 'number' or not (size > 0) then return 0 end
+    if measureOut then
+        measureOut(sizeOut, font, size, 3.4028234663853e+38, 0, from or text, to, nil)
+        return sizeOut.x
+    end
+    return measureValue(font, size, 3.4028234663853e+38, 0, from or text, to, nil).x
+end
+
+-- ---------------------------------------------------------------------------
+-- A baked face that cannot draw
+-- ---------------------------------------------------------------------------
+--[[
+    THE HARD CRASH THIS SECTION EXISTS FOR.
+
+    `AddFontFromFileTTF` succeeding means stb_truetype could parse the file. It
+    says NOTHING about whether the file contains any of the glyphs that were
+    asked for. Bake fa-solid-900.ttf against the Latin+Cyrillic ranges - or
+    webdings.ttf, or symbol.ttf, which ship with every Windows install - and
+    what comes back is a valid, non-nil ImFont* with ZERO glyphs in it.
+
+    ImFont::BuildLookupTable then sets `FallbackGlyph = FindGlyphNoFallback('?')`,
+    which is also nothing, and ImFont::RenderText dereferences that null for the
+    first character it is handed:
+
+        ImDrawList::AddText  <-  ImDrawList_AddTextFontPtr  <-  M.text
+
+    A SIGSEGV, in the process, from typing a font name into a settings box. It
+    was found under moondev with `akacross.fonts.resolve('Trebuchet MS', 0)`
+    falling back to an icon font, but it needs no fallback at all to reach: the
+    stem index matches exactly, and `Webdings` is exactly a file on every
+    machine this runs on.
+
+    ASKED AFTER THE TEXTURE IS BUILT, which is the only moment there is an
+    answer. AddFontFromFileTTF queues a config and returns; the glyph table is
+    filled by the atlas build that CreateFontsTexture performs. Asking earlier
+    reads zero for every face, including the good ones.
+]]
+-- 'A', 'a', '0', '?'. The last matters most - it is ImGui's default
+-- FallbackChar, so a face missing it null-derefs on any codepoint it does not
+-- have - and the first three are what a HUD is actually made of.
+local PROBE = {0x41, 0x61, 0x30, 0x3F}
+
+--[[
+    Looked up ONCE, through a pcall, because indexing a symbol that is not in
+    the DLL raises rather than returning nil - and a cimgui somebody else
+    compiled without it must degrade to the measured check below, not take the
+    bake down.
+]]
+local findGlyph, findGlyphAsked = nil, false
+local function glyphFinder()
+    if not findGlyphAsked then
+        findGlyphAsked = true
+        local ok, fn = pcall(function() return imgui.lib.ImFont_FindGlyphNoFallback end)
+        if ok and fn ~= nil then
+            findGlyph = function(font, c) return fn(font, c) ~= nil end
+        else
+            -- 1.92 loads glyphs on demand: query the source face, not the old
+            -- baked Glyphs vector. This also rejects symbol-only faces whose
+            -- fallback character could otherwise give ASCII a non-zero width.
+            local has, contains = pcall(function() return imgui.lib.ImFont_IsGlyphInFont end)
+            if has and contains ~= nil then findGlyph = contains end
+        end
+    end
+    return findGlyph
+end
+
+local function faceUsable(font)
+    if font == nil then return false end
+
+    -- The glyph vector is the direct answer and a struct field is cheaper than
+    -- four FFI calls, so it goes first - but only to REJECT. A non-zero count
+    -- is not yet a yes; see below.
+    local okCount, count = pcall(function() return tonumber(font.Glyphs.Size) end)
+    if okCount and count and count <= 0 then return false end
+
+    --[[
+        A face can carry its own symbols and none of the Latin a HUD draws -
+        Wingdings maps its dingbats onto the ASCII codepoints in one cmap and
+        into the private use area in another, so which of those a bake picks up
+        is not something to reason about from here. The question that matters is
+        whether a basic ASCII codepoint actually rasterised.
+    ]]
+    local find = glyphFinder()
+    if find then
+        local okFind, found = pcall(function()
+            for i = 1, #PROBE do
+                if find(font, PROBE[i]) then return true end
+            end
+            return false
+        end)
+        if okFind then return found end
+    end
+
+    -- Nothing to ask with. A sample of plain ASCII that measures to nothing is
+    -- a face with none of it.
+    return measureRaw(font, 16, SAMPLE) > 0
+end
+
+--[[
+    Drop every face that came back empty, and say so ONCE.
+
+    Dropped the way an unreadable file is dropped - out of `entries`, with
+    `imfont` cleared - so nothing can measure it, draw with it or re-bake it.
+    The print is the point of the exercise: a user who typed `Webdings` into a
+    font box has to learn their choice was REFUSED rather than watch their HUD
+    silently lose its text.
+
+    Assigning nil to the key currently being traversed is the one table mutation
+    `next` allows during a traversal, which is what this needs and all it does.
+]]
+local function rejectGlyphless()
+    for key, entry in pairs(entries) do
+        if entry.imfont ~= nil and entry.usable == nil then
+            if faceUsable(entry.imfont) then
+                entry.usable = true
+            else
+                entry.usable = false
+                entry.imfont = nil
+                entry.height = 0
+                entries[key] = nil
+                if not glyphless[entry.file] then
+                    glyphless[entry.file] = true
+                    print(('[akacross.draw_imgui] %s baked with no usable glyphs - '
+                           .. '%q cannot be drawn with it and was dropped')
+                        :format(entry.file:match('[^\\/]+$') or entry.file,
+                                tostring(entry.family)))
+                end
+            end
+        end
+    end
+end
+
+--[[
+    THE ONE POINTER AddTextFontPtr DEREFERENCES WITHOUT CHECKING.
+
+    `usable` is set by rejectGlyphless, after the texture is built. Until it is
+    exactly true the face either does not exist yet or has been proved to have
+    no glyphs, and neither may be drawn with or measured. nil is not true, so an
+    entry that has somehow never been through a bake reads as not drawable
+    rather than as an open question.
+]]
+local function drawableOf(handle)
+    if type(handle) ~= 'table' then return nil end
+    local entry = handle.entry
+    if entry == nil or entry.imfont == nil or entry.usable ~= true then return nil end
+    return entry
 end
 
 --[[
@@ -745,6 +934,14 @@ local function buildAtlas()
     if added > 0 or learned then
         imgui.InvalidateFontsTexture()
         imgui.CreateFontsTexture()
+        --[[
+            ONLY NOW is there an answer about glyphs: AddFontFromFileTTF queued
+            a config and the glyph table was filled by the build that
+            CreateFontsTexture just performed. A face that came back empty is
+            dropped HERE, before the height loop below can measure it and long
+            before a draw pass can hand it to AddTextFontPtr.
+        ]]
+        rejectGlyphless()
         -- Heights are only knowable now, and every cached measurement a
         -- consumer took before this was taken against a font that did not
         -- exist. `invalidate` is how it finds out.
@@ -860,11 +1057,13 @@ local function runColour(base, hex)
 end
 
 function M.text(handle, str, x, y, color)
-    if list == nil or type(handle) ~= 'table' then return false end
+    if list == nil then return false end
     if type(str) ~= 'string' or str == '' then return false end
-    local entry = handle.entry
-    local font = entry and entry.imfont
-    if font == nil then return false end
+    -- Not `entry.imfont ~= nil`: a baked face with no glyphs is non-nil and is
+    -- the SIGSEGV. See drawableOf.
+    local entry = drawableOf(handle)
+    if entry == nil then return false end
+    local font = entry.imfont
 
     local size, flags = entry.bakeSize, handle.flags
     local base = (color or -1) % 4294967296
@@ -908,10 +1107,10 @@ end
     akacross.render's `plain()` exists to prevent, one renderer along.
 ]]
 function M.measure(handle, str)
-    if type(handle) ~= 'table' or type(str) ~= 'string' or str == '' then return 0 end
-    local entry = handle.entry
-    local font = entry and entry.imfont
-    if font == nil then return 0 end
+    if type(str) ~= 'string' or str == '' then return 0 end
+    local entry = drawableOf(handle)
+    if entry == nil then return 0 end
+    local font = entry.imfont
 
     local text = str
     if text:find('{', 1, true) then text = (text:gsub('{%x%x%x%x%x%x}', '')) end
@@ -939,6 +1138,18 @@ local function frameBefore()
         print('[akacross.draw_imgui] atlas build error: ' .. tostring(err))
         pending = {}
     end
+end
+
+-- The central owner calls prepare before NewFrame and replays into its own
+-- draw list. No list or font pointer is ever shared with a producer state.
+M.prepare = frameBefore
+
+function M.withDrawList(target, pass)
+    assert(list == nil, 'nested overlay draw list')
+    list = target
+    local ok, err = pcall(pass)
+    list = nil
+    if not ok then error(err, 0) end
 end
 
 local function frameDraw()
@@ -1059,6 +1270,19 @@ function M.report()
     end
     table.sort(ratios)
     for i = 1, #ratios do lines[#lines + 1] = ratios[i] end
+
+    --[[
+        A refused face is GONE from `entries`, so without this the report would
+        show no trace of the font the user actually asked for - which is the
+        one question they will have.
+    ]]
+    local rejects = {}
+    for file in pairs(glyphless) do
+        rejects[#rejects + 1] = ('  %-20s REFUSED - baked with no usable glyphs')
+            :format(file:match('[^\\/]+$') or file)
+    end
+    table.sort(rejects)
+    for i = 1, #rejects do lines[#lines + 1] = rejects[i] end
 
     local fontLines = fontsM.report()
     for i = 1, #fontLines do lines[#lines + 1] = fontLines[i] end

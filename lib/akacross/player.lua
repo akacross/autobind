@@ -31,7 +31,27 @@
     must return a sane zero rather than fault the render pass that asked.
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.2.0' }
+
+-- SA-MP's player pool is [0, 1004). Validate the number before calling a
+-- native: -1 is Lua-truthy and indexing the native pool with it can fault.
+M.MAX_PLAYERS = 1004
+
+function M.isValidId(id)
+    return type(id) == 'number' and id >= 0 and id < M.MAX_PLAYERS
+        and sampIsPlayerConnected(id)
+end
+
+function M.resolveId(nickname)
+    local id = sampGetPlayerIdByNickname(nickname)
+    if type(id) == 'number' and id >= 0 and id < M.MAX_PLAYERS then return id end
+    return nil
+end
+
+function M.color(id, default)
+    if M.isValidId(id) then return sampGetPlayerColor(id) end
+    return default or 0xFFFFFFFF
+end
 
 local okMem, mem = pcall(require, 'memory')
 if not okMem then mem = nil end

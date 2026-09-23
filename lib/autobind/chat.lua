@@ -24,7 +24,7 @@ local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier
 local commandsM = require('autobind.commands') -- cached (entry requires it ~50 lines earlier); clientCommands
 local rpM = require('akacross.rp') -- shared roleplay facts; observes the stream, never suppresses
 
-local M = { _VERSION = '0.4.3' }
+local M = { _VERSION = '0.4.4' }
 
 -- injected from autobind.lua via M.init (values come from core.setup)
 local shortName
@@ -224,11 +224,11 @@ local messageHandlersHRP = {
             if statsCmdSent[0] then
                 local typeName = type:gsub("Faction: ", ""):gsub("Family: ", "")
                 if type:match("^Faction%:%s*None$") then
-                    copy(Settings.mode, "Civilian")
-                    copy(Faction.type, typeName)
+                    setBuffer(Settings.mode, "Civilian")
+                    setBuffer(Faction.type, typeName)
                 elseif type:match("^Faction%:%s*(.-)$") and factions.active[typeName] then
-                    copy(Settings.mode, "Faction")
-                    copy(Faction.type, typeName)
+                    setBuffer(Settings.mode, "Faction")
+                    setBuffer(Faction.type, typeName)
 
                     if typeName == "ARES" then
                         local aresPriceMapping = {
@@ -248,8 +248,8 @@ local messageHandlersHRP = {
 
                     Faction()
                 elseif type:match("^Family%:%s*(.-)$") then
-                    copy(Settings.mode, "Family")
-                    copy(Family.name, typeName)
+                    setBuffer(Settings.mode, "Family")
+                    setBuffer(Family.name, typeName)
 
                     Family()
                 else
@@ -483,7 +483,7 @@ local messageHandlersHRP = {
                 return
             end
 
-            copy(bodyguard.playerName, nickname:gsub("%s+", "_"), sizeof(bodyguard.playerName))
+            setBuffer(bodyguard.playerName, nickname:gsub("%s+", "_"))
             bodyguard.playerId[0] = sampGetPlayerIdByNickname(_str(bodyguard.playerName))
 
             local cleanPrice = price:gsub(",", "")
@@ -514,7 +514,7 @@ local messageHandlersHRP = {
 
             if bodyguard.enable[0] then
                 bodyguard.enable[0] = false
-                copy(bodyguard.playerName, "", sizeof(bodyguard.playerName))
+                setBuffer(bodyguard.playerName, "")
                 bodyguard.playerId[0] = -1
             end
         end
@@ -558,7 +558,7 @@ local messageHandlersHRP = {
                 return
             end
 
-            copy(accepter.playerName, nickname:gsub("%s+", "_"), sizeof(accepter.playerName))
+            setBuffer(accepter.playerName, nickname:gsub("%s+", "_"))
             accepter.playerId[0] = sampGetPlayerIdByNickname(_str(accepter.playerName))
                 
             local cleanPrice = price:gsub(",", "")
@@ -630,7 +630,7 @@ local messageHandlersHRP = {
                 accepter.thread = nil
             end
 
-            copy(accepter.playerName, "", sizeof(accepter.playerName))
+            setBuffer(accepter.playerName, "")
             accepter.playerId[0] = -1
             accepter.received[0] = false
             accepter.price[0] = 0
@@ -645,7 +645,7 @@ local messageHandlersHRP = {
                 return
             end
 
-            copy(bodyguard.playerName, "", sizeof(bodyguard.playerName))
+            setBuffer(bodyguard.playerName, "")
             bodyguard.playerId[0] = -1
             bodyguard.received[0] = false
         end
@@ -819,7 +819,7 @@ local messageHandlersHRP = {
                 autofind.enable[0] = false
                 formattedAddChatMessage("Auto-find disabled.")
 
-                copy(autofind.playerName, "", sizeof(autofind.playerName))
+                setBuffer(autofind.playerName, "")
                 autofind.playerId[0] = -1
             end
         end
@@ -842,7 +842,7 @@ local messageHandlersHRP = {
 
             local cleanLocation = location:match("^%s*(.-)%s*$") or ""
             if _str(autofind.playerName):gsub("_", " "):match(nickname) then
-                copy(autofind.location, cleanLocation, sizeof(autofind.location))
+                setBuffer(autofind.location, cleanLocation)
             end
         end
     },
@@ -910,9 +910,9 @@ local messageHandlersHRP = {
                 if localPlayerId == playerId then
                     backup.enable[0] = true
                 else
-                    copy(backup.playerName, nickname, sizeof(backup.playerName))
+                    setBuffer(backup.playerName, nickname)
                     backup.playerId[0] = playerId
-                    copy(backup.location, location, sizeof(backup.location))
+                    setBuffer(backup.location, location)
                 end
             end
             -- always render the line (streamed or not); only show the id
@@ -948,9 +948,9 @@ local messageHandlersHRP = {
                 if localPlayerId == playerId then
                     backup.enable[0] = true
                 else
-                    copy(backup.playerName, nickname, sizeof(backup.playerName))
+                    setBuffer(backup.playerName, nickname)
                     backup.playerId[0] = playerId
-                    copy(backup.location, location, sizeof(backup.location))
+                    setBuffer(backup.location, location)
                 end
                 return {clrRGBA["YELLOW"], string.format("%s (%d) is requesting help at %s.", nickname, playerId, location)}
             end

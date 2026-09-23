@@ -4,6 +4,118 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b60] - 2026-09-22 - current workspace
+
+### Changed
+
+- FastMap and MiniMap visibility are independent; the MiniMap remains visible
+  above the fullscreen map.
+- MiniMap dragging is enabled only while the FastMap settings window is open,
+  and closing that window ends an active drag.
+- Shared overlay drawing and window ownership now keep cross-mod render order
+  and input behavior consistent.
+- The mimgui compatibility layer and its tests cover the supported 1.72/1.92.8
+  bridge behavior.
+- Release documentation now records manifest generation, SHA-256 integrity
+  checks, staged updates, and the separate autobind release snapshot.
+- The menu defaults no longer allow accidental scrolling, and the ATM panel
+  has enough width for its action buttons without clipping.
+- The versioned mimgui and carbJsonConfig compatibility decisions are now
+  documented for release maintainers.
+- With menus from two different mods open, clicking either one now brings it
+  to the front immediately; previously the first menu stayed on top until an
+  empty spot was clicked. Newly opened menus also come forward over other
+  mods' menus.
+
+## [1.8.32b59] - 2026-09-18 - the changelog is a page of the update window
+
+### Changed
+- **Changes opens the changelog here, not GitLab.** The button on the update
+  window's link row used to `os.execute('start ...')` a browser onto the
+  branch's commit list - alt-tab out of the game to read commit subjects
+  written for the author, not for the person deciding whether to press Update.
+  It now opens `changelog.json` (the same file the removed command fetched, and
+  the one the branch publishes beside `update.json`) as a **page of the update
+  window**, with **Back** where the plan was.
+  - Every published release is a collapsing header, newest first. What is open
+    on first sight is the part that answers "what would Update give me": the
+    release you are running, tagged `installed`, and everything published after
+    it, tagged `newer than yours`. Older releases are one click away, and ImGui
+    remembers which the reader opened.
+  - **Refresh** re-fetches, and **Commits on GitLab** is still there for the
+    commit list - the old destination is a button on the page rather than the
+    only thing the button did.
+  - The fetch is per channel, because main and beta publish their own file. An
+    answer that arrives after a channel switch is dropped rather than shown
+    under the new channel's name, and a failed fetch says so and leaves Refresh
+    working (`fetchJsonDataDirectlyFromURL` always fires its callback).
+
+### Removed
+- **`/ab changelog`.** It fetched the same file and printed it into a SA-MP
+  dialog, which caps at ~4096 bytes - so it cut the history off at an entry
+  boundary and appended "(older entries truncated)". The window has no such
+  limit. The command, its `/ab help` listing and description row, and dialog id
+  `22125` are gone.
+
+### Added
+- **A watermark in the bottom-right corner of every autobind window** -
+  `autobind <version>` over `(C) 2026 akacross`, dim, in the 10pt face. The
+  version appeared nowhere but a row inside the update window's plan, so a
+  screenshot could not say which build produced it. Drawn last and positioned
+  absolutely in each render function, so it costs the layout nothing and cannot
+  raise a scrollbar. Settings, the update window (both pages), Skins and Names -
+  not ATM, whose 350x256 body already overflows into a scrollbar and whose
+  buttons reach the corner. The update window's footer buttons split the whole
+  content width between them, so those two rows subtract the watermark's width
+  before dividing.
+
+- **The build checks itself against the release it came from**, and says so.
+  `core.integrity()` compares every file the manifest ships - the entry and
+  `lib/*` - against its `sha256`, and answers `clean`, `modified` or
+  `unverified`.
+  - **The predicate is the local manifest, not `releaseKind()`.** `releaseKind`
+    needs a successful update check, so it is `unknown` offline and until the
+    check lands. `lib/autobind/manifest.lua` ships WITH a release and records
+    the version it was generated for, so `manifest.version == scriptVersion`
+    already means "this is a published build, and here is what it should
+    contain". A working copy has no manifest for its version and reads
+    `unverified` - exempt, which is the right answer for a build nobody
+    published.
+  - **A shared library at a different version is not modified.**
+    `lib/akacross/*` is shared with six other mods, any of which may have
+    installed a newer copy. Only a file whose version is exactly what the
+    manifest names, with different bytes, counts - `deps.plan`'s own rule
+    applied to the whole install. The two scopes are counted separately:
+    autobind's own code, and the shared runtime.
+  - Computed once per session, lazily, primed from the error pump rather than
+    from an error handler. Hashes are cached against size and mtime, so it is
+    a stat per file after the first launch.
+
+- **A modified build does not send error reports.** A traceback from edited
+  code describes something that was never published - line numbers matching
+  nothing, frames through functions that do not exist upstream - so it is
+  noise at best and a wrong bug report at worst. `remoteReady()` returns false
+  while `integrity` is `modified`; set `reportModified: true` in
+  `config/autobind/errors.json` to send anyway.
+  - **Local logging is untouched.** Whoever is editing still gets the full
+    traceback in `logs/autobind/`.
+  - Every event carries an `integrity` tag (`clean` / `unverified` / `own` /
+    `runtime` / `own+runtime`), so a report that does arrive from an edited
+    build says so, and `extra.modified_own` / `extra.modified_runtime` name the
+    files.
+  - `/ab errors` distinguishes "held back" from "no DSN configured" and names
+    the file count; `/ab errors test` says which of the two refused it. The
+    update window grows an **Integrity** row - dim for a working copy, yellow
+    with the file list in its tooltip when edited.
+  - **This is tamper evidence, not tamper-proofing.** It catches a half-applied
+    hand edit, a stale hand-copied library, someone patching a file and then
+    reporting a bug that is not autobind's. `hash.lua`, `deps.lua`, the
+    manifest and the check itself are plaintext Lua in the user's own folder,
+    and anyone willing to edit core code is one line from deleting the gate.
+
+Versions: `ui.menus` 0.3.12, `core` 0.4.1, `commands` 0.4.3, `errors` 0.1.1,
+`features` 0.2.4.
+
 ## [1.8.32b58] - 2026-09-17 - an update window that shows its work
 
 ### Changed

@@ -66,9 +66,11 @@
     a newer hud.lua has to work under an older autobind.lua.
 ]]
 
-local M = { _VERSION = '0.3.2' }
+local M = { _VERSION = '0.4.0' }
 
 local render = require('akacross.render')
+local overlayClient = require('akacross.overlay_client')
+local overlay
 
 --[[
     THE BADGE CLAIM.
@@ -474,6 +476,11 @@ end
 -- ---------------------------------------------------------------------------
 local function drawElements()
     if not bindElements() then return end
+    if not overlay and type(import) == 'function' then
+        overlay = overlayClient.new('autobind:elements', 200)
+    end
+    local central = overlay and overlay:ready()
+    local commands, fallback = {}, {}
 
     -- Resolved on the first element that actually has work, so a HUD with
     -- everything switched off costs one array walk and no calls at all.
@@ -492,10 +499,20 @@ local function drawElements()
                 refresh(slot, now, preview)
                 if slot.visible then
                     local pos = cfg.pos
-                    render.draw(font, slot.text, pos.x - slot.width * slot.factor, pos.y, -1)
+                    local x = pos.x - slot.width * slot.factor
+                    if central then
+                        commands[#commands + 1] = {op = 'text',
+                            args = {render.describe(font), slot.text, x, pos.y, -1}}
+                        fallback[#fallback + 1] = {font, slot.text, x, pos.y, -1}
+                    else
+                        render.draw(font, slot.text, x, pos.y, -1)
+                    end
                 end
             end
         end
+    end
+    if central and not overlay:submit('native', commands) then
+        for _, args in ipairs(fallback) do render.draw(unpack(args)) end
     end
 end
 

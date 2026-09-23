@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b58")
+script_version("1.8.32b60")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -103,6 +103,31 @@ local currentBranches = {
     beta = "beta"
 }
 
+--[[
+    The channel, cached in memory between writes.
+
+    getBranchFile IS ON THE RENDER PATH. It reads branch.txt off disk - open,
+    read, close - and the update window calls it from inside draw, every frame:
+    the Confirm header's cache key (ui/menus.lua confirmHeader), the Changes
+    tooltip and the Check-again tooltip, both of which build their string with
+    :format() whether or not the tooltip is showing, plus a fourth on the
+    `ahead` path and three more on the changelog page. That is three to four
+    file opens PER FRAME for a value that changes when the user switches
+    channel and at no other time.
+
+    Cached rather than read-once, and INVALIDATED on write rather than
+    assigned: setBranchFile can fail (read-only config dir, disk full), and on
+    that path the file still holds the old channel. Clearing the cache makes
+    the next read go and find out, which is exactly what the uncached version
+    did. Observable behaviour is unchanged.
+
+    The one thing this gives up is noticing branch.txt EDITED BY HAND while the
+    game runs; that now lands on the next channel switch or reload. Nothing
+    else writes the file - setBranchFile is the only writer, from the
+    first-run seed below and from setBranch.
+]]
+local branchCache
+
 local function setBranchFile(branch)
     if not currentBranches[branch] then
         return
@@ -114,9 +139,12 @@ local function setBranchFile(branch)
     end
     file:write(branch)
     file:close()
+    branchCache = nil
 end
 
 local function getBranchFile()
+    if branchCache then return branchCache end
+    local resolved = currentBranches.main
     local file = io.open(Files.branch, "r")
     if file then
         local content = file:read("*a")
@@ -124,11 +152,12 @@ local function getBranchFile()
         if content then
             content = content:match("%w+")
             if content and currentBranches[content] then
-                return currentBranches[content]
+                resolved = currentBranches[content]
             end
         end
     end
-    return currentBranches.main
+    branchCache = resolved
+    return resolved
 end
 
 if not doesFileExist(Files.branch) then
@@ -280,14 +309,24 @@ local dependencies = {
             "windows/message.lua"
         }
     },
-    {required = true, name = 'mimgui', var = 'imgui',
+    {required = true, name = 'akacross.mimgui', var = 'imgui',
         localFiles = {
-            "mimgui/cdefs.lua",
-            "mimgui/cimguidx9.dll",
-            "mimgui/dx9.lua",
-            "mimgui/imgui.lua",
-            "mimgui/init.lua",
-            "mimgui/win32.lua"
+            "akacross/mimgui/init.lua",
+            "akacross/mimgui/loader.lua",
+            "akacross/mimgui/guard.lua",
+            "akacross/mimgui/settings.lua",
+            "akacross/mimgui/v1_72/init.lua",
+            "akacross/mimgui/v1_72/imgui.lua",
+            "akacross/mimgui/v1_72/cdefs.lua",
+            "akacross/mimgui/v1_72/dx9.lua",
+            "akacross/mimgui/v1_72/win32.lua",
+            "akacross/mimgui/v1_72/cimguidx9_v1_72.dll",
+            "akacross/mimgui/v1_92_8/init.lua",
+            "akacross/mimgui/v1_92_8/imgui.lua",
+            "akacross/mimgui/v1_92_8/cdefs.lua",
+            "akacross/mimgui/v1_92_8/dx9.lua",
+            "akacross/mimgui/v1_92_8/win32.lua",
+            "akacross/mimgui/v1_92_8/cimguidx9_v1_92_8.dll"
         }
     },
     {required = true, name = 'encoding', var = 'encoding',
@@ -298,7 +337,7 @@ local dependencies = {
     },
     {required = true, name = 'fAwesome5', var = 'fa', localFile = "fAwesome5.lua", resourceFile = "fonts/fa-solid-900.ttf"},
     {required = false, name = 'samsungSans', resourceFile = "fonts/SamsungSans-Medium.ttf"},
-    {required = true, name = 'notifications', var = 'notification', localFile = "notifications.lua"},
+    {required = true, name = 'akacross.notifications', var = 'notification', localFile = "akacross/notifications.lua"},
     {required = true, name = 'samp.events', var = 'sampev',
         localFiles = {
             "samp/events.lua",
@@ -311,7 +350,7 @@ local dependencies = {
             "samp/events/utils.lua"
         }
     },
-    {required = true, name = 'carbJsonConfig', var = 'cjc', localFile = "carbJsonConfig.lua"},
+    {required = true, name = 'akacross.carbJsonConfig', var = 'cjc', localFile = "akacross/carbJsonConfig.lua"},
     {required = true, name = "akacross.downloads", var = "downloadManager", localFile = "akacross/downloads.lua"},
     {required = true, name = "akacross.colors", var = "colors", localFile = "akacross/colors.lua"},
     {required = true, name = "akacross.imgui_funcs", var = "imgui_funcs", localFile = "akacross/imgui_funcs.lua"}, -- 0.2.2: mouseCapture/mouseAllUp/mouseCaptureReset. The file had already grown them under a _VERSION still reading 0.2.1, so every install counted as satisfied and never redownloaded
@@ -364,6 +403,12 @@ local dependencies = {
     -- the entry dies with it - the same contract akacross.scale/window/config
     -- already have.
     {required = true, name = "akacross.render", var = "renderM", localFile = "akacross/render.lua"},
+    {required = true, name = "akacross.overlay_client", localFiles = {
+        "akacross/overlay_client.lua", "akacross/overlay_host.lua",
+        "akacross/overlay_queue.lua", "akacross/overlay_painter.lua",
+        "akacross/overlay_windows.lua",
+        "akacross/draw.lua", "akacross/draw_imgui.lua", "akacross/fonts.lua",
+    }},
     -- The SA-MP textdraw pool reader. OPTIONAL and guarded at its one call
     -- site: it is new to the shared runtime, and an install whose
     -- lib/akacross/ predates it must still start. Without it the object-loading
@@ -372,6 +417,7 @@ local dependencies = {
     -- One owner per dialog across scripts, and the local dialog-id blocks.
     -- Required: without it nothing drives the locker/storage dialogs at all.
     {required = true, name = "akacross.dialog", var = "dialogM", localFile = "akacross/dialog.lua"},
+    {required = true, name = "akacross.gangzones", localFile = "akacross/gangzones.lua"},
     -- Cross-script ownership arbitration. autobind does not use it - it claims
     -- nothing now that gearbox/speedo and the map/router have their own mods.
     -- It stays in the manifest purely as the shipping vehicle: `driving` and
@@ -381,7 +427,8 @@ local dependencies = {
     -- Same deal: the shared rebind editor is used by `driving` and `fastmap`,
     -- not by autobind (which has its own, older one in autobind/keybinds.lua).
     -- Listed so the bootstrap ships it; never required to start autobind.
-    {required = false, name = "akacross.keybinds", localFile = "akacross/keybinds.lua"}, -- 0.1.1: KEY_ABBREV was keyed on names vkeys never returns, so every sibling drew "Left Ctrl" on a row captioned LCTRL. They cannot repair a stale copy themselves; this pin is the only path to installs that already have one
+    {required = false, name = "akacross.hotkeys", localFile = "akacross/hotkeys.lua"},
+    {required = false, name = "akacross.keybinds", localFile = "akacross/keybinds.lua"}, -- UI editor over the shared UI-free hotkey runtime
     -- Likewise the shared Interface tab (UI scale + the mod's own overlay
     -- scale). autobind has its own settings UI and does not use it.
     {required = false, name = "akacross.interface", localFile = "akacross/interface.lua"},
@@ -398,6 +445,9 @@ local dependencies = {
         covering a case that could not happen.
     ]]
     {required = true, name = "akacross.ui", localFile = "akacross/ui.lua"},
+    {required = true, name = "akacross.textures", var = "textureLoaderM", localFile = "akacross/textures.lua"},
+    {required = true, name = "akacross.font_atlas", var = "fontAtlasM", localFile = "akacross/font_atlas.lua"},
+    {required = true, name = "akacross.player", localFile = "akacross/player.lua"},
     {required = false, name = "autobind.modules", 
         localFiles = {
             "autobind/core.lua",
@@ -1373,7 +1423,7 @@ core.loadAllConfigs()
 -- Migrate installs that still have the former static GitLab endpoint saved in
 -- autovest.json. Keep user-edited URLs intact; only replace the old default.
 if _str(AutoVest.skinsUrl) == branchPrefix .. "skins.json" then
-    copy(AutoVest.skinsUrl, autoVestSkinsUrl, #autoVestSkinsUrl + 1)
+    setBuffer(AutoVest.skinsUrl, autoVestSkinsUrl)
 end
 
 skinsM.init({
@@ -1835,12 +1885,22 @@ safeToCreateTextures = {
     skins = new.bool(false)
 }
 
-menuDefaultFlags = imgui.WindowFlags.NoTitleBar + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoCollapse
-menuDefaultOverlayFlags = imgui.WindowFlags.NoMove + imgui.WindowFlags.NoDecoration
-menuDefaultConditions = function() return checkChatDialogScoreboardConsolePause(false, false, true, false, true) and sampGetChatDisplayMode() > 0 and not isKeyDown(VK_F10) end
+menuDefaultFlags = imgui.WindowFlags.NoTitleBar +
+                   imgui.WindowFlags.NoResize +
+                   imgui.WindowFlags.NoMove +
+                   imgui.WindowFlags.NoCollapse +
+                   imgui.WindowFlags.NoScrollbar +
+                   imgui.WindowFlags.NoScrollWithMouse
+
+menuDefaultConditions = function()
+    return checkChatDialogScoreboardConsolePause(false, false, true, false, false) and
+           sampGetChatDisplayMode() > 0 and
+           not isKeyDown(VK_F10)
+end
+
 menu = {
     Confirm = {
-        flags = menuDefaultFlags + imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse,
+        flags = menuDefaultFlags,
         title = function() return titleBar("Update Script") end,
         window = new.bool(false),
         conditions = menuDefaultConditions,
@@ -1852,6 +1912,7 @@ menu = {
         titlebarHeight = new.int(30),
         borderSize = new.float(1),
         overlay = new.bool(false),
+        role = windowM.ROLE_WINDOW,
         allowCursor = new.bool(true)
     },
 	Settings = {
@@ -1873,10 +1934,11 @@ menu = {
         titlebarHeight = new.int(30),
         borderSize = new.float(1),
         overlay = new.bool(false),
+        role = windowM.ROLE_WINDOW,
         allowCursor = new.bool(true)
 	},
 	Names = {
-        flags = menuDefaultFlags + imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse,
+        flags = menuDefaultFlags,
         title = function() return titleBar("Names") end,
 		window = new.bool(false),
         conditions = menuDefaultConditions,
@@ -1887,10 +1949,11 @@ menu = {
         titlebarHeight = new.int(30),
         borderSize = new.float(1),
         overlay = new.bool(false),
+        role = windowM.ROLE_WINDOW,
         allowCursor = new.bool(true)
 	},
 	Skins = {
-        flags = menuDefaultFlags + imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse,
+        flags = menuDefaultFlags,
         title = function() return titleBar("Skins") end,
 		window = new.bool(false),
         conditions = menuDefaultConditions,
@@ -1902,6 +1965,7 @@ menu = {
         titlebarHeight = new.int(30),
         borderSize = new.float(1),
         overlay = new.bool(false),
+        role = windowM.ROLE_WINDOW,
         allowCursor = new.bool(true)
 	},
     ATM = {
@@ -1912,12 +1976,13 @@ menu = {
         window = new.bool(false),
         conditions = menuDefaultConditions,
         pos = Windows.positions.ATM,
-        size = imgui.ImVec2(350, 256),
+        size = imgui.ImVec2(380, 256),
         pivot = imgui.ImVec2(0.5, 0.5),
         dragging = new.bool(true),
         titlebarHeight = new.int(30),
         borderSize = new.float(1),
         overlay = new.bool(false),
+        role = windowM.ROLE_WINDOW,
         allowCursor = new.bool(true),
         handBalance = new.int(0),
         bankBalance = new.int(0),
@@ -2000,10 +2065,9 @@ local scaledSizeWindows = {
     Skins = true, ATM = true
 }
 
--- Registration order is render order (and therefore z-order). It used to be
--- `pairs(menu)`, i.e. whatever order the hash gave that session; fixing it puts
--- the passive overlays underneath, the menus above them, and the update prompt
--- on top.
+-- Registration order is the baseline within the interactive layer. ImGui focus
+-- now owns the live z-order: opening, clicking or dragging an older window
+-- brings that window forward, and Escape follows that focus.
 local windowOrder = {
     "Settings", "Names", "Skins", "ATM",
     "Confirm"
@@ -2221,8 +2285,8 @@ startup.runMain = function()
         local ip, port = sampGetCurrentServerAddress()
         local servername = sampGetCurrentServerName()
         
-        copy(CurrentPlayerInfo.currentServerName, servername, sizeof(CurrentPlayerInfo.currentServerName))
-        copy(CurrentPlayerInfo.currentServerIP, ip, sizeof(CurrentPlayerInfo.currentServerIP))
+        setBuffer(CurrentPlayerInfo.currentServerName, servername)
+        setBuffer(CurrentPlayerInfo.currentServerIP, ip)
         CurrentPlayerInfo.currentServerPort[0] = port
 
         chatM.setMessageHandlers()
@@ -2439,12 +2503,12 @@ end
 
 function sampev.onPlayerQuit(playerId, reason)
     if playerId == accepter.playerId[0] then
-        copy(accepter.playerName, "", sizeof(accepter.playerName))
+        setBuffer(accepter.playerName, "")
         accepter.playerId[0] = -1
     end
 
     if playerId == bodyguard.playerId[0] then
-        copy(bodyguard.playerName, "", sizeof(bodyguard.playerName))
+        setBuffer(bodyguard.playerName, "")
         bodyguard.playerId[0] = -1
     end
 
@@ -2452,15 +2516,15 @@ function sampev.onPlayerQuit(playerId, reason)
         if playerId == autofind.playerId[0] then
             formattedAddChatMessage("The player you were finding has disconnected, you are no longer finding anyone.")
             autofind.enable[0] = false
-            copy(autofind.playerName, "", sizeof(autofind.playerName))
+            setBuffer(autofind.playerName, "")
             autofind.playerId[0] = -1
         end
     end
 
     if playerId == backup.playerId[0] then
-        copy(backup.playerName, "", sizeof(backup.playerName))
+        setBuffer(backup.playerName, "")
         backup.playerId[0] = -1
-        copy(backup.location, "", sizeof(backup.location))
+        setBuffer(backup.location, "")
     end
 end
 
@@ -2583,16 +2647,6 @@ function sampev.onShowTextDraw(id, data)
     end
 end
 
--- currently unused
-pickupMarkers = {}
-function sampev.onCreatePickup(id, model, pickupType, position)
-    pickupMarkers[id] = {model = model, pickupType = pickupType, x = position.x, y = position.y, z = position.z}
-end
-
-function sampev.onDestroyPickup(id)
-    pickupMarkers[id] = nil
-end
-
 local bikeBindActive = false
 local bikeBindData = {
     {
@@ -2683,7 +2737,7 @@ local function windowMessageTick(msg, wparam, lparam)
         end
     end
 
-    if msg == wm.WM_SIZE then
+    --[[if msg == wm.WM_SIZE then
         if wparam ~= 1 then
             local w = LOWORD(lparam)
             local h = HIWORD(lparam)
@@ -2699,7 +2753,7 @@ local function windowMessageTick(msg, wparam, lparam)
             screenRes.x, screenRes.y = w, h
             debugMessage(string.format("WM_DISPLAYCHANGE: %dx%d", w, h), true, true)
         end
-    end
+    end]]
 
 
     if msg == wm.WM_SETFOCUS then
@@ -2717,7 +2771,7 @@ local function windowMessageTick(msg, wparam, lparam)
         timers.Pause.last = os.clock()
     end
 
-    -- Escape closes the top menu instead of opening the game's pause screen.
+    -- Escape closes the focused menu instead of opening the game's pause screen.
     -- This was a block right here that walked menuData.states itself; it lives
     -- in akacross.window now so every mod gets the same answer, and it still
     -- checks the scan code (that is what lparam is for) so a key remapped to
@@ -2799,171 +2853,60 @@ imguiTextures = {
     skins = nil
 }
 
--- Async texture loader (asset plan Phase 0+1). A lanes worker reads the
--- file bytes off the game thread (disk stalls live there); the main thread
--- turns them into the D3D texture (that part MUST stay on the render
--- thread); creations are staggered to at most ONE per main-loop tick so
--- four PNG decodes can never stack into a single frame. Per-texture
--- read/create timings are printed (Phase 0 data for the DDS decision).
-local textureLoader = {
-    fetching = {},  -- textures whose asset download is in flight
-    queue = {},     -- name -> true: wanted, waiting on flag/file
-    reading = {},   -- name -> true: byte-read lane in flight
-    pending = {},   -- name -> {bytes, readMs}: ready to create
-    failed = {},    -- name -> true: gave up this session
-    linda = nil,
-    laneGen = nil
-}
-
-local function textureLoaderSyncRead(name, path)
-    local t0 = os.clock()
-    local file = io.open(path, "rb")
-    local bytes = file and file:read("*a")
-    if file then file:close() end
-    if bytes and #bytes > 0 then
-        textureLoader.pending[name] = { bytes = bytes, readMs = (os.clock() - t0) * 1000, sync = true }
-    else
-        textureLoader.failed[name] = true
-        print(string.format("[assets] %s: file read failed (sync)", name))
-    end
-end
-
-local function textureLoaderStartRead(name, path)
-    if textureLoader.laneGen == nil then
-        local ok, err = pcall(function()
-            -- the dep loop only injects required=true deps into _G and lanes
-            -- is required=false - require it directly (cached instance,
-            -- already configured by akacross.downloads at dependency time)
-            local lanesMod = require('lanes')
-            if lanesMod.configure then pcall(lanesMod.configure) end
-            textureLoader.linda = lanesMod.linda()
-            -- explicit package path/cpath ONLY (same pattern as downloads/
-            -- errors lanes): without it lanes tries to transfer MoonLoader's
-            -- package.preload C functions into the lane and fails with
-            -- "not found in destination transfer database"
-            textureLoader.laneGen = lanesMod.gen('*', {
-                package = {
-                    path = package.path,
-                    cpath = package.cpath,
-                },
-            },
-            function(linda, key, filePath)
-                local t0 = os.clock()
-                local file, openErr = io.open(filePath, "rb")
-                if not file then
-                    linda:send(key, { error = tostring(openErr) })
-                    return
-                end
-                local bytes = file:read("*a")
-                file:close()
-                if not bytes or #bytes == 0 then
-                    linda:send(key, { error = "empty file" })
-                    return
-                end
-                linda:send(key, { bytes = bytes, readMs = (os.clock() - t0) * 1000 })
-            end)
-        end)
-        if not ok then
-            textureLoader.laneGen = false -- lanes unavailable: fall back to sync reads
-            debugMessage("texture loader: lanes unavailable, sync fallback (" .. tostring(err) .. ")", false, true)
-        end
-    end
-
-    if textureLoader.laneGen then
-        local ok, err = pcall(textureLoader.laneGen, textureLoader.linda, "tex_" .. name, path)
-        if ok then
-            textureLoader.reading[name] = true
-            return
-        end
-        debugMessage("texture loader: lane start failed, sync fallback (" .. tostring(err) .. ")", false, true)
-    end
-
-    textureLoaderSyncRead(name, path)
-end
-
-function pumpTextureLoader()
-    local loader = textureLoader
-
-    for name in pairs(loader.queue) do
-        if imguiTextures[name] ~= nil or loader.failed[name] then
-            loader.queue[name] = nil
-        elseif not loader.reading[name] and not loader.pending[name]
-            and not safeToCreateTextures[name][0] then
-            --[[
-                The file is not on disk. With a release manifest that is a
-                LAZY asset (the 19 MB skin atlas, which only the Skins window
-                needs) - fetch that one entry now rather than at startup. One
-                request at a time per texture; without a manifest this does
-                nothing and the old startup download is what supplies it.
-            ]]
-            local assetPath = textureAssets[name]
-            if assetPath and not loader.fetching[name] and core.syncAssets then
-                if core.syncAssets(assetPath, function()
-                        loader.fetching[name] = nil
-                        core.checkImageFiles()
-                    end) then
-                    loader.fetching[name] = true
-                    print(("[assets] %s: fetching %s"):format(name, assetPath))
-                end
-            end
-        elseif not loader.reading[name] and not loader.pending[name] then
-            -- prefer the DXT-compressed variant: ~zero decode vs seconds
-            local ddsPath = Files[name .. "Dds"]
-            local path = (ddsPath and doesFileExist(ddsPath)) and ddsPath
-                or (doesFileExist(Files[name]) and Files[name] or nil)
-            if path then
-                textureLoaderStartRead(name, path)
-            end
-        end
-    end
-
-    if loader.linda then
-        for name in pairs(loader.reading) do
-            local key, val = loader.linda:receive(0, "tex_" .. name)
-            if key and val then
-                loader.reading[name] = nil
-                if val.bytes then
-                    loader.pending[name] = { bytes = val.bytes, readMs = val.readMs or 0 }
-                else
-                    loader.failed[name] = true
-                    print(string.format("[assets] %s: read failed: %s", name, tostring(val.error)))
-                end
-            end
-        end
-    end
-
-    -- at most ONE texture creation per tick: this is the piece that must
-    -- run on the render thread, so it is the piece we ration
-    local name, data = next(loader.pending)
-    if not name then return end
-    loader.pending[name] = nil
-
-    local t0 = os.clock()
-    local tex = imgui.CreateTextureFromFileInMemory(data.bytes, #data.bytes)
-    local createMs = (os.clock() - t0) * 1000
-    if tex then
-        imguiTextures[name] = tex
-        print(string.format("[assets] %s: read %.0f ms (%s), create %.0f ms, %.0f KB",
-            name, data.readMs or 0, data.sync and "sync" or "worker", createMs, #data.bytes / 1024))
-    else
-        loader.failed[name] = true
-        print(string.format("[assets] %s: texture creation failed after %.0f ms", name, createMs))
-    end
-end
-
 --- Which manifest asset supplies which texture, for the lazy fetch above.
 --- Keyed by the texture name the loader uses; the paths match ASSETS.
 textureAssets = {
     skins = 'autobind/sa_skins.dds',
 }
 
--- Request a texture. Idempotent and cheap: renderers may call it every
--- frame (skins/names menus and the HD map request on demand).
-function waitAndLoadTexture(textureName)
-    if imguiTextures[textureName] == nil and not textureLoader.failed[textureName] then
-        textureLoader.queue[textureName] = true
-    end
-end
+local textureLoader = textureLoaderM.new{
+    imgui = imgui,
+    textures = imguiTextures,
+    ready = function(name) return safeToCreateTextures[name][0] end,
+    path = function(name, exists)
+        local dds = Files[name .. 'Dds']
+        if dds and exists(dds) then return dds end
+        return exists(Files[name]) and Files[name] or nil
+    end,
+    fetch = function(name, done)
+        local assetPath = textureAssets[name]
+        if not assetPath or not core.syncAssets then return false end
+        local started = core.syncAssets(assetPath, function()
+            done()
+            core.checkImageFiles()
+        end)
+        if started then print(("[assets] %s: fetching %s"):format(name, assetPath)) end
+        return started
+    end,
+    debug = function(message)
+        if message:find('texture loader:', 1, true) then
+            debugMessage(message, false, true)
+        else
+            print('[assets] ' .. message)
+        end
+    end,
+}
+
+function pumpTextureLoader() return textureLoader:pump() end
+function waitAndLoadTexture(name) return textureLoader:want(name) end
+
+local fontRebuildOrder = { "medium", "x2large", "xlarge", "large", "small", "xsmall" }
+local fontAtlas = fontAtlasM.new{
+    imgui = imgui,
+    scale = scaleM,
+    label = 'uiscale',
+    ready = function() return fontDefaultPath ~= nil end,
+    build = function(fonts)
+        for _, key in ipairs(fontRebuildOrder) do
+            local font = fontData[key]
+            font.size[0] = scaleM.font(font.base)
+            font.ptr = fonts:AddFontFromFileTTF(fontDefaultPath, font.size[0])
+            if fa then
+                imgui_funcs.loadFontIcons(true, font.size[0], fa.min_range, fa.max_range, Files.fawesome5)
+            end
+        end
+    end,
+}
 
 imgui.OnInitialize(function()
     imgui.GetIO().IniFilename = nil
@@ -2974,10 +2917,10 @@ imgui.OnInitialize(function()
     -- and apply DPI to fonts via FontGlobalScale instead of re-baking the atlas
     -- (FontGlobalScale = current / baked = DPI). D==1.0 for ~all setups, so
     -- this is a no-op there. Guarded for mimgui builds without GetDpiScale.
-    fontBakedFactor = scaleM.get()
+    fontAtlas:seed()
     local okDpi, d = pcall(function() return imgui.GetDpiScale() end)
     scaleM.setDpi(okDpi and d or 1.0)
-    imgui.GetIO().FontGlobalScale = scaleM.get() / fontBakedFactor
+    fontAtlas:fallback()
 
     local defaultFont = Files.trebucbd
     assert(doesFileExist(defaultFont), string.format('[%s] Font "%s" doesn\'t exist!', shortName:upper(), defaultFont))
@@ -3010,40 +2953,9 @@ end)
 -- commitUIScale on the render thread - CreateFontsTexture is D3D device work and
 -- crashes off-thread; and the OLD texture MUST be released (InvalidateFontsTexture)
 -- before re-creating, or DX9 faults. All-or-nothing under pcall; on failure it
--- latches fontRebuildDisabled and falls back to the soft FontGlobalScale delta.
-fontRebuildDisabled = false
-local fontRebuildOrder = { "medium", "x2large", "xlarge", "large", "small", "xsmall" }
+-- latches failures in the shared helper and falls back to FontGlobalScale.
 function rebuildFontAtlas()
-    if not fontDefaultPath then return end
-    if fontRebuildDisabled then -- soft fallback: scale via FontGlobalScale delta
-        if fontBakedFactor then imgui.GetIO().FontGlobalScale = scaleM.get() / fontBakedFactor end
-        return
-    end
-    local ok, err = pcall(function()
-        -- Release the current D3D font texture FIRST, so CreateFontsTexture below
-        -- builds from a clean state (mirrors startup, where no texture exists yet).
-        -- Re-creating without releasing crashed the DX9 backend.
-        imgui.InvalidateFontsTexture()
-        local fonts = imgui.GetIO().Fonts
-        fonts:Clear()
-        for _, key in ipairs(fontRebuildOrder) do
-            local font = fontData[key]
-            font.size[0] = scaleM.font(font.base)
-            font.ptr = fonts:AddFontFromFileTTF(fontDefaultPath, font.size[0])
-            if fa then
-                imgui_funcs.loadFontIcons(true, font.size[0], fa.min_range, fa.max_range, Files.fawesome5)
-            end
-        end
-        imgui.CreateFontsTexture()
-    end)
-    if ok then
-        fontBakedFactor = scaleM.get()
-        imgui.GetIO().FontGlobalScale = 1.0 -- baked at the exact factor now: crisp, no delta
-    else
-        fontRebuildDisabled = true
-        if fontBakedFactor then imgui.GetIO().FontGlobalScale = scaleM.get() / fontBakedFactor end
-        print("[uiscale] font atlas rebuild failed, fell back to FontGlobalScale: " .. tostring(err))
-    end
+    return fontAtlas:rebuild()
 end
 
 noBackground = imgui.ImVec4(0, 0, 0, 0)
@@ -3418,6 +3330,10 @@ for name, rf in pairs(renderFunctions) do
     end
 end
 
+-- Preview disk state once per opening. Check again also invalidates the plans;
+-- the renderer must not rescan installed files periodically while menus sit open.
+menu.Confirm.onOpen = function() core.invalidateReleasePlan() end
+
 -- /ab perf: UI performance monitor (docs/UI_OPTIMIZATION_PLAN.md Phase A).
 -- windows[name] = EMA render ms; allocKB = EMA of Lua heap growth per frame
 -- (GC collections show up as drops and are ignored); everything is inert
@@ -3434,7 +3350,8 @@ perfStats = {
 
 local perfOverlayPos = imgui.ImVec2(10, 220)
 local perfOverlayFlags = imgui.WindowFlags.NoDecoration + imgui.WindowFlags.AlwaysAutoResize
-    + imgui.WindowFlags.NoFocusOnAppearing + imgui.WindowFlags.NoNav + imgui.WindowFlags.NoSavedSettings
+    + imgui.WindowFlags.NoFocusOnAppearing + imgui.WindowFlags.NoBringToFrontOnFocus
+    + imgui.WindowFlags.NoMouseInputs + imgui.WindowFlags.NoNav + imgui.WindowFlags.NoSavedSettings
 local function renderPerfOverlay()
     imgui.SetNextWindowPos(perfOverlayPos, imgui.Cond.FirstUseEver)
     imgui.SetNextWindowBgAlpha(0.65)
@@ -3483,15 +3400,6 @@ function(self)
     -- missed edge (Escape, a window closed by its own conditions, an error
     -- mid-frame) cannot leave it stranded. What is left below is the per-window
     -- open/close bookkeeping, unchanged.
-    -- Escape, if it was pressed, has closed the top menu by now. Recompute the
-    -- cursor on this frame rather than on the manager's next tick, so it drops
-    -- as the window goes. The close itself is akacross.window's; what used to
-    -- be here shut EVERY menu at once and skipped the bookkeeping below on the
-    -- way past, which is how a Confirm closed with Escape kept its update flag.
-    if windowM.escapeTick() then
-        cursorM.update()
-    end
-
     for key, state in pairs(menuData.states) do
         if not menuData.previous[key][0] and state[0] and menu[key].allowCursor[0] then
             if key == "Skins" then
@@ -3526,16 +3434,26 @@ function(self)
         re-applying on change. `/ab editcolors` opens the settings window there.
     ]]
 
-    -- Style, place, draw, unwind - all eight windows, in registration order.
+    -- Style, place, draw, unwind. The registry submits overlays first, then
+    -- interactive windows, while ImGui focus owns order inside the latter.
     -- Each window's style/draw hooks were attached where renderFunctions is
     -- defined; the registry owns the push/pop accounting and guarantees End()
     -- and the style unwind even if a draw throws.
-    windowRegistry:render()
+    -- Passive toasts are submitted before registered windows so they never
+    -- jump above a menu just because a fresh notification arrived.
+    notification.RenderNotifications()
+    local _, escapeClosed = windowRegistry:render()
+    -- Escape is resolved after ImGui refreshes which root window is focused.
+    -- Refresh cursor ownership immediately so it drops on the closing frame.
+    if escapeClosed then cursorM.update() end
     if perfStats.enabled and perfT0 then
         perfStats.frameMs = perfStats.frameMs * 0.9 + (os.clock() - perfT0) * 1000 * 0.1
         perfStats.lastMem = collectgarbage("count")
         renderPerfOverlay()
     end
+    -- Modal content is intentionally submitted last. Unlike passive toasts it
+    -- is an interactive window and should sit above every Autobind surface.
+    notification.RenderModalNotifications()
 end)
 
 -- ---------------------------------------------------------------------------
@@ -3573,6 +3491,10 @@ cursorM.setup({
 })
 cursorM.attach(mainFrame)
 
+notification.AttachCursor(cursorM, 'autobind', function()
+        return isSampLoaded() and isSampAvailable() and isSampfuncsLoaded()
+end)
+
 -- One consumer per window, keyed "autobind:<name>" exactly as before. The
 -- registry uses its own visible() as the condition, which is the same predicate
 -- that decides whether the window renders, so a window can never hold the
@@ -3580,6 +3502,7 @@ cursorM.attach(mainFrame)
 -- included) because handleWindowDragging drags them via imgui.IsMouseClicked,
 -- and no autobind window locks the player (no entry sets lockPlayer).
 windowRegistry:attachCursor(cursorM, "autobind")
+windowRegistry:attachLayers("autobind")
 
 -- The shared roleplay facts are derived independently in every Lua state
 -- (SPLIT_RP.md A3). Log what THIS state derived, so it can be compared against

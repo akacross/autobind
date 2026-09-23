@@ -22,14 +22,13 @@ local captureM = require('autobind.capture') -- cached (entry loads it earlier);
 local vestM = require('autobind.vest') -- cached (entry loads it earlier); vest send/accept loop bodies
 local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); createKeybinds loop body
 
-local M = { _VERSION = '0.2.3' }
+local M = { _VERSION = '0.2.4' }
 
 local dialogIds = {
     abCommand = {
         help = 22122,
         cmds = 22123,
-        showkeys = 22124,
-        changelog = 22125
+        showkeys = 22124
     },
     farmer = {
         id = 22272,

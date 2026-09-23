@@ -14,7 +14,7 @@
     so consumers must not hold a stale binding).
 ]]
 
-local M = { _VERSION = '0.4.0' }
+local M = { _VERSION = '0.4.2' }
 
 -- entry-script context, injected once via M.setup
 local Paths, Files, Urls
@@ -77,26 +77,32 @@ end
 --[[
     What an update (or with force, a reinstall) of the release in hand would
     do, for the update window to SHOW before anything runs. Cached per release
-    table and force flag for a couple of seconds: it reads the version out of
-    every file the manifest lists, which is fine once but not once a frame.
+    table and force flag until the preview is reopened or checked again.
+    Planning reads installed manifests and files; a timer here used to repeat
+    that disk work for both button previews on the render thread every 2s.
+    Installation always makes its own fresh plan in deps.installRelease.
 
     -> {kind = "none" | "manifest" | "legacy", plan = <deps plan>, files = {...}}
        kind "legacy": update.json predates the manifest, so an update
        re-downloads every path in `files`; `files` lists them.
 ]]
 local releasePlanCache = {}
+function M.invalidateReleasePlan()
+    releasePlanCache = {}
+end
+
 function M.releasePlan(force)
     local content = M.getCurrentContent()
-    local now = os.clock()
+    local hasRelease = M.hasRelease()
     local downgrade = M.getUpdateStatus() == "ahead"
     local cacheKey = (force and "force" or "update") .. (downgrade and ":back" or "")
     local cached = releasePlanCache[cacheKey]
-    if cached and cached.content == content and now - cached.stamp < 2 then
+    if cached and cached.content == content and cached.hasRelease == hasRelease then
         return cached.report
     end
 
     local report = {kind = "none"}
-    if M.hasRelease() then
+    if hasRelease then
         if type(content.modules) == "table" then
             local okDeps, depsM = pcall(require, "akacross.deps")
             if okDeps and type(depsM) == "table" and depsM.planRelease then
@@ -113,7 +119,7 @@ function M.releasePlan(force)
             report.files = type(content.files) == "table" and content.files or updateFiles
         end
     end
-    releasePlanCache[cacheKey] = {content = content, stamp = now, report = report}
+    releasePlanCache[cacheKey] = {content = content, hasRelease = hasRelease, report = report}
     return report
 end
 
@@ -174,6 +180,7 @@ end
     up in place.
 ]]
 local configM = require('akacross.config')
+local hotkeysM = require('akacross.hotkeys')
 local configSet
 
 -- Clear hooks exist to stop an on-disk list merging into a populated in-memory
@@ -237,14 +244,7 @@ local function ensureSet()
         end
     end})
     configSet:register('timeandweather', TimeAndWeather)
-    configSet:register('keybinds', Keybinds, {clear = function(t, raw)
-        for key in pairs(t) do
-            if type(t[key]) == "table" and mentions(raw, key) then
-                t[key].Keys = {}
-                t[key].Types = {}
-            end
-        end
-    end})
+    configSet:register('keybinds', Keybinds, {clear = hotkeysM.clearSaved})
 
     return configSet
 end
@@ -552,6 +552,121 @@ end
 
 function M.channelVersions() return channelVersions end
 
+--[[
+    INTEGRITY: is the code running the code that was published?
+
+    The release manifest carries a sha256 for every file it ships and for the
+    entry (akacross.deps TIER 2, b58), and the update window already reports a
+    file whose version matches the release but whose bytes do not as `modified`
+    and leaves it alone. This asks the same question about the WHOLE install,
+    once, so the rest of the script can act on the answer - errors.lua holds
+    remote reports back rather than attributing someone's local edit to a
+    published build.
+
+    THE PREDICATE IS THE LOCAL MANIFEST, NOT releaseKind(). releaseKind needs a
+    successful update check, so it is "unknown" offline and until the check
+    lands - useless to anything that has to decide early. lib/autobind/
+    manifest.lua ships WITH a release and records the version it was generated
+    for, so `manifest.version == scriptVersion` already means "this is a
+    published build, and here is what it is supposed to contain". A working
+    copy has no manifest for its version (deps.sync is what notices) and is
+    therefore `unverified` - exempt, which is the right answer for a build
+    nobody published.
+
+    A SHARED LIBRARY AT A DIFFERENT VERSION IS NOT MODIFIED. lib/akacross/* is
+    shared with hud, fastmap, driving, wanted, vstorage and reports, and any of
+    them may legitimately have installed a NEWER copy - that is what the
+    version ranges are for. Only a file whose version is exactly what the
+    manifest names, with different bytes, counts. That is deps.plan's own rule
+    (deps.lua `action = 'modified'`), applied here to the whole set.
+
+    Computed once per session and cached: file hashes are cached against size
+    and mtime in config/akacross/hashes.lua, so this is a stat per file after
+    the first launch. Nothing recomputes it if a file changes mid-session -
+    an install that edits itself while running is not a case worth paying for
+    every frame.
+]]
+local integrityResult
+local INTEGRITY_UNVERIFIED = {state = "unverified", own = {}, runtime = {}, reason = "no manifest for this version"}
+
+--- `own` is autobind's own code (the entry and lib/autobind/*), `runtime` the
+--- shared lib/akacross/* libraries: they are different arguments, so they are
+--- counted separately rather than summed into one number.
+local function classify(path)
+    return path:match("^akacross/") and "runtime" or "own"
+end
+
+local function computeIntegrity()
+    local okDeps, depsM = pcall(require, "akacross.deps")
+    if not (okDeps and type(depsM) == "table" and depsM.loadManifest and depsM.fileHash) then
+        return {state = "unverified", own = {}, runtime = {}, reason = "akacross.deps is too old to verify"}
+    end
+
+    local manifestPath = workingDir .. "\\lib\\" .. M.scriptName .. "\\manifest.lua"
+    local manifest = depsM.loadManifest(manifestPath)
+    if not manifest or manifest.version ~= scriptVersion then
+        return INTEGRITY_UNVERIFIED
+    end
+
+    local result = {state = "clean", own = {}, runtime = {}, version = manifest.version}
+
+    -- the entry. It is the file this check lives in, so verifying it proves
+    -- only that nobody edited it CARELESSLY - see the note on errors.lua.
+    if manifest.entrySha256 then
+        local actual = depsM.fileHash(scriptPath, workingDir)
+        if actual and actual ~= manifest.entrySha256 then
+            table.insert(result.own, M.scriptName .. ".lua")
+        end
+    end
+
+    local libDir = workingDir .. "\\lib\\"
+    for path, spec in pairs(manifest.files or {}) do
+        if spec.sha256 then
+            local file = libDir .. path:gsub("/", "\\")
+            local meta = depsM.fileMeta(file)
+            -- version differs: another mod installed a newer copy, or this one
+            -- is older than the release and deps will repair it. Not an edit.
+            if meta and (not spec.version or meta.version == spec.version) then
+                local actual = depsM.fileHash(file, workingDir)
+                if actual and actual ~= spec.sha256 then
+                    table.insert(result[classify(path)], "lib/" .. path)
+                end
+            end
+        end
+    end
+    pcall(depsM.flushHashCache)
+
+    table.sort(result.own)
+    table.sort(result.runtime)
+    if #result.own > 0 or #result.runtime > 0 then result.state = "modified" end
+    return result
+end
+
+--[[
+    {state = "unverified" | "clean" | "modified", own = {paths}, runtime =
+    {paths}, version, reason}. Never throws: a verifier that faults must not
+    take the script with it, and "unverified" is the safe answer - it is what
+    every working copy reports anyway.
+]]
+function M.integrity()
+    if not integrityResult then
+        local ok, result = pcall(computeIntegrity)
+        integrityResult = (ok and type(result) == "table") and result or INTEGRITY_UNVERIFIED
+    end
+    return integrityResult
+end
+
+--- One line for a UI or a log: "verified", "3 file(s) modified" and so on.
+function M.integritySummary()
+    local r = M.integrity()
+    if r.state == "unverified" then return "not verified (" .. (r.reason or "working copy") .. ")" end
+    if r.state == "clean" then return "verified against the release" end
+    local parts = {}
+    if #r.own > 0 then parts[#parts + 1] = ("%d of autobind's own"):format(#r.own) end
+    if #r.runtime > 0 then parts[#parts + 1] = ("%d shared akacross"):format(#r.runtime) end
+    return ("edited locally: %s"):format(table.concat(parts, ", "))
+end
+
 local function failedUpdateStatus()
     updateStatus = "failed"
     currentContent = noRelease()
@@ -565,6 +680,7 @@ end
 -- fetch failure the current channel is kept (no switching on guesses).
 -- alpha/dev users are power users: their own manifest only, never switched.
 local function updateCheck(callback)
+    M.invalidateReleasePlan()
     local current = M.getBranchFile()
     updateStatus = "checking" -- immediate UI feedback while manifests fetch
 
@@ -671,7 +787,7 @@ local function updateWithManifest(release, force)
         -- persisted only once every file has downloaded and validated
         beforeInstall = function()
             Settings.updateInProgress[0] = true
-            copy(Settings.lastVersion, scriptVersion)
+            setBuffer(Settings.lastVersion, scriptVersion)
             Settings()
         end,
     }, function(ok, message, count)
@@ -702,7 +818,7 @@ local function updateScript(force)
     -- listed file, so an update and a reinstall are the same thing here.
 
     Settings.updateInProgress[0] = true
-    copy(Settings.lastVersion, scriptVersion)
+    setBuffer(Settings.lastVersion, scriptVersion)
 
     local fileList = type(manifest.files) == "table" and manifest.files or updateFiles
 

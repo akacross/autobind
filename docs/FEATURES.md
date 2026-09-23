@@ -55,6 +55,12 @@ a rotating-map mode that follows the camera (matrix math via a native
 bind `M`, hold-to-view) and a persistent MiniMap overlay. HD map texture
 optional; icon scales per element type in the FastMap tab.
 
+FastMap and MiniMap visibility are independent. The MiniMap stays available
+while the fullscreen map is open and is layered above it; it can be moved only
+while the FastMap settings window is open. Closing that settings window ends
+any active drag, preventing clicks on the fullscreen map from moving the
+MiniMap accidentally.
+
 The blip pass is a port of `CRadar::DrawBlips`, so the map shows what the game
 radar would: sprite blips centred and untinted, height markers as squares or
 up/down triangles, the game's own priority order (destination marker last, so it
@@ -119,13 +125,13 @@ dialog for enabling on the spot.
 messages track pause length. The wanted refresher and other loops respect
 AFK/unfocused states; long pauses clear the wanted list to avoid stale data.
 
-## Vehicle storage - MOVED
+## Vehicle storage (features.lua, ui/menus.lua, chat.lua)
 
-Extracted to the **`vstorage`** mod (SPLIT_RP.md B5) and deleted from autobind.
-`/v`, `/vstorage`, `/vst`, `/resetvst` and `/rvst` went with it, as did the
-storage dialog driver, the seven chat handlers, the on-screen window and the
-`vehiclestorage` config. `config/autobind/vehiclestorage.json` is left on disk
-- the mod migrates it on first run and autobind simply stops reading it.
+Parses `/vst` storage/spawn/impound/damage messages into a per-character
+vehicle table with status and location; `/v <slot|name>` spawns directly
+(partial-name matching with multi-match disambiguation), and a dedicated
+window lists everything. `DialogVehicleStorage` intercepts the server dialog
+when spawning by index.
 
 ## HUD elements (hud.lua)
 
@@ -153,7 +159,8 @@ with a favourite-station shortcut; Horizon radio/login music can be muted.
 
 On first run - or whenever a dependency file is missing, zero-byte, or
 corrupt - the entry downloads it from the GitLab branch, validates it
-(non-empty, not an error page, Lua must parse), and finishes initializing
+(non-empty, not an error page, Lua must parse, and when a release manifest
+provides one, SHA-256 must match), and finishes initializing
 **in the same launch** (no reload; b28 startup barrier - see
 STARTUP.md). `updateCheck` picks the update channel from both branch
 manifests (Beta toggle honoured via `fetchBeta`, auto-returns to main when
@@ -162,7 +169,9 @@ validated set - new entry plus every module/lib in the release manifest -
 before prompting `/ab reload`. Bundled akacross libs and the core/fastmap
 modules carry version pins and self-heal on existing installs. Skin/name
 allowlists auto-fetch; map/skin textures download as DDS (near-zero decode
-cost) with PNG fallback and load asynchronously off-thread.
+cost) with PNG fallback and load asynchronously off-thread. A matching local
+release manifest also lets the integrity view distinguish a clean release,
+locally modified files, and an unverified development checkout.
 
 ## Error tracking (errors.lua)
 
@@ -194,143 +203,6 @@ patches the three "Change Camera" control readers to `xor eax,eax / ret`.
 Those are **code** patches, so `onScriptTerminate` reverts them - without that
 the camera key would stay dead for the rest of the game session. All memory
 access is gated on `MOONDEV` (the headless runtime zero-fills those addresses).
-
-## Manual transmission (gearbox.lua)
-
-`/manual` (or the **Manual Box** bind) takes the gearbox off automatic. Shifting
-is sequential: **Gear Up** / **Gear Down** walk `R - N - 1 - 2 - ... - top`, and
-**Clutch** is a hold that disengages drive so the engine revs free. Settings live
-in Settings > Driving, persisted to `gearbox.json`.
-
-Why this needs more than writing the gear: GTA's box is fully automatic, and
-`cTransmission::CalculateDriveAcceleration` (0x6D05E0) re-derives the gear from
-the current velocity on **every physics step** - it loops `currentGear++` until
-the speed sits inside that gear's `[ChangeDownVelocity, ChangeUpVelocity]` band,
-*then* computes drive force. A gear written from Lua is undone inside the same
-call. So the module changes the band instead:
-
-- `tHandlingData` is shared by every vehicle of a model, so the driven vehicle's
-  0xE0-byte handling block is cloned into a persistent ffi buffer and
-  `CVehicle::m_pHandlingData` (+0x384) is repointed at the copy. Traffic of the
-  same model is untouched.
-- Each tick the clone's gear table is reset to pristine and the selected gear
-  alone gets `ChangeUpVelocity = +INF` / `ChangeDownVelocity = -INF`. The
-  auto-shift loop can no longer walk out of it.
-- `gear.MaxVelocity` is deliberately left alone: the tail of
-  `CalculateDriveAcceleration` already fades drive to zero past it, which **is**
-  a per-gear rev limiter. Holding 1st at 120 km/h bounces off the limiter
-  instead of pulling, with no extra code.
-- Neutral, the clutch and the post-shift torque cut zero the clone's
-  `m_EngineAcceleration`; braking (`m_fBrakeDeceleration`) is a different field
-  and keeps working.
-- **Realistic reverse**: at a standstill GTA turns the brake key into negative
-  gas, which would reverse you while 1st is engaged. With a forward gear
-  selected the brake key is suppressed below 0.01 velocity - where
-  `ProcessControlInputs` returns `brakePedal = 0` anyway, so nothing is lost -
-  and R has to be selected to back up.
-- **Over-rev guard**: a change into any driving gear is refused when it would
-  land the engine past `Gearbox.OverRevLimit` (default 1.05x redline), the way a
-  real sequential box locks the gate out. Because that also blocks first gear
-  when coasting in neutral at speed, shifting up **out of neutral** re-engages
-  at the gear that matches the road speed instead of stepping to first -
-  otherwise a one-gate-at-a-time box strands the driver in neutral.
-
-Engine audio follows for free: `CAEVehicleAudioEntity::ProcessVehicle` reads the
-gear from `m_nCurrentGear` and the ratios through `m_pHandlingData`, so it revs
-with the held gear.
-
-**The audio entity also runs a second, independent gearbox**, and that one has
-to be reined in. `m_AuGear` is stepped by the entity's own acceleration *sound
-loop*, not by `m_nCurrentGear`, and every time it decides it shifted it raises
-`vehicleFlags.bAudioChangingGear`. That flag is not cosmetic:
-`CAutomobile::ProcessControl` consumes it physically and answers with
-`ApplyTurnForce(min(turnMass, 2500) * -0.008 * up, -forward)` - the body nod on
-a gear change. Its gate is `gas > 0.4`, `brake < 0.1`, rolling forward, which is
-exactly a car sitting on the rev limiter. So holding a gear there left the audio
-box "shifting" on a loop and the nod firing over and over: the car bucked as
-though it were shifting many times a second, with the shift sounds to match.
-
-**Clearing the flag from Lua does not fix it** - that was the first attempt and
-it failed in game. The audio entity re-raises the flag after our tick and before
-the next physics read, and nothing in MoonLoader guarantees where a script tick
-lands inside the frame. A code patch is in force for the *whole* frame, so it is
-immune to ordering, and that is what is used instead. Two of them, both verified
-by disassembling this build (1.0 US HOODLUM, md5 `ab3bcfde...`):
-
-| Address | Original | Patched | Effect |
-|---|---|---|---|
-| `0x6B24C9` | `20` (imm8 of `test al, 0x20`) | `00` | the nod block's guard never passes |
-| `0x4F5E50` | `33 C0 66` | `31 C0 C3` (`xor eax,eax; ret`) | `JustFinishedAccelerationLoop` returns false |
-
-The nod patch is on by default and *armed off* for the length of a shift, so a
-real gear change still kicks the body the way stock does (`Gearbox.ShiftKick`
-disables it entirely).
-
-The audio patch is narrower and gated on a dwell timer - it only engages once the
-revs have been pinned for ~0.6 s (`Gearbox.QuietLimiter`). It has to be: `m_AuGear`
-can *only* climb through the call being stubbed, and the engine note's frequency
-is taken from `m_AuGear`, so stubbing it permanently would ratchet the note down
-to first-gear pitch and leave it there. `JustFinishedAccelerationLoop` has exactly
-one caller (`0x4FC633`) and it is inside the player-only engine path, so nothing
-else in the game is affected.
-
-Offsets used here are corroborated rather than assumed: the same disassembly
-shows `m_GasPedal` at 0x49C, `m_BrakePedal` at 0x4A0, `m_pHandlingData` at 0x384
-and `m_nModelFlags` at 0xCC, and `0x6B210D`'s `and byte [esi+0x42B], 0xDE` is the
-`skipPhysics` path clearing `bAudioChangingGear` + `bVehicleColProcessed`
-together, which pins the flag to bit 5 of the byte at `CVehicle + 0x42B`.
-
-**Both patches are reverted by `shutdown()`**, which `onScriptTerminate` calls -
-leave either in place and the game's gear feel and engine audio stay broken for
-the rest of the session.
-
-Helicopters, planes and boats always stay automatic (checked via
-`m_nModelFlags`); bikes/quads are opt-in and on by default.
-
-**SAFETY:** the game stores our buffer's address in its own struct, so
-`onScriptTerminate` calls `gearboxM.shutdown()` to put the original pointer back
-- otherwise the vehicle would be left dereferencing freed memory. `restore()`
-also runs on every vehicle change and on disable, and pool-checks the vehicle
-with `doesVehicleExist` before touching it. All memory access is gated on
-`MOONDEV`.
-
-## Speedometer (speedo.lua)
-
-An NFS-Underground-style gauge registered as a window like FastMap/MiniMap/
-VehicleStorage/Wanted - draggable, pivoted, its open state persisted in
-`windows.json`, its look in `speedo.json`. `/speedo` or the **Speedometer** bind
-toggles it. One `ImDrawList` pass, no textures and no extra baked font, so it
-scales to any Size and any UI scale: a 220-degree rev arc with its redline
-stretch and numbered scale, a tapered needle, the digital speed readout, the
-gear block, and the segmented shift lights that strobe on the limiter.
-
-Telemetry comes from `gearbox.lua`, which refreshes it every tick **whether or
-not the manual box is engaged** - so the needle works on the stock automatic
-too.
-
-**The rev model is `vel / gear.MaxVelocity`.** A gear's `MaxVelocity` is its
-ratio expressed as a road speed (the speed at which it is wound out), so
-dividing road speed by it gives engine speed directly: continuous over the whole
-gear, exactly 1.0 at the limiter, and half-speed in a gear reads half revs. The
-first cut instead mapped the gear's band `[prev.max, this.max]` onto
-`[idle, redline]`, and in-game frames showed why that is wrong - a driver who
-short-shifts sits *below* `prev.max` for the entire lower half of the gear, so
-the needle clamped flat at idle and then leapt. 148 mph in top read idle; 170
-read 5500.
-
-Two cues hang off that: the **shift lights** and the **upshift arrow** over the
-gear block, both gated on actually being in a driving gear - blipping the
-throttle in neutral or with the clutch in used to light the whole strip red at a
-standstill. Free revving is capped by `Gearbox.FreeRevCeiling` below the redline
-for the same reason.
-
-Speed itself comes from the `GET_CAR_SPEED` native, which is
-`m_vecMoveSpeed.Magnitude() * 50` - i.e. m/s. `Speedo.SpeedFactor` scales that
-for display: **4.80** (the default) is the scale SA speedometers conventionally
-use, 3.60 is physically exact km/h, and mph is the factor divided by 1.609344
-(4.80 -> 2.98, the usual pair). The gear-band maths divides the same native
-value by 50 to get back to the per-frame unit the gear table is written in, so
-the needle is unaffected by the display factor.
 
 ## Reconnect tools (akacross/functions.lua, autobind.lua, commands.lua)
 

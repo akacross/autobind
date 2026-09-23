@@ -67,7 +67,7 @@
     a game, so a caller normally passes nothing; the tests pass fakes.
 ]]
 
-local M = { _VERSION = '0.3.0' }
+local M = { _VERSION = '0.4.0' }
 
 -- ---------------------------------------------------------------------------
 -- Natives
@@ -214,6 +214,12 @@ local holders = {}
 -- font handle -> line height. Constant for the life of the handle, and one
 -- native call is not free when six elements ask for it every frame.
 local heights = {}
+
+-- A serializable font description, never the native handle itself.
+function M.describe(font)
+    local e = holders[font]
+    if e then return {e.name, e.size, e.flags} end
+end
 
 local function keyOf(name, size, flags)
     return name .. '\0' .. size .. '\0' .. flags

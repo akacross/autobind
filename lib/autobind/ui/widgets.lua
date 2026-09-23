@@ -8,12 +8,13 @@
     render; the entry and ui/menus bind the M exports by name at load.
 ]]
 
-local M = { _VERSION = '0.2.0' }
+local M = { _VERSION = '0.2.1' }
 
 -- render-path locals: these run per widget per frame; global lookups there
 -- are wasted work (same cached instances the dep loop injects into _G)
-local imgui = require('mimgui')
+local imgui = require('akacross.mimgui')
 local imgui_funcs = require('akacross.imgui_funcs')
+local akui = require('akacross.ui')   -- the shared font picker; see fontCombo
 local hudM = require('autobind.hud') -- cached (entry loads hud first); createFont for HUD-element font rebuilds
 local scaleM = require('autobind.ui.scale') -- Phase 2 inline sweep (scalar scaleM.f is non-allocating)
 
@@ -125,7 +126,7 @@ local function createFontMenuElement(name, title, element, disableColor)
     if imgui.BeginCombo(ids.align, FONT_ALIGNMENTS[currentAlignment]) then
         for i = 1, #FONT_ALIGNMENTS do
             if imgui.Selectable(FONT_ALIGNMENTS[i], currentAlignment == i) then
-                copy(element.align, FONT_ALIGNMENTS_LOWER[i], sizeof(element.align))
+                setBuffer(element.align, FONT_ALIGNMENTS_LOWER[i])
             end
         end
         imgui.EndCombo()
@@ -147,11 +148,18 @@ local function createFontMenuElement(name, title, element, disableColor)
     imgui.PopItemWidth()
     imgui.NextColumn()
 
-    imgui.PushItemWidth(scaleM.f(80))
-    if imgui.InputText(ids.font, element.font, sizeof(element.font), imgui.InputTextFlags.EnterReturnsTrue) then
+    --[[
+        The families akacross.fonts can vouch for, with a filter box inside the
+        popup that still accepts a name it cannot - see akacross.ui.fontCombo.
+        Replaces a bare InputText, where a name that was not installed silently
+        became a different typeface in each renderer and a symbol font became a
+        crash.
+    ]]
+    local face = akui.fontCombo(ids.font, _str(element.font), scaleM.f(80))
+    if face then
+        setBuffer(element.font, face)
         hudM.createFont(name, element)
     end
-    imgui.PopItemWidth()
     imgui.NextColumn()
 
     imgui.PushItemWidth(scaleM.f(40))

@@ -1,18 +1,16 @@
 # Architecture
 
-The script was refactored (2026-07) from a single 11,072-line file into an
-entry script plus modules under `lib/autobind/`. The entry is now ~3,504 lines
-and there are 17 modules left: four of the original set have since been
-extracted into standalone mods of their own (see the table below and
-[EXTRACTION.md](EXTRACTION.md) / [SPLIT_RP.md](SPLIT_RP.md)). This document
-records the design so future changes keep it working.
-
-**Every script in the folder, with what it is and where its doc lives:
-[MODS.md](MODS.md).**
+The script was refactored from a single 11,072-line file into an entry script
+plus modules under `lib/autobind/`. The current entry version is `1.8.32b60`.
+This document records the design so future changes keep it working.
 
 **Startup, dependency validation, and the initialization barrier have
 their own document: [STARTUP.md](STARTUP.md)** - read it before touching
 the bootstrap, the `dependencies` table, downloads, or version pins.
+
+The versioned UI backend and persisted cdata compatibility rules are documented
+in [IMGUI.md](IMGUI.md). Read it before changing mimgui selection, FFI types,
+draw-list bridges, or carbJsonConfig behavior.
 
 ## The one fact everything relies on
 
@@ -25,36 +23,29 @@ auto-loads `.lua` files sitting directly in `moonloader/`.
 
 | Module | Lines1 | Owns |
 |---|---|---|
-| `core.lua` | ~591 | shared context (`M.setup`), config load/save/reset, updater + download helpers |
-| `utils.lua` | ~469 | pure helpers: version compare/parse, `_str`, chat/log/debug, radio/time/weather names, timers, `toggleBind`, player queries |
+| `core.lua` | ~456 | shared context (`M.setup`), config load/save/reset, updater + download helpers |
+| `utils.lua` | ~400 | pure helpers: version compare/parse, `_str`, chat/log/debug, radio/time/weather names, timers, `toggleBind`, player queries |
 | `errors.lua` | ~566 | `safeCall`/`captureError` globals, `errors-*.log` crash logs, sampev handler wrapping, optional Sentry-compatible remote reporting (lanes POST worker, pending-queue persistence, moonloader.log crash scan) |
-| `chat.lua` | ~1,667 | `clrRGBA`, the HRP/LRP handler tables, `setMessageHandlers`, **sampev.onServerMessage** |
-| `commands.lua` | ~1,066 | `clientCommands` (global), `/ab` subcommands, both registrars |
-| `keybinds.lua` | ~626 | `keyFunctions` dispatch, `createKeybinds`, key helpers, keybind editor UI |
-| `vest.lua` | ~173 | vest send/accept core, `setDonorGuardTime` |
-| `wanted.lua` | - | **Extracted.** Now the `wanted` mod - [WANTED_SOURCES.md](WANTED_SOURCES.md). |
-| `lockers.lua` | ~802 | locker kits, dialogs, locker menus, `createCheckbox`/`createMenu` |
-| `capture.lua` | ~196 | auto-capture, gang zone bounds, `handleCapture`, `updateFaction` |
-| `features.lua` | ~650 | `dialogIds`, autofind/sprunk/AFK/dialog loops, `functionsToRun` + `listenToFunctions`, vehicle-storage dialog, **sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText** |
-| `fastmap.lua` | - | **Extracted.** Now the `fastmap` mod - [FASTMAP.md](FASTMAP.md). autobind claims nothing here any more; `akacross.claims` resolves the overlap. |
-| `hud.lua` | ~618 | screen-text elements, draw/drag. Fonts go through `akacross.render` (refcounted); text/width/visibility refresh at 4 Hz and the width only when the string changes; one drag slot, hit-tested in reverse draw order. Owns the drag state the entry's `elementDragged` global used to hold |
-| `camera.lua` | ~165 | sticky camera: `TheCamera` zoom pinning + the Change Camera key patch, per-tick enforcement, `shutdown()` byte restore (leaf module - only requires `memory`) |
-| `gearbox.lua` | - | **Extracted.** Now `lib/driving/gearbox.lua` - [DRIVING.md](DRIVING.md). |
-| `speedo.lua` | - | **Extracted.** Now `lib/driving/speedo.lua` - [DRIVING.md](DRIVING.md). |
-| `ui/style.lua` | ~360 | `imguiRGBA`, `pivotTypes`, theme (`apply_custom_style`), window chrome |
-| `ui/widgets.lua` | ~206 | `fa` icons, `getImGuiFontIcon`, font-menu widget |
-| `ui/scale.lua` | ~15 | compatibility re-export of `akacross.scale`, kept so autobind's ~290 `scaleM.*` call sites resolve unchanged. Not a wrapper - it returns the same table, and must not grow logic, because anything added here would be invisible to every other mod |
-| `ui/menus.lua` | ~1,247 | every settings tab / menu renderer, `SKINS_ATLAS` |
+| `chat.lua` | ~1,799 | `clrRGBA`, the HRP/LRP handler tables, `setMessageHandlers`, **sampev.onServerMessage** |
+| `commands.lua` | ~1,093 | `clientCommands` (global), `/ab` subcommands, both registrars |
+| `keybinds.lua` | ~476 | `keyFunctions` dispatch, `createKeybinds`, key helpers, keybind editor UI |
+| `vest.lua` | ~169 | vest send/accept core, `setDonorGuardTime` |
+| `wanted.lua` | ~484 | wanted-list state/format/refresh + its two render functions |
+| `lockers.lua` | ~475 | locker kits, dialogs, locker menus, `createCheckbox`/`createMenu` |
+| `capture.lua` | ~184 | auto-capture, gang zone bounds, `handleCapture`, `updateFaction` |
+| `features.lua` | ~718 | `dialogIds`, autofind/sprunk/AFK/dialog loops, `functionsToRun` + `listenToFunctions`, vehicle-storage dialog, **sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText** |
+| `fastmap.lua` | ~1,785 | radar/checkpoint cdefs (see [RADAR_MEMORY.md](RADAR_MEMORY.md)), all map math and render passes, the `CRadar::DrawBlips` sprite/priority port, aircraft chrome |
+| `hud.lua` | ~254 | screen-text elements, fonts, draw/drag |
+| `camera.lua` | ~160 | sticky camera: `TheCamera` zoom pinning + the Change Camera key patch, per-tick enforcement, `shutdown()` byte restore (leaf module - only requires `memory`) |
+| `ui/style.lua` | ~263 | `imguiRGBA`, `pivotTypes`, theme (`apply_custom_style`), window chrome |
+| `ui/widgets.lua` | ~200 | `fa` icons, `getImGuiFontIcon`, font-menu widget |
+| `ui/menus.lua` | ~1,268 | every settings tab / menu renderer, `SKINS_ATLAS` |
 
 Shared `akacross/` libs (used by autobind *and* autologin):
 
 | Module | Lines1 | Owns |
 |---|---|---|
-| `akacross/cursor.lua` | ~758 | the only owner of the mouse cursor, ImGui input capture and the player lock: refcounted consumers, game-state guards, mimgui `HideCursor`/`LockPlayer` actuation, teardown release. See [API.md](API.md#akacrosscursor-requireakacrosscursor). |
-| `akacross/render.lua` | ~409 | MoonLoader's D3D font layer: the refcounted, deduped font cache (`acquire`/`release`/`swap`), `plain`/`measure`/`height`, and the by-name alignment convention. Consumed by `autobind.hud` and `hud.lua`; `badge.lua` and `admintools.lua` still carry private copies of the same mechanics. See [API.md](API.md#akacrossrender-requireakacrossrender). |
-| `akacross/draw.lua` | ~527 | the screen-drawing surface behind a **swappable backend**: `box`/`boxBorder`/`texture`, texture load/release, font acquire/swap/release, `measure`/`height`/`text`. The native MoonLoader renderer is built in and active by default; `register(name, impl)` takes a second one (an ImDrawList backend is the reason it exists) and `use(name)`/`generation()` are how a holder of font and texture handles learns to reacquire them. Consumed by `hud.lua`. See [API.md](API.md#akacrossdraw-requireakacrossdraw). |
-| `akacross/draw_imgui.lua` | ~1,057 | the ImDrawList backend for `akacross.draw`, registered by being required. Geometry, textures and text into imgui's one batched draw list. Owns the font atlas: family-to-file through `akacross.fonts`, bold/italics as a different file, border and shadow as extra stamps, and an append-only atlas baked in mimgui's before-frame hook (the only moment in a present when `Fonts->Locked` is clear). See [API.md](API.md#akacrossdraw_imgui-requireakacrossdraw_imgui). |
-| `akacross/fonts.lua` | ~426 | a Windows font FAMILY NAME to a `.ttf` file, by reading the Fonts directory rather than the registry. Exact match, then a short alias table (hud.lua's own default asks for 'Aerial'), then longest-prefix, then a fallback chain. Never returns nil for a reasonable ask. See [API.md](API.md#akacrossfonts-requireakacrossfonts). |
+| `akacross/cursor.lua` | ~690 | the only owner of the mouse cursor, ImGui input capture and the player lock: refcounted consumers, game-state guards, mimgui `HideCursor`/`LockPlayer` actuation, teardown release. See [API.md](API.md#akacrosscursor-requireakacrosscursor). |
 | `akacross/functions.lua` | - | shared helpers, and the whole **reconnect** lifecycle: the `reconnect` table (config / per-reason profiles / state) plus `reconnectToServer`, `cancelReconnect`, `reconnectSucceeded`, `reconnectStatus`, `configureReconnect`. One gamestate-driven worker thread, cancelled by generation counter rather than `terminate()`. The entry only maps `sampev.onConnection*` events to reason keys. See [API.md](API.md#akacrossfunctions---reconnect-globals) and [FEATURES.md](FEATURES.md). |
 
 1 approximate, including headers/mirrors.

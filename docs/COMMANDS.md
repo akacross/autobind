@@ -21,6 +21,8 @@ log instead of crashing the script. In-game equivalents: `/ab cmds` (list),
 | `/ddmode` | - | Toggles Diamond Donator vesting (changes the vest cooldown) |
 | `/vestall` | - | Offer vests to everyone, bypassing skin/color restrictions |
 | `/sprunkspam` | - | Opens a sprunk can and heals to full health |
+| `/v [slot/name]` | `/vstorage`, `/vst` | Opens vehicle storage or spawns by slot ID / partial vehicle name |
+| `/resetvst` | `/rvst` | Resets vehicle storage (repopulates the menu) |
 | `/autofarm` | - | Auto farm job: type `/farm` in a harvest truck and drive |
 | `/autopicklock [success\|fail]` | - | Auto picklock on success (re-lock loop, good for levelling) or on failure (retry) |
 | `/autobadge` | - | Automatically types `/badge` on spawn (faction mode) |
@@ -44,18 +46,7 @@ log instead of crashing the script. In-game equivalents: `/ab cmds` (list),
 | `/blankmessages` | - | Removes the blank chat messages after login |
 | `/atm` | - | Opens the ATM menu (must be near an ATM object) |
 | `/sun` | - | Toggles the sun rendering |
-
-## Moved out of autobind
-
-These are no longer autobind commands. They belong to the mods the features
-were extracted into (see [EXTRACTION.md](EXTRACTION.md)), which register them
-in their own scripts:
-
-| Command | Mod | Notes |
-|---|---|---|
-| `/driving`, `/manual`, `/speedo` | `driving.lua` | Settings window, manual transmission toggle, speedometer toggle |
-| `/fastmap` (`/fm`) | `fastmap.lua` | Subcommands: `settings`, `open`, `close`, `mini`, `hd`, `help` |
-| `/gps` (`/route`) | `fastmap.lua` | Bare argument is a destination (place / `x y` / `#player` / `waypoint` / `last`); subcommands: `clear`, `3d`, `on`, `off`, `rebuild`, `diag`, `help`. Replaces the old flat `/gpsclear`, `/gps3d`, `/gpsdiag`, `/gpsrebuild`, `/gpsoff`. `/gpshud` is gone with the HUD |
+| `/fastmap` | - | Toggles the FastMap feature |
 
 ## `/ab` subcommands
 
@@ -104,8 +95,6 @@ three keys with per-key Tap/Hold behaviour. Defaults in parentheses.
 | First Aid | F1 | Types `/faid` |
 | Reconnect | SHIFT+0 | Reconnects to the server |
 | Fast Map | M | Opens the fast map (hold-to-view) |
-| GPS Waypoint | ALT+N | Routes to the current map waypoint |
-| GPS Clear | ALT+J | Clears the active GPS route |
 | BlackMarket kit 1-3 | ALT+1/2/3 | Buys the configured Black Market kit |
 | FactionLocker kit 1-3 | ALT+X/C/V | Equips the configured Faction Locker kit |
 
