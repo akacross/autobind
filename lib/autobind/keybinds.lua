@@ -1,5 +1,5 @@
 --[[
-    autobind.keybinds — keybind dispatch and editor UI split out of autobind.lua.
+    autobind.keybinds - keybind dispatch and editor UI split out of autobind.lua.
     Loaded with require() into the same Lua state as the main script.
 
     Owns the keyFunctions dispatch table (file-local: the per-bind actions,
@@ -14,14 +14,14 @@
     still lives in autobind.lua.
 
     lockersM: the lockers module is required here (loads it slightly before
-    the entry's own require — safe: lockers has no eager global reads at
+    the entry's own require - safe: lockers has no eager global reads at
     load; entry still calls its .init(core) afterwards). Named lockersM
     because `lockers` is the entry's runtime state table.
 ]]
 
 local lockersM = require('autobind.lockers')
 
-local M = { _VERSION = '0.3.1' }
+local M = { _VERSION = '0.3.2' }
 
 local scaleM = require('autobind.ui.scale') -- leaf module: safe to top-require regardless of entry load order
 
@@ -30,12 +30,15 @@ local scaleM = require('autobind.ui.scale') -- leaf module: safe to top-require 
 local getImGuiFontIcon
 
 -- autobind.vest also loads after this module; the Accept/Offer keyFunctions
--- resolve it on first press (a cache hit — binds fire long after load)
+-- resolve it on first press (a cache hit - binds fire long after load)
 local vestM
 local function vest()
     vestM = vestM or require('autobind.vest')
     return vestM
 end
+
+-- leaf, so this is a cache hit by the time any bind can fire).
+
 
 local keyFunctions = {
     Accept = function()
@@ -57,10 +60,10 @@ local keyFunctions = {
         
         local targeting = getCharPlayerIsTargeting(h)
         for _, player in ipairs(getVisiblePlayers(5, "all")) do
-            if (isButtonPressed(h, gkeys.player.LOCKTARGET) and Settings.mustAimToFrisk[0]) or not Settings.mustAimToFrisk[0] then
-                if (targeting and Settings.mustTargetToFrisk[0]) or not Settings.mustTargetToFrisk[0] then
+            if (isButtonPressed(h, gkeys.player.LOCKTARGET) and AutoVest.mustAimToFrisk[0]) or not AutoVest.mustAimToFrisk[0] then
+                if (targeting and AutoVest.mustTargetToFrisk[0]) or not AutoVest.mustTargetToFrisk[0] then
                     local animId = sampGetPlayerAnimationId(player.playerId)
-                    if (animId == 746 and Settings.friskOnlyInjured[0]) or not Settings.friskOnlyInjured[0] then
+                    if (animId == 746 and AutoVest.friskOnlyInjured[0]) or not AutoVest.friskOnlyInjured[0] then
                         sampSendChat(string.format("/frisk %d", player.playerId))
                         break
                     end
@@ -101,7 +104,7 @@ local keyFunctions = {
         local backupPrimary = mode == "Faction" and "backup" or "fbackup"
         sampSendChat(string.format("/%s", backupPrimary))
 
-        if Settings.callSecondaryBackup[0] then
+        if Faction.callSecondaryBackup[0] then
             local x, y, z = getCharCoordinates(ped)
             local zoneName = getZoneName(x, y, z)
             local subZoneName = getSubZoneName(x, y, z)
@@ -114,7 +117,7 @@ local keyFunctions = {
         ::skipRequestBackup::
     end,
     Reconnect = function()
-        reconnectToServer()
+        reconnectToServer("manual")
     end,
     UsePot = function()
         if checkTimer(timers.Heal) then
@@ -175,11 +178,6 @@ local keyFunctions = {
     FirstAid = function()
         sampSendChat("/faid")
     end,
-    FastMap = function()
-        if FastMap.Enable[0] then
-            menu.FastMap.window[0] = not menu.FastMap.window[0]
-        end
-    end
 }
 
 local setLockerKeyFunctions -- forward declaration: setupLockerKeyFunctions calls it, defined below
@@ -250,7 +248,7 @@ end
 
 -- createKeybinds runs every frame (interval 0). Rebuilding + sorting the
 -- bind list per frame was the script's largest per-frame allocation, so the
--- sorted list is cached and refreshed at most once a second — bind edits in
+-- sorted list is cached and refreshed at most once a second - bind edits in
 -- the editor show up within that window.
 local keybindCache = nil
 local keybindCacheTime = -1
@@ -313,12 +311,6 @@ local function createKeybinds()
             end
         end
 
-        if key == "FastMap" and #value.Keys > 0 then
-            if wasKeyReleased(value.Keys[#value.Keys]) then
-                menu.FastMap.window[0] = false
-            end
-        end
-
         ::skipKeybinds::
     end
 end
@@ -373,9 +365,15 @@ rebuildKeybindCardSizes()
 scaleM.onRebuild(rebuildKeybindCardSizes)
 
 -- Bind the ImVec4 palette + build the per-element colour sets once (base,
--- hover, active, text) — passed straight to imgui_funcs.CustomButton.
+-- hover, active, text) - passed straight to imgui_funcs.CustomButton.
 local function ensureKeybindColors()
     if kbCol then return end
+    -- autofps cyan #3ACFDE, the accent the whole family opens on; 0.6/0.8 are
+    -- the resting and hot alphas the purple pair used. Built HERE rather than
+    -- at file scope: this module deliberately does not top-require mimgui, so
+    -- `imgui` is a global that only exists once the entry has published it.
+    local ACCENT_CHIP     = imgui.ImVec4(0x3A / 255, 0xCF / 255, 0xDE / 255, 0.6)
+    local ACCENT_CHIP_HOT = imgui.ImVec4(0x3A / 255, 0xCF / 255, 0xDE / 255, 0.8)
     imguiRGBA = imguiRGBA or require('autobind.ui.style').imguiRGBA
     kbCardBg = imgui.ImVec4(1, 1, 1, 0.045) -- faint raised panel over the dark window
     kbCol = {
@@ -383,7 +381,23 @@ local function ensureKeybindColors()
         off    = {imguiRGBA["DARKGREY"],  imguiRGBA["ALTRED"],   imguiRGBA["RED"],       imguiRGBA["LIGHTGREY"]},
         keycap = {imguiRGBA["DARKGREY"],  imguiRGBA["ALTRED"],   imguiRGBA["RED"],       imguiRGBA["WHITE"]},
         rebind = {imguiRGBA["YELLOW"],    imguiRGBA["ORANGE"],   imguiRGBA["ORANGE"],    imguiRGBA["BLACK"]},
-        hold   = {imguiRGBA["TWPURPLEALT"], imguiRGBA["TWPURPLE"], imguiRGBA["TWPURPLE"], imguiRGBA["WHITE"]},
+        --[[
+            hold/tap are a PAIR: the trigger type of the chord's last key, and
+            they have to read as two different things at a glance. That is why
+            both are fixed colours rather than following the accent picker -
+            same as on/off (green/red) and rebind (yellow) above.
+
+            The hold chip was TWPURPLE, which was autobind's accent before the
+            shared theme moved to cyan - so it was the one control left wearing
+            the old colour, sitting purple in a cyan window. It is the family
+            accent now, at the alphas the purple carried; tap keeps its orange,
+            so the pair is still one glance apart.
+
+            Built here rather than pulled from imguiRGBA because that table is
+            a chat/RP palette and has no cyan in it, and adding a UI accent to
+            a chat palette every other mod also loads is not where this belongs.
+        ]]
+        hold   = {ACCENT_CHIP, ACCENT_CHIP_HOT, ACCENT_CHIP_HOT, imguiRGBA["WHITE"]},
         tap    = {imguiRGBA["ORANGE"],    imguiRGBA["RED"],      imguiRGBA["RED"],       imguiRGBA["BLACK"]},
         remove = {imguiRGBA["DARKGREY"],  imguiRGBA["REALRED"],  imguiRGBA["RED"],       imguiRGBA["WHITE"]},
         add    = {imguiRGBA["DARKGREY"],  imguiRGBA["ALTRED"],   imguiRGBA["RED"],       imguiRGBA["LIGHTGREY"]},
@@ -499,14 +513,14 @@ end
 -- Modern keybind editor card. opts = { width = <px>, horizontal = <bool> }.
 --  * vertical (default): enable pill + name header, then KB_MAX_KEYS stacked
 --    slots (filled keys, then faint ghost slots). Used in the Keybinds window.
---  * horizontal: name row over a single strip of slots — fills wide space, used
+--  * horizontal: name row over a single strip of slots - fills wide space, used
 --    for the kit keybind in the lockers menu.
 -- Same widget in both places, per the shared-editor design.
 local function keyEditor(title, index, description, opts)
     opts = opts or {}
     local horizontal = opts.horizontal
     -- ui/widgets loads after this module in the entry sequence; bound on
-    -- first render (a cache hit — this only runs long after load)
+    -- first render (a cache hit - this only runs long after load)
     getImGuiFontIcon = getImGuiFontIcon or require('autobind.ui.widgets').getImGuiFontIcon
     ensureKeybindColors()
 
@@ -583,7 +597,6 @@ local keyEditors = {
     {label = "Reload Weapon", key = "ReloadWeapon", description = "Reloads your weapon."},
     {label = "First Aid", key = "FirstAid", description = "Types /faid."},
     {label = "Reconnect", key = "Reconnect", description = "Reconnects to the server."},
-    {label = "Fast Map", key = "FastMap", description = "Opens the fast map."}
 }
 
 local function renderKeybinds()
@@ -597,7 +610,7 @@ local function renderKeybinds()
     -- runs into the window edge however wide the UI is scaled.
     local cardW = (imgui.GetContentRegionAvail().x - rightPad - gapX * (cols - 1)) / cols
     -- Every card shows all 3 slots (ghosts fill the empties), so the whole grid
-    -- is a uniform height — one measurement drives every row.
+    -- is a uniform height - one measurement drives every row.
     local rowH = keyEditorHeight(false)
 
     local i = 1

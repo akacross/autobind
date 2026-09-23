@@ -1,9 +1,9 @@
 --[[
-    autobind.features — feature loops and dialog/event glue split out of
+    autobind.features - feature loops and dialog/event glue split out of
     autobind.lua: autofind, sprunk spam, AFK check, dialog responses, the
     functionsToRun schedule + listenToFunctions, vehicle-storage dialog, and
     the sampev onSendCommand/onTogglePlayerSpectating/onCreate3DText
-    handlers (single slot each — this module owns them; do not redefine).
+    handlers (single slot each - this module owns them; do not redefine).
 
     Self-sufficient at load time: gkeys is required directly (same cached
     instance the dependency loop later injects as _G.gkeys).
@@ -17,20 +17,18 @@
 
 local sampev = require('samp.events')
 local gkeys = require('game.keys')
-local lockersM = require('autobind.lockers') -- cached (entry loads it earlier); NOT `lockers` — that's the entry's state table
+local lockersM = require('autobind.lockers') -- cached (entry loads it earlier); NOT `lockers` - that's the entry's state table
 local captureM = require('autobind.capture') -- cached (entry loads it earlier); loop bodies for functionsToRun
-local wantedM = require('autobind.wanted') -- cached (entry loads it earlier); createWantedCommand loop body
 local vestM = require('autobind.vest') -- cached (entry loads it earlier); vest send/accept loop bodies
 local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); createKeybinds loop body
 
-local M = { _VERSION = '0.2.1' }
+local M = { _VERSION = '0.2.4' }
 
 local dialogIds = {
     abCommand = {
         help = 22122,
         cmds = 22123,
-        showkeys = 22124,
-        changelog = 22125
+        showkeys = 22124
     },
     farmer = {
         id = 22272,
@@ -48,7 +46,7 @@ local dialogIds = {
 }
 
 local function createAutoFind()
-    if not Settings.autoFind[0] then
+    if not Automation.autoFind[0] then
         goto skipAutoFind
     end
 
@@ -211,7 +209,7 @@ local dialogConfigs = {
         end,
         onButton0 = function()
             formattedAddChatMessage("You have disabled auto farming.")
-            Settings.autoFarm[0] = false
+            Automation.autoFarm[0] = false
             farmer.farming[0] = false
             farmer.harvesting[0] = false
             farmer.harvestingCount[0] = 0
@@ -226,7 +224,7 @@ local dialogConfigs = {
         end,
         onButton0 = function()
             farmer.farming[0] = true
-            Settings.autoFarm[0] = true
+            Automation.autoFarm[0] = true
             formattedAddChatMessage("You have enabled auto farming.")
         end
     },
@@ -236,8 +234,8 @@ local dialogConfigs = {
             if list ~= 12 then
                 formattedAddChatMessage(("You have selected radio station %d: %s - %s."):format(list, getRadioStationName(list), getRadioStationDesc(list)))
                 safeThread("thread:features:3", function()
-                    if not Settings.noRadio[0] then
-                        Settings.noRadio[0] = true
+                    if not Radio.noRadio[0] then
+                        Radio.noRadio[0] = true
                         toggleRadio(true)
                         wait(500)
                     end
@@ -252,8 +250,8 @@ local dialogConfigs = {
             else
                 formattedAddChatMessage("You have selected radio station 12: Radio Off.")
                 safeThread("thread:features:4", function()
-                    if Settings.noRadio[0] then
-                        Settings.noRadio[0] = false
+                    if Radio.noRadio[0] then
+                        Radio.noRadio[0] = false
                         setRadioChannel(list)
                         wait(500)
                         toggleRadio(false)
@@ -454,44 +452,23 @@ local functionsToRun = {
         didFirstRun = false
     },
     {
-        id = 11,
-        name = "WantedCommand",
-        func = wantedM.createWantedCommand,
-        interval = 500 / 1000,
-        lastRun = 0,
-        enabled = true,
-        serverOnly = true,
-        didFirstRun = false
-    },
-    {
         id = 12,
-        name = "VehicleStorage",
-        func = function() 
-            chatInputActive[0] = sampIsChatInputActive()
-            
-            if VehicleStorage.enable[0] and VehicleStorage.menu[0] and (VehicleStorage.chatInputText[0] or VehicleStorage.chatInput[0]) then
-                local showVehicleStorage = false
-                
-                if (VehicleStorage.chatInputText[0] and chatInputActive[0]) and sampGetChatInputText():find("/[vV]") or (VehicleStorage.chatInput[0] and chatInputActive[0]) then
-                    showVehicleStorage = true
-                end
-                
-                menu.VehicleStorage.window[0] = showVehicleStorage
-            end
+        --[[
+            All this entry used to do was decide whether the vehicle-storage
+            window should show itself while the chat box was open. That moved
+            to the `vstorage` mod, which polls it per frame rather than at
+            20 Hz - half a second is visible when the thing being tracked is a
+            chat box opening.
 
-            --[[for _, vehicle in pairs(getAllVehicles()) do
-                local positionX, positionY, positionZ = getCarCoordinates(vehicle)
-                local positionX2, positionY2, positionZ2 = getCharCoordinates(ped)
-                if getDistanceBetweenCoords3d(positionX, positionY, positionZ, positionX2, positionY2, positionZ2) < 10.0 then
-                    local doorStatus = getCarDoorLockStatus(vehicle)
-                    local model = getCarModel(vehicle)
-                    if doorStatus == 0 then
-                        --print(getVehicleName(model) .. " - Unlocked")
-                    else
-                        --print(getVehicleName(model) .. " - Locked")
-                    end
-                end
-            end]]
+            The entry SURVIVES because of its first line: `chatInputActive` is
+            read by the AFK check above, which has nothing to do with vehicles.
+            Deleting the whole thing would have left that flag frozen at
+            whatever it held when the feature was removed, and a player typing
+            in chat would have been marked AFK.
+        ]]
+        name = "ChatInput",
+        func = function()
+            chatInputActive[0] = sampIsChatInputActive()
         end,
         interval = 50 / 1000,
         lastRun = 0,
@@ -517,7 +494,7 @@ local functionsToRun = {
         id = 14,
         name = "Radio",
         func = function()
-            if isCharInAnyCar(ped) and Settings.noRadio[0] then
+            if isCharInAnyCar(ped) and Radio.noRadio[0] then
                 currentRadio[0] = getRadioChannel()
             end
         end,
@@ -526,7 +503,7 @@ local functionsToRun = {
         enabled = true,
         serverOnly = true,
         didFirstRun = false
-    }
+    },
 }
 
 for _, item in ipairs(functionsToRun) do
@@ -657,79 +634,16 @@ function sampev.onCreate3DText(id, color, position, distance, testLOS, attachedP
     end
 end
 
-local function DialogVehicleStorage(id, style, title, button1, button2, text)
-    if not vehicles.initialFetch[0] then
-        local playerName, playerId = updateCurrentPlayer(false)
-        if not playerName or not playerId then
-            formattedAddChatMessage("Current playing player not found!")
-            return
-        end
-
-        VehicleStorage.Vehicles[playerName] = VehicleStorage.Vehicles[playerName] or {}
-
-        local function updateOrAddVehicle(playerVehicles, indexId, newVehicle, newStatus, newLocation)
-            for _, entry in ipairs(playerVehicles) do
-                if entry.vehicle and entry.vehicle == newVehicle and entry.id and entry.id == indexId then
-                    entry.status = newStatus
-                    entry.location = newLocation
-                    return
-                end
-            end
-            table.insert(playerVehicles, {
-                id = indexId,
-                vehicle = newVehicle,
-                status = newStatus,
-                location = newLocation
-            })
-        end
-
-        local currentId = 0
-        for line in text:gmatch("[^\n]+") do
-            local adjustedMessage = removeHexBrackets(line)
-            local vehicle, status, location = adjustedMessage:match("Vehicle:%s*(.-)%s*|%s*Status:%s*(.-)%s*|%s*Location:%s*(.+)")
-            if vehicle and status and location then
-                location = location:gsub("^Los Santos International", "LS International")
-
-                updateOrAddVehicle(VehicleStorage.Vehicles[playerName], currentId, vehicle, status, location)
-                currentId = currentId + 1
-            end
-        end
-
-        vehicles.initialFetch[0] = true
-    end
-
-    if vehicles.populating[0] then
-        -- listitem -1 / input "" are the SA-MP "no list selection / no text"
-        -- defaults; nil crashes the raknet Int16/#input writes (SF.lua)
-        sampSendDialogResponse(id, 0, -1, "")
-        vehicles.populating[0] = false
-        return false
-    end
-
-    if vehicles.spawning[0] and vehicles.currentIndex[0] ~= -1 then
-        sampSendDialogResponse(id, 1, vehicles.currentIndex[0], "")
-        vehicles.spawning[0] = false
-        return false
-    end
-
-    local indexId = 1
-    local newText = ""
-    for line in text:gmatch("[^\n]+") do
-        newText = newText .. string.format("%d: %s\n", indexId, line)
-        indexId = indexId + 1
-    end
-
-    return {id, style, title, button1, button2, newText}
-end
-
--- Wiring points for the entry (listenToFunctions, handleLocalDialogResponse,
--- DialogVehicleStorage) and for commands/lockers/chat (dialogIds,
--- markDialogForResponse). The create* loop bodies are functionsToRun-only
--- and stay module-private, as do dialogConfigs/afkKeys.
+-- Wiring points for the entry (listenToFunctions, handleLocalDialogResponse)
+-- and for commands/lockers/chat (dialogIds, markDialogForResponse). The
+-- create* loop bodies are functionsToRun-only and stay module-private, as do
+-- dialogConfigs/afkKeys.
+--
+-- DialogVehicleStorage went to the `vstorage` mod; see lib/vstorage/driver.lua
+-- for the intent machine that replaced it.
 M.dialogIds = dialogIds
 M.markDialogForResponse = markDialogForResponse
 M.handleLocalDialogResponse = handleLocalDialogResponse
 M.listenToFunctions = listenToFunctions
-M.DialogVehicleStorage = DialogVehicleStorage
 
 return M

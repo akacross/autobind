@@ -1,5 +1,5 @@
 --[[
-    autobind.utils — pure helpers split out of autobind.lua.
+    autobind.utils - pure helpers split out of autobind.lua.
     Loaded with require() into the same Lua state as the main script.
 
     Transitional layout: functions are still defined as globals so every
@@ -8,40 +8,33 @@
     are injected once via M.init(core).
 ]]
 
-local M = { _VERSION = '0.2.1' }
+local M = { _VERSION = '0.2.2' }
 
 -- SA-MP player pool is [0, MAX_PLAYERS). Feeding a native player-lookup
--- (sampGetPlayerColor, sampGetPlayerNickname, ...) an out-of-range id —
+-- (sampGetPlayerColor, sampGetPlayerNickname, ...) an out-of-range id -
 -- most often -1, which sampGetPlayerIdByNickname returns for an
--- unstreamed player and which is TRUTHY in Lua — makes SF.lua index the
+-- unstreamed player and which is TRUTHY in Lua - makes SF.lua index the
 -- pool at [-1], read a garbage pointer, and __thiscall it: the HQ/dispatch
 -- null-pointer client crash (see docs/CRASH_ANALYSIS.md). These helpers
 -- are the single validated chokepoint. The `id >= 0` test MUST run before
 -- sampIsPlayerConnected so the out-of-bounds read never happens.
-local MAX_PLAYERS = 1004
+local playerM = require('akacross.player')
 
 function isValidPlayerId(id)
-    return type(id) == "number" and id >= 0 and id < MAX_PLAYERS and sampIsPlayerConnected(id)
+    return playerM.isValidId(id)
 end
 
 -- Resolve a nickname to a player id, or nil when not streamed/found.
 -- Normalizes sampGetPlayerIdByNickname's -1 sentinel to nil so plain
 -- `if id then` guards behave correctly at the call sites.
 function resolvePlayerId(nick)
-    local id = sampGetPlayerIdByNickname(nick)
-    if type(id) == "number" and id >= 0 and id < MAX_PLAYERS then
-        return id
-    end
-    return nil
+    return playerM.resolveId(nick)
 end
 
 -- Player color for a valid, connected id; `default` (or white) otherwise.
 -- Never passes an out-of-range id to the native.
 function safeGetPlayerColor(id, default)
-    if isValidPlayerId(id) then
-        return sampGetPlayerColor(id)
-    end
-    return default or 0xFFFFFFFF
+    return playerM.color(id, default)
 end
 
 -- injected from autobind.lua via M.init (values come from core.setup)
@@ -378,7 +371,7 @@ function updateCurrentPlayer(force)
         if nickname == "" then
             return nil, nil
         end
-        copy(CurrentPlayerInfo.name, nickname)
+        setBuffer(CurrentPlayerInfo.name, nickname)
         CurrentPlayerInfo.id[0] = playerId
         debugMessage(string.format("Current player updated: %s (%d)", nickname, playerId), true, true)
         return _str(CurrentPlayerInfo.name), CurrentPlayerInfo.id[0]

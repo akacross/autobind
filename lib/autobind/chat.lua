@@ -1,37 +1,33 @@
 --[[
-    autobind.chat — server-message dispatch split out of autobind.lua.
+    autobind.chat - server-message dispatch split out of autobind.lua.
     Loaded with require() into the same Lua state as the main script.
 
     Owns the per-server pattern/action tables (messageHandlersHRP/LRP), the
     setMessageHandlers selector, and the sampev.onServerMessage handler.
-    samp.events allows ONE handler per event per Lua state — this module is
+    samp.events allows ONE handler per event per Lua state - this module is
     now the single owner of onServerMessage; the entry must not define it.
     sampev is required directly here (same cached instance the dependency
     loop later injects as the _G.sampev global).
 
     Self-sufficient at load time: this module owns clrRGBA (built below from
-    the colors lib) and requires its libs directly — the same cached
+    the colors lib) and requires its libs directly - the same cached
     instances the dependency loop later injects as globals.
 ]]
 
 local sampev = require('samp.events')
 local colors = require('akacross.colors')
-local lockersM = require('autobind.lockers') -- cached (entry loads it earlier); NOT `lockers` — that's the entry's state table
+local lockersM = require('autobind.lockers') -- cached (entry loads it earlier); NOT `lockers` - that's the entry's state table
 local featuresM = require('autobind.features') -- cached (entry loads it earlier); dialogIds + markDialogForResponse
 local captureM = require('autobind.capture') -- cached (entry loads it earlier); handleCapture
-local wantedM = require('autobind.wanted') -- cached (entry loads it earlier); wanted-list updates from message handlers
 local vestM = require('autobind.vest') -- cached (entry loads it earlier); setDonorGuardTime
 local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); getKeybindKeys
+local commandsM = require('autobind.commands') -- cached (entry requires it ~50 lines earlier); clientCommands
+local rpM = require('akacross.rp') -- shared roleplay facts; observes the stream, never suppresses
 
-local M = { _VERSION = '0.4.0' }
+local M = { _VERSION = '0.4.4' }
 
 -- injected from autobind.lua via M.init (values come from core.setup)
 local shortName
-
--- Faction APB dispatch state: the "reporter" of a charge/arrest, set by one
--- HQ handler and consumed by the next. Module-owned (the entry used to
--- declare these as globals purely to init them nil — no longer needed).
-local factionChargeReporter, factionArrestReporter
 
 function M.init(core)
     shortName = core.shortName
@@ -99,7 +95,14 @@ local messageHandlersPRP = {
 
                 safeThread("thread:chat:2", function()
                     wait(0)
-                    sampSendChat("/stats")
+                    -- The ASK is owned by exactly one live script (SPLIT_RP.md
+                    -- A3); the ANSWER is parsed by every state. statsCmdSent is
+                    -- therefore set either way - autobind still has to read the
+                    -- reply when another mod is the one that asked for it.
+                    if rpM.ownsStats() then
+                        sampSendChat("/stats")
+                        rpM.statsRequested()
+                    end
                     statsCmdSent[0] = true
                     debugMessage("statsCmdSent set to true", true, true)
 
@@ -145,7 +148,14 @@ local messageHandlersHRP = {
 
                 safeThread("thread:chat:2", function()
                     wait(0)
-                    sampSendChat("/stats")
+                    -- The ASK is owned by exactly one live script (SPLIT_RP.md
+                    -- A3); the ANSWER is parsed by every state. statsCmdSent is
+                    -- therefore set either way - autobind still has to read the
+                    -- reply when another mod is the one that asked for it.
+                    if rpM.ownsStats() then
+                        sampSendChat("/stats")
+                        rpM.statsRequested()
+                    end
                     statsCmdSent[0] = true
                     debugMessage("statsCmdSent set to true", true, true)
 
@@ -162,7 +172,7 @@ local messageHandlersHRP = {
     {
         name = "MOTD",
         -- NOTE: factions.names is a string-keyed map, so table.concat over it
-        -- always yields "" (concat only reads the array part) — the old
+        -- always yields "" (concat only reads the array part) - the old
         -- dynamic concat contributed nothing. Written as the equivalent
         -- literal so this table has no load-time dependency on entry state.
         -- ([...] is a character CLASS in Lua patterns, not alternation; if
@@ -212,23 +222,13 @@ local messageHandlersHRP = {
         color = clrRGBA["FORSTATS"],
         action = function(type, rank, division, job, job2)
             if statsCmdSent[0] then
-                local detectPattern = "^Lawyer %[lvl%: (.-)%]$"
-                local lawyerLevel = job:match(detectPattern) or job2:match(detectPattern)
-                if lawyerLevel then
-                    wanted.lawyer[0] = true
-                else
-                    wanted.lawyer[0] = false
-                end
-
                 local typeName = type:gsub("Faction: ", ""):gsub("Family: ", "")
                 if type:match("^Faction%:%s*None$") then
-                    copy(Settings.mode, "Civilian")
-                    copy(Faction.type, typeName)
+                    setBuffer(Settings.mode, "Civilian")
+                    setBuffer(Faction.type, typeName)
                 elseif type:match("^Faction%:%s*(.-)$") and factions.active[typeName] then
-                    copy(Settings.mode, "Faction")
-                    copy(Faction.type, typeName)
-
-                    wanted.lawyer[0] = true
+                    setBuffer(Settings.mode, "Faction")
+                    setBuffer(Faction.type, typeName)
 
                     if typeName == "ARES" then
                         local aresPriceMapping = {
@@ -248,21 +248,16 @@ local messageHandlersHRP = {
 
                     Faction()
                 elseif type:match("^Family%:%s*(.-)$") then
-                    copy(Settings.mode, "Family")
-                    copy(Family.name, typeName)
+                    setBuffer(Settings.mode, "Family")
+                    setBuffer(Family.name, typeName)
 
                     Family()
                 else
                     print("Other type:", typeName)
                 end
 
-                initializeVehicleStorage()
-                debugMessage("initializeVehicleStorage", true, true)
-
-
                 Settings()
                 CurrentPlayerInfo()
-                VehicleStorage()
                 debugMessage("Saved configs", true, true)
 
                 safeThread("thread:chat:3", function()
@@ -488,7 +483,7 @@ local messageHandlersHRP = {
                 return
             end
 
-            copy(bodyguard.playerName, nickname:gsub("%s+", "_"), sizeof(bodyguard.playerName))
+            setBuffer(bodyguard.playerName, nickname:gsub("%s+", "_"))
             bodyguard.playerId[0] = sampGetPlayerIdByNickname(_str(bodyguard.playerName))
 
             local cleanPrice = price:gsub(",", "")
@@ -519,7 +514,7 @@ local messageHandlersHRP = {
 
             if bodyguard.enable[0] then
                 bodyguard.enable[0] = false
-                copy(bodyguard.playerName, "", sizeof(bodyguard.playerName))
+                setBuffer(bodyguard.playerName, "")
                 bodyguard.playerId[0] = -1
             end
         end
@@ -537,7 +532,7 @@ local messageHandlersHRP = {
 
             safeThread("thread:chat:5", function()
                 wait(0)
-                formattedAddChatMessage(string.format("You can %s autoguard at any time by typing /%s.", bodyguard.enable[0] and "disable" or "enable", ClientCommands.autoguard.cmd), clr_LIGHTBLUE)
+                formattedAddChatMessage(string.format("You can %s autoguard at any time by typing /%s.", bodyguard.enable[0] and "disable" or "enable", commandsM.clientCommands.autoguard.cmd), clr_LIGHTBLUE)
                 return
             end)
         end
@@ -563,7 +558,7 @@ local messageHandlersHRP = {
                 return
             end
 
-            copy(accepter.playerName, nickname:gsub("%s+", "_"), sizeof(accepter.playerName))
+            setBuffer(accepter.playerName, nickname:gsub("%s+", "_"))
             accepter.playerId[0] = sampGetPlayerIdByNickname(_str(accepter.playerName))
                 
             local cleanPrice = price:gsub(",", "")
@@ -577,7 +572,24 @@ local messageHandlersHRP = {
                     return
                 end
 
-                if getCharArmour(ped) < 49 and sampGetPlayerAnimationId(ped) ~= 746 and ((accepter.enable[0] and not checkTimer(timers.Heal)) or (accepter.enable[0] and enteredPoint)) and not checkTimer(timers.Muted) then
+                --[[
+                    `family.enteredPoint[0]`, not a bare `enteredPoint`.
+
+                    That name has never been a global. It is a FIELD of the
+                    entry's `family` table (autobind.lua) and every other reader
+                    of it says so - capture.lua sets `family.enteredPoint[0]` on
+                    the way in and out of a point. This one site was written
+                    unqualified in the original upload and copied forward
+                    through every refactor since, so the second half of this
+                    condition read nil and was permanently FALSE: standing on a
+                    family point never accepted a vest, only the heal timer
+                    expiring did. Nothing threw, which is why it survived.
+
+                    The `[0]` is not optional. It is `new.bool(false)` cdata
+                    now, and a bare cdata is ALWAYS TRUTHY - dropping the index
+                    would swap this from never firing to always firing.
+                ]]
+                if getCharArmour(ped) < 49 and sampGetPlayerAnimationId(ped) ~= 746 and ((accepter.enable[0] and not checkTimer(timers.Heal)) or (accepter.enable[0] and family.enteredPoint[0])) and not checkTimer(timers.Muted) then
                     sampSendChat("/accept bodyguard")
                     wait(1000)
                 end
@@ -618,7 +630,7 @@ local messageHandlersHRP = {
                 accepter.thread = nil
             end
 
-            copy(accepter.playerName, "", sizeof(accepter.playerName))
+            setBuffer(accepter.playerName, "")
             accepter.playerId[0] = -1
             accepter.received[0] = false
             accepter.price[0] = 0
@@ -633,7 +645,7 @@ local messageHandlersHRP = {
                 return
             end
 
-            copy(bodyguard.playerName, "", sizeof(bodyguard.playerName))
+            setBuffer(bodyguard.playerName, "")
             bodyguard.playerId[0] = -1
             bodyguard.received[0] = false
         end
@@ -715,7 +727,7 @@ local messageHandlersHRP = {
         pattern = "^You have already searched for someone %- wait a little%.$",
         color = clrRGBA["GREY"],
         action = function()
-            if not Settings.autoFind[0] then
+            if not Automation.autoFind[0] then
                 return
             end
 
@@ -735,7 +747,7 @@ local messageHandlersHRP = {
         pattern = "^You can't find that person as they're hidden in one of their turfs%.$",
         color = clrRGBA["GREY"],
         action = function()
-            if not Settings.autoFind[0] then
+            if not Automation.autoFind[0] then
                 return
             end
 
@@ -755,7 +767,7 @@ local messageHandlersHRP = {
         pattern = "^You are not a detective%.$",
         color = clrRGBA["GREY"],
         action = function()
-            if not Settings.autoFind[0] then
+            if not Automation.autoFind[0] then
                 return
             end
 
@@ -775,7 +787,7 @@ local messageHandlersHRP = {
         pattern = "^%* You are now a Detective, type %/help to see your new commands%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function()
-            if not Settings.autoFind[0] then
+            if not Automation.autoFind[0] then
                 return
             end
 
@@ -791,7 +803,7 @@ local messageHandlersHRP = {
         pattern = "^You are unable to find this person%.$",
         color = clrRGBA["GREY"],
         action = function()
-            if not Settings.autoFind[0] then
+            if not Automation.autoFind[0] then
                 return
             end
 
@@ -807,7 +819,7 @@ local messageHandlersHRP = {
                 autofind.enable[0] = false
                 formattedAddChatMessage("Auto-find disabled.")
 
-                copy(autofind.playerName, "", sizeof(autofind.playerName))
+                setBuffer(autofind.playerName, "")
                 autofind.playerId[0] = -1
             end
         end
@@ -817,7 +829,7 @@ local messageHandlersHRP = {
         pattern = "^(.+) has been last seen at%s*(.-)%.$",
         color = clrRGBA["GRAD2"],
         action = function(nickname, location)
-            if not Settings.autoFind[0] then
+            if not Automation.autoFind[0] then
                 return
             end
 
@@ -830,7 +842,7 @@ local messageHandlersHRP = {
 
             local cleanLocation = location:match("^%s*(.-)%s*$") or ""
             if _str(autofind.playerName):gsub("_", " "):match(nickname) then
-                copy(autofind.location, cleanLocation, sizeof(autofind.location))
+                setBuffer(autofind.location, cleanLocation)
             end
         end
     },
@@ -839,7 +851,7 @@ local messageHandlersHRP = {
         pattern = "^SMS: I need the where%-abouts of ([^,]+), Sender: ([^%(]+)%((%d+)%)$",
         color = clrRGBA["YELLOW"],
         action = function(nickname, sender, phonenumber)
-            if not Settings.autoFind[0] then
+            if not Automation.autoFind[0] then
                 return
             end
 
@@ -889,7 +901,7 @@ local messageHandlersHRP = {
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(nickname, location)
             local cleanLocation = location:match("^%s*(.-)%s*$") or ""
-            -- resolvePlayerId → nil when the requester isn't streamed (the
+            -- resolvePlayerId -> nil when the requester isn't streamed (the
             -- HQ-dispatch case); safeGetPlayerColor never touches a bad id
             local playerId = resolvePlayerId(nickname:gsub("%s+", "_"))
             local playerColor = safeGetPlayerColor(playerId)
@@ -898,9 +910,9 @@ local messageHandlersHRP = {
                 if localPlayerId == playerId then
                     backup.enable[0] = true
                 else
-                    copy(backup.playerName, nickname, sizeof(backup.playerName))
+                    setBuffer(backup.playerName, nickname)
                     backup.playerId[0] = playerId
-                    copy(backup.location, location, sizeof(backup.location))
+                    setBuffer(backup.location, location)
                 end
             end
             -- always render the line (streamed or not); only show the id
@@ -936,9 +948,9 @@ local messageHandlersHRP = {
                 if localPlayerId == playerId then
                     backup.enable[0] = true
                 else
-                    copy(backup.playerName, nickname, sizeof(backup.playerName))
+                    setBuffer(backup.playerName, nickname)
                     backup.playerId[0] = playerId
-                    copy(backup.location, location, sizeof(backup.location))
+                    setBuffer(backup.location, location)
                 end
                 return {clrRGBA["YELLOW"], string.format("%s (%d) is requesting help at %s.", nickname, playerId, location)}
             end
@@ -949,7 +961,7 @@ local messageHandlersHRP = {
         pattern = "^%* Car Mechanic (.+) wants to repair your car for %$1, %(type %/accept repair%) to accept%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function()
-            if Settings.autoRepair[0] and not checkTimer(timers.Muted) then
+            if Automation.autoRepair[0] and not checkTimer(timers.Muted) then
                 safeThread("thread:chat:5", function()
                     wait(0)
                     sampSendChat("/accept repair")
@@ -1007,74 +1019,11 @@ local messageHandlersHRP = {
         end
     },
     {
-        name = "Vehicle Stored",
-        pattern = "You have stored your (.-)%. The vehicle has been despawned%.",
-        color = clrRGBA["WHITE"],
-        action = function(vehName)
-            updateVehicleStorage("Stored", vehName)
-            return {clrRGBA["WHITE"], string.format("* You have stored your %s. The vehicle has been despawned.", vehName)}
-        end
-    },
-    {
-        name = "Vehicle Spawned",
-        pattern = "You have taken your (.-) out of storage%. The vehicle has been spawned at the last parking location%.",
-        color = clrRGBA["WHITE"],
-        action = function(vehName)
-            updateVehicleStorage("Spawned", vehName)
-            return {clrRGBA["WHITE"], string.format("* You have taken your %s out of storage. The vehicle has been spawned at the last parking location.", vehName)}
-        end
-    },
-    {
-        name = "Vehicle Respawned",
-        pattern = "Your (.-) has been sent to the location at which you last parked it%.$",
-        color = clrRGBA["GRAD1"],
-        action = function(vehName)
-            updateVehicleStorage("Spawned", vehName)
-            return {clrRGBA["GRAD1"], string.format("* Your %s has been sent to the location at which you last parked it.", vehName)}
-        end
-    },
-    {
-        name = "Vehicle Occupied",
-        pattern = "You can not store this vehicle as someone is currently occupying it%.$",
-        color = clrRGBA["GREY"],
-        action = function()
-            updateVehicleStorage("Occupied", nil)
-            return {clrRGBA["GREY"], "* You cannot store this vehicle as someone is currently occupying it."}
-        end
-    },
-    {
-        name = "Vehicle Damaged",
-        pattern = "This vehicle is too damaged to be stored%.$",
-        color = clrRGBA["GREY"],
-        action = function()
-            updateVehicleStorage("Damaged", nil)
-            return {clrRGBA["GREY"], "* This vehicle is too damaged to be stored."}
-        end
-    },
-    {
-        name = "Vehicle Disabled",
-        pattern = "^You can't spawn a disabled vehicle. It is disabled due to your Donator level %(vehicle restrictions%)%.$",
-        color = clrRGBA["WHITE"],
-        action = function()
-            updateVehicleStorage("Disabled", nil)
-            return {clrRGBA["WHITE"], "* You can't spawn a disabled vehicle. It is disabled due to your Donator level (vehicle restrictions)."}
-        end
-    },
-    {
-        name = "Vehicle Impounded",
-        pattern = "^You can't spawn an impounded vehicle. If you wish to reclaim it, do so at the DMV in Dillimore%.$",
-        color = clrRGBA["WHITE"],
-        action = function()
-            updateVehicleStorage("Impounded", nil)
-            return {clrRGBA["WHITE"], "* You can't spawn an impounded vehicle. If you wish to reclaim it, do so at the DMV in Dillimore."}
-        end
-    },
-    {
         name = "Picklock Failed",
         pattern = "^You have failed to pick the lock%!$",
         color = clrRGBA["WHITE"],
         action = function()
-            if Settings.autoPicklockOnFail[0] then
+            if Automation.autoPicklockOnFail[0] then
                 safeThread("thread:chat:7", function()
                     wait(0)
                     sampSendChat("/picklock")
@@ -1088,7 +1037,7 @@ local messageHandlersHRP = {
         pattern = "^You have successfully picked the lock of this vehicle%.$",
         color = clrRGBA["WHITE"],
         action = function()
-            if Settings.autoPicklockOnSuccess[0] then
+            if Automation.autoPicklockOnSuccess[0] then
                 safeThread("thread:chat:8", function()
                     wait(0)
                     sampSendChat("/pvl")
@@ -1104,7 +1053,7 @@ local messageHandlersHRP = {
         pattern = "^%* You have now started farming%. You must load up this vehicle with the harvest%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function()
-            if Settings.autoFarm[0] then
+            if Automation.autoFarm[0] then
                 farmer.farming[0] = true
             else
                 sampShowDialog(featuresM.dialogIds.farmer.id2, string.format("{%06x}%s{%06x} - Auto Farming", clr_GREY, shortName:upper(), clr_WHITE), "Do you want to enable auto farming?\nThis will automatically type /farm and /harvest for you.", "Close", "Enable", 0)
@@ -1117,7 +1066,7 @@ local messageHandlersHRP = {
         pattern = "^%* You received (.-) for delivering the harvest%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function(amount)
-            if Settings.autoFarm[0] then
+            if Automation.autoFarm[0] then
                 safeThread("thread:chat:9", function()
                     wait(0)
                     farmer.farming[0] = false
@@ -1133,7 +1082,7 @@ local messageHandlersHRP = {
         pattern = "^%* You harvested (.-) out of the 8 needed crops%. Type /harvest to harvest some more crops%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function(cropsHarvested)
-            if Settings.autoFarm[0] then
+            if Automation.autoFarm[0] then
                 safeThread("thread:chat:10", function()
                     wait(0)
                     sampSendChat("/harvest")
@@ -1148,7 +1097,7 @@ local messageHandlersHRP = {
         pattern = "^%* You harvested 8 out of the 8 needed crops%. Get inside your truck%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function()
-            if Settings.autoFarm[0] then
+            if Automation.autoFarm[0] then
                 safeThread("thread:chat:11", function()
                     wait(0)
                     local key = gkeys.player.ENTERVEHICLE
@@ -1170,7 +1119,7 @@ local messageHandlersHRP = {
         pattern = "^%* You have arrived at your designated farming spot%. Type /harvest to harvest some crops%.$",
         color = clrRGBA["LIGHTBLUE"],
         action = function()
-            if Settings.autoFarm[0] then
+            if Automation.autoFarm[0] then
                 safeThread("thread:chat:12", function()
                     wait(0)
 
@@ -1248,170 +1197,6 @@ local messageHandlersHRP = {
             if lockers.FactionLocker.isProcessing then
                 return false
             end
-        end
-    },
-    {
-        name = "Faction APB",
-        pattern = "^HQ:%s*All%s*units%s*APB%s*-%s*Reporter:%s*%{%x+%}(.-)$",
-        color = clrRGBA["TEAM_BLUE_COLOR"],
-        action = function(reporter)
-            factionChargeReporter = reporter
-            if factionChargeReporter and Faction.hideChargeReporter[0] then
-                return false
-            end
-        end
-    },
-    {
-        name = "Faction APB (Suspect)",
-        pattern = "^HQ:%s*Suspect:%s*%{%x+%}(.-)%{%x+%}%s*-%s*Crime:%s*%{%x+%}(.-)$",
-        color = clrRGBA["TEAM_BLUE_COLOR"],
-        action = function(suspect, crime)
-            -- nil (not -1) for unstreamed APB subjects: the id is stored as
-            -- entry.id and later read by sampGetPlayerColor in wanted.lua —
-            -- feeding -1 there is report 3's crash. -1 kept only for display.
-            local suspectId = resolvePlayerId(suspect:gsub(" ", "_"))
-            wantedM.updateWantedList("charged", "add", suspect, suspectId, 1)
-
-            if factionChargeReporter then
-                if Faction.hideChargeReporter[0] then
-                    local reporter = factionChargeReporter
-                    local reporterId = resolvePlayerId(reporter:gsub(" ", "_"))
-                    factionChargeReporter = nil
-                    return {
-                        clrRGBA["TEAM_BLUE_COLOR"],
-                        string.format("HQ: %s (%d) has charged %s (%d) with {%06x}'%s'", reporter, reporterId or -1, suspect, suspectId or -1, clr_WHITE, crime)
-                    }
-                end
-            end
-        end
-    },
-    {
-        name = "Faction APB (Return)",
-        pattern = "^HQ:%s*(.-)%s*has%s*returned%s*to%s*town%s*and%s*still%s*has%s*(%d+)%s*outstanding%s*charge[s]?%.$",
-        color = clrRGBA["DEPTRADIO"],
-        action = function(name, charges)
-            charges = tonumber(charges)
-            local id = resolvePlayerId(name:gsub(" ", "_"))
-            wantedM.updateWantedList("returned", "set", name, id, charges)
-        end
-    },
-    {
-        name = "Faction APB (Robbery)",
-        pattern = "^HQ:%s*(.-)%s*has been reported for a robbery on a%s*(.-)%s*in%s*(.-)%.$",
-        color = clrRGBA["DEPTRADIO"],
-        action = function(name, store, location)
-            local id = resolvePlayerId(name:gsub(" ", "_"))
-            wantedM.updateWantedList("robbery", "add", name, id, 1)
-        end
-    },
-    {
-        name = "Completed Assignment",
-        pattern = "^HQ:%s*All%s*units,%s*officer%s*(.-)%s*has completed their assignment%.$",
-        color = clrRGBA["ARRESTED"],
-        action = function(name)
-            factionArrestReporter = name
-            if factionArrestReporter and Faction.hideArrestReporter[0] then
-                return false
-            end
-        end
-    },
-    {
-        name = "Arrested",
-        pattern = "^HQ:%s*(.-)%s*has been processed, was arrested%.$",
-        color = clrRGBA["ARRESTED"],
-        action = function(suspect)
-            local suspectId = resolvePlayerId(suspect:gsub(" ", "_"))
-            wantedM.checkWantedList("processed", suspect, nil)
-
-            if factionArrestReporter then
-                if Faction.hideArrestReporter[0] then
-                    local reporter = factionArrestReporter
-                    local reporterId = resolvePlayerId(reporter:gsub(" ", "_"))
-                    factionArrestReporter = nil
-                    return {
-                        clrRGBA["TEAM_BLUE_COLOR"],
-                        string.format("HQ: %s (%d) has arrested %s (%d).", reporter, reporterId or -1, suspect, suspectId or -1)
-                    }
-                end
-            end
-        end
-    },
-    {
-        name = "Cleared Records",
-        pattern = "^%*%s*LEO%s*(.+)%s*has%s*cleared%s*(.+)'s%s*records%s*and%s*outstanding%s*charges%.$",
-        color = clrRGBA["TEAM_BLUE_COLOR"],
-        action = function(name, suspect)
-            wantedM.checkWantedList("cleared", suspect, nil)
-        end
-    },
-    {
-        name = "Wanted List",
-        pattern = "^__________WANTED LIST__________$",
-        color = clrRGBA["ORANGE"],
-        action = function()
-            if not wanted.listReceived[0] then
-                wanted.listReceived[0] = true
-            end
-
-            wantedM.checkWantedList("update", nil, nil)
-
-            if not Wanted.Enabled[0] then
-                return
-            end
-            return false
-        end
-    },
-    {
-        name = "No Current Suspects",
-        pattern = "^No current wanted suspects%.$",
-        color = clrRGBA["WHITE"],
-        action = function()
-            if not Wanted.Enabled[0] then
-                return
-            end
-            return false
-        end
-    },
-    {
-        name = "Charged Players",
-        pattern = "^(.+) %((%d+)%): %{%x+%}(%d+) outstanding charge[s]?%.$",
-        color = clrRGBA["WHITE"],
-        action = function(name, id, charges)
-            wantedM.updateWantedList("command", "set", name, tonumber(id), tonumber(charges))
-
-            if not Wanted.Enabled[0] then
-                return
-            end
-            return false
-        end
-    },
-    {
-        name = "End of List",
-        pattern = "^________________________________$",
-        color = clrRGBA["ORANGE"],
-        action = function()
-            if not Wanted.Enabled[0] then
-                return
-            end
-            return false
-        end
-    },
-    {
-        name = "Lawyer",
-        pattern = "^* You are now a Lawyer, type /help to see your new commands%.$",
-        color = clrRGBA["LIGHTBLUE"],
-        action = function()
-            wanted.lawyer[0] = true
-            wantedM.clearWantedList()
-        end
-    },
-    {
-        name = "Not Lawyer",
-        pattern = "^%s*You're not a Lawyer / Cop / FBI!$",
-        color = clrRGBA["GREY"],
-        action = function()
-            wanted.lawyer[0] = false
-            wantedM.clearWantedList()
         end
     },
     {
@@ -1825,23 +1610,55 @@ local function indexMessageHandlers()
     end
 end
 
+--[[
+    Which handler table belongs to which server, keyed by the profile id
+    akacross.rp reports.
+
+    The mapping is all that is autobind's here. "Which server am I on" used to
+    be answered in this function for a SECOND time - a list of names matched
+    independently of the entry's own `find("Paraiso")` a few hundred lines
+    away, and of every other mod on the runtime. Three answers to one question,
+    free to disagree after any server rename.
+]]
+local HANDLERS_BY_PROFILE = {
+    hrp = function() return messageHandlersHRP end,
+    prp = function() return messageHandlersPRP end,
+    lrp = function() return messageHandlersLRP end,
+}
+
 local function setMessageHandlers()
-    local servers = {
-        {name = "Paraiso Roleplay", handlers = messageHandlersPRP},
-        {name = "Horizon Roleplay", handlers = messageHandlersHRP},
-        {name = "Lawless Roleplay", handlers = messageHandlersLRP}
-    }
-    for _, server in ipairs(servers) do
-        if _str(CurrentPlayerInfo.currentServerName):find(server.name) then
-            messageHandlers = deepCopy(server.handlers)
-            indexMessageHandlers()
-            print("Set message handlers for " .. server.name)
-            return
+    local servername = _str(CurrentPlayerInfo.currentServerName)
+
+    local profile
+    if rpM.detect then
+        profile = rpM.detect(servername)
+    else
+        -- an older lib/akacross/rp.lua: fall back to the match this replaced,
+        -- because a shared file being behind must not stop autobind working
+        for id, name in pairs({hrp = "Horizon", prp = "Paraiso", lrp = "Lawless"}) do
+            if servername:find(name) then profile = {id = id, name = name} break end
         end
     end
+
+    local pick = profile and HANDLERS_BY_PROFILE[profile.id]
+    -- Unknown server: leave whatever is loaded alone, exactly as before. There
+    -- is no sensible default - running one server's 109 patterns against
+    -- another's chat is worse than running none.
+    if not pick then return end
+
+    messageHandlers = deepCopy(pick())
+    indexMessageHandlers()
+    print("Set message handlers for " .. profile.name)
 end
 
 function sampev.onServerMessage(color, text)
+    -- Shared roleplay facts (SPLIT_RP.md A3). Every Lua state sees this same
+    -- stream, so each mod split out of autobind derives mute/identity/org/mode
+    -- for itself instead of reaching for the entry's globals. This only
+    -- observes: it never returns and never suppresses, and it contains its own
+    -- errors so a bad profile pattern cannot break the chat pipeline.
+    rpM.feed(color, text)
+
     local bucket = handlersByColor[color]
     if not bucket then return end
 

@@ -1,23 +1,27 @@
 # Architecture
 
-The script was refactored (2026-07) from a single 11,072-line file into an
-entry script plus 16 modules under `lib/autobind/`. The entry is now ~3,460
-lines. This document records the design so future changes keep it working.
+The script was refactored from a single 11,072-line file into an entry script
+plus modules under `lib/autobind/`. The current entry version is `1.8.32b60`.
+This document records the design so future changes keep it working.
 
 **Startup, dependency validation, and the initialization barrier have
-their own document: [STARTUP.md](STARTUP.md)** — read it before touching
+their own document: [STARTUP.md](STARTUP.md)** - read it before touching
 the bootstrap, the `dependencies` table, downloads, or version pins.
+
+The versioned UI backend and persisted cdata compatibility rules are documented
+in [IMGUI.md](IMGUI.md). Read it before changing mimgui selection, FFI types,
+draw-list bridges, or carbJsonConfig behavior.
 
 ## The one fact everything relies on
 
 `require()` runs a module **in the same Lua state** as the entry script.
 Modules share `_G`, can call `wait()`, register sampev handlers, and create
-mimgui frames. A file in `lib/` is *code*, not a script — MoonLoader only
+mimgui frames. A file in `lib/` is *code*, not a script - MoonLoader only
 auto-loads `.lua` files sitting directly in `moonloader/`.
 
 ## Module map
 
-| Module | Lines¹ | Owns |
+| Module | Lines1 | Owns |
 |---|---|---|
 | `core.lua` | ~456 | shared context (`M.setup`), config load/save/reset, updater + download helpers |
 | `utils.lua` | ~400 | pure helpers: version compare/parse, `_str`, chat/log/debug, radio/time/weather names, timers, `toggleBind`, player queries |
@@ -30,29 +34,37 @@ auto-loads `.lua` files sitting directly in `moonloader/`.
 | `lockers.lua` | ~475 | locker kits, dialogs, locker menus, `createCheckbox`/`createMenu` |
 | `capture.lua` | ~184 | auto-capture, gang zone bounds, `handleCapture`, `updateFaction` |
 | `features.lua` | ~718 | `dialogIds`, autofind/sprunk/AFK/dialog loops, `functionsToRun` + `listenToFunctions`, vehicle-storage dialog, **sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText** |
-| `fastmap.lua` | ~1,190 | radar/checkpoint cdefs (see [RADAR_MEMORY.md](RADAR_MEMORY.md)), all map math and render passes |
+| `fastmap.lua` | ~1,785 | radar/checkpoint cdefs (see [RADAR_MEMORY.md](RADAR_MEMORY.md)), all map math and render passes, the `CRadar::DrawBlips` sprite/priority port, aircraft chrome |
 | `hud.lua` | ~254 | screen-text elements, fonts, draw/drag |
+| `camera.lua` | ~160 | sticky camera: `TheCamera` zoom pinning + the Change Camera key patch, per-tick enforcement, `shutdown()` byte restore (leaf module - only requires `memory`) |
 | `ui/style.lua` | ~263 | `imguiRGBA`, `pivotTypes`, theme (`apply_custom_style`), window chrome |
 | `ui/widgets.lua` | ~200 | `fa` icons, `getImGuiFontIcon`, font-menu widget |
 | `ui/menus.lua` | ~1,268 | every settings tab / menu renderer, `SKINS_ATLAS` |
 
-¹ approximate, including headers/mirrors.
+Shared `akacross/` libs (used by autobind *and* autologin):
+
+| Module | Lines1 | Owns |
+|---|---|---|
+| `akacross/cursor.lua` | ~690 | the only owner of the mouse cursor, ImGui input capture and the player lock: refcounted consumers, game-state guards, mimgui `HideCursor`/`LockPlayer` actuation, teardown release. See [API.md](API.md#akacrosscursor-requireakacrosscursor). |
+| `akacross/functions.lua` | - | shared helpers, and the whole **reconnect** lifecycle: the `reconnect` table (config / per-reason profiles / state) plus `reconnectToServer`, `cancelReconnect`, `reconnectSucceeded`, `reconnectStatus`, `configureReconnect`. One gamestate-driven worker thread, cancelled by generation counter rather than `terminate()`. The entry only maps `sampev.onConnection*` events to reason keys. See [API.md](API.md#akacrossfunctions---reconnect-globals) and [FEATURES.md](FEATURES.md). |
+
+1 approximate, including headers/mirrors.
 
 ## Load order (single require block)
 
 All requires live in one block near the top of the dependency callback in
 `autobind.lua`. Order matters in exactly three places:
 
-1. **`core` first** — everything else takes `core` in `init()`.
-2. **`utils` before the dependency loop** — the loop's version checks and
+1. **`core` first** - everything else takes `core` in `init()`.
+2. **`utils` before the dependency loop** - the loop's version checks and
    error paths call `compareVersions`/`removeScriptPath`.
-3. **`ui.widgets` before `ui.style`** — `pivotTypes` calls
+3. **`ui.widgets` before `ui.style`** - `pivotTypes` calls
    `getImGuiFontIcon` while being constructed.
 
 Everything else is order-free because modules are **self-sufficient at load
 time** (one nuance: `errors.lua` requires `lanes` *lazily* at first remote
 send, both so the plain-luajit smoke works without `lanes/core.dll` and so
-`akacross/downloads.lua` keeps the first — and only permitted —
+`akacross/downloads.lua` keeps the first - and only permitted -
 `lanes.configure()` call): they `require` the libs they need (`ffi`, `samp.events`,
 `akacross.colors`, `game.keys`, `mimgui`, `fAwesome5`) and own the data they
 construct eagerly (`clrRGBA` in chat, `dialogIds` in features, `imguiRGBA`/
@@ -63,7 +75,7 @@ injects into `_G`.
 
 **The load-order trap to avoid:** verbatim-moved *table constructors* can
 contain eager expressions (`clrRGBA[...]`, `gkeys.player.X`) that a
-reference audit won't flag — they're global reads that simply don't exist
+reference audit won't flag - they're global reads that simply don't exist
 yet at require time. If a new module needs entry state at construction,
 either move that state into the module or make the module build it lazily.
 State that must stay in the entry: anything reading config cdata at
@@ -76,23 +88,24 @@ construction (`factionData` reads `Faction.activeFactions`) or using
   historical call sites keep working; each module mirrors its public surface
   onto the returned `M` table. These are being de-globalized module by
   module. Done so far: **fastmap** (b24), **lockers** (b29), **chat** &
-  **hud** (b35) — all module-local; consumers use `fastmap.*` / `lockersM.*`
+  **hud** (b35) - all module-local; consumers use `fastmap.*` / `lockersM.*`
   / `chatM.*` / `hudM.*` (the lockers binding is `lockersM` because
-  `lockers` is the entry's runtime state table — shadowing hazard).
+  `lockers` is the entry's runtime state table - shadowing hazard).
 - **Injection**: entry-file locals a module needs (`Paths`, `Files`, `Urls`,
   script identity, `getBranchFile`, `setBranch`) flow through
   `core.setup(ctx)` once, then `module.init(core)`.
 - **De-localization**: when a moved scope-local still has readers in the
   entry (`clientCommands`, `minimapSize`), drop the `local` so it becomes a
-  global — zero call-site churn; note it in the module header.
+  global - zero call-site churn; note it in the module header.
 - **Single-slot callbacks**: `main`, `onWindowMessage`, `onD3DPresent`,
   `onScriptTerminate`, and each `sampev.*` event allow ONE handler per Lua
-  state. Owners: entry (`main`, window/D3D/terminate, `onShowDialog`, etc.),
-  chat (`onServerMessage`), features (`onSendCommand`,
+  state. Owners: entry (`main`, window/D3D/terminate, `onShowDialog`, the
+  `onConnection*` family + `onConnectionRequestAccepted` that drive reconnect,
+  etc.), chat (`onServerMessage`), features (`onSendCommand`,
   `onTogglePlayerSpectating`, `onCreate3DText`). Never define a second one.
   `imgui.OnFrame`/`OnInitialize` append to lists and are safe anywhere.
 - **Shadowing**: never bind a require to a local whose name matches an entry
-  global (`wanted` is the canonical example — `require('autobind.wanted')`
+  global (`wanted` is the canonical example - `require('autobind.wanted')`
   is deliberately unbound).
 - **Dependency manifest**: `lib/autobind/*` files are listed in the entry's
   `dependencies` table (`autobind.modules` entry) so fresh installs download
@@ -103,30 +116,30 @@ construction (`factionData` reads `Faction.activeFactions`) or using
   must parse) before it is trusted; invalid downloads are deleted, never
   installed. The bootstrap will not reload-loop against a broken repo.
 - **Version pins (b25/b26)**: the `version` fields on akacross libs in
-  `dependencies` — and the module pins on core.lua/fastmap.lua — are
+  `dependencies` - and the module pins on core.lua/fastmap.lua - are
   enforced at load: a stale file is redownloaded (staged + validated +
-  installed with a rename→copy fallback) and the script reloads once.
+  installed with a rename->copy fallback) and the script reloads once.
   `config/autobind/depsync.json` records the last attempted pin per file
   to prevent loops when the repo is behind. **When you change an akacross
-  lib or a pinned module, bump its `_VERSION` AND the pin in the entry —
+  lib or a pinned module, bump its `_VERSION` AND the pin in the entry -
   that pair is the depends contract that pushes the fix to existing
   installs.**
 - **Startup barrier (b28)**: the real main loop is `startup.runMain`,
   gated on `startup.ready`; missing dependencies download + validate and
-  initialization continues in place — no reload. Details: STARTUP.md.
+  initialization continues in place - no reload. Details: STARTUP.md.
 - **SAMP-free bootstrap (b32/b33)**: the dependency phase runs at game load
   with no SAMP *call*; the SAMP gate is only in `runMain`; download progress
   shows in a native `render*` window, not chat. **Do not add a
-  `samp*`/`isSamp*`-that-connects call in the download phase** — it would
+  `samp*`/`isSamp*`-that-connects call in the download phase** - it would
   re-couple downloading to SAMP.
 - **SAMP-API layer (b33)**: `RakLua`/`SF.lua` load at the top of the script,
   skipped when `isSampfuncsLoaded()` (SAMPFUNCS/CLEO provide the API). They
-  and `sampapi` are an **end-user base-install prerequisite** — NOT in the
+  and `sampapi` are an **end-user base-install prerequisite** - NOT in the
   `dependencies` table, not downloaded. Loading them only *defines* the SAMP
   API (no call), so the download phase stays SAMP-free. `moonloader.lua` and
   `sampfuncs.lua` stay in `dependencies` (always needed).
 - **Atomic updates (b25)**: `core.updateScript` upgrades the release as one
-  set — new entry + the release manifest's `files` list (update.json,
+  set - new entry + the release manifest's `files` list (update.json,
   lib-relative paths; falls back to the entry's own module+akacross set).
   Everything stages to `.new`, everything validates before anything
   installs, entry swap last = commit point. The script version is the
@@ -156,7 +169,7 @@ regressions that static audits cannot.
 
 ## Local third-party patches
 
-`lib/SFlua/player.lua:47` (`RefInput` → `RefInputBox`) and
-`lib/SFlua/input.lua:17` (`dialog.` → `input.`) fix upstream SF.lua typos
+`lib/SFlua/player.lua:47` (`RefInput` -> `RefInputBox`) and
+`lib/SFlua/input.lua:17` (`dialog.` -> `input.`) fix upstream SF.lua typos
 that crashed every slash-command `sampSendChat`. An SFlua update will clobber
-these — re-apply if slash commands start crashing again.
+these - re-apply if slash commands start crashing again.

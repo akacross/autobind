@@ -1,21 +1,20 @@
 --[[
-    autobind.commands — chat-command definitions and registrars split out of
+    autobind.commands - chat-command definitions and registrars split out of
     autobind.lua. Loaded with require() into the same Lua state.
 
     De-globalized: clientCommands and the registrars are module-local and
-    exported on M — the settings UI (ui/menus) binds M.clientCommands for
+    exported on M - the settings UI (ui/menus) binds M.clientCommands for
     its "/<cmd>" labels and the entry uses commandsM.* (registrars,
     onScriptTerminate unregister loop). autobindCommands stays
     module-private (only the registrar uses it). Entry-script locals used
     by the /version command are injected via M.init(core).
 ]]
 
-local M = { _VERSION = '0.3.0' }
+local M = { _VERSION = '0.4.3' }
 
-local wantedM = require('autobind.wanted') -- cached (entry loads it earlier); formatWantedString
 
 -- autobind.vest loads after this module in the entry sequence, so it can't
--- be top-required here; resolved on first use (a cache hit — command
+-- be top-required here; resolved on first use (a cache hit - command
 -- callbacks run long after all modules are loaded)
 local vestM
 local function vest()
@@ -23,8 +22,19 @@ local function vest()
     return vestM
 end
 
+
+
+-- autobind.keybinds loads EARLIER in the entry sequence, but resolve it the
+-- same way so this file never depends on that ordering (/manual prints the
+-- player's actual shift keys, so it needs getKeybindKeys).
+local keybindsM
+local function keybinds()
+    keybindsM = keybindsM or require('autobind.keybinds')
+    return keybindsM
+end
+
 -- autobind.features loads after this module in the entry sequence, so it
--- can't be top-required here; resolved on first use (a cache hit — every
+-- can't be top-required here; resolved on first use (a cache hit - every
 -- caller runs long after all modules are loaded)
 local featuresM
 local function features()
@@ -34,7 +44,7 @@ end
 
 -- injected from autobind.lua via M.init (values come from core.setup)
 local coreM -- the core module table itself (config save/load, fetch helpers)
-local scriptName, scriptVersion, shortName, getBranchFile, Urls
+local scriptName, scriptVersion, shortName, getBranchFile
 
 function M.init(core)
     coreM = core
@@ -42,7 +52,6 @@ function M.init(core)
     scriptVersion = core.scriptVersion
     shortName = core.shortName
     getBranchFile = core.getBranchFile
-    Urls = core.Urls -- same table the entry mutates on branch switch
 end
 
 local clientCommands = {
@@ -87,7 +96,7 @@ local clientCommands = {
         desc = "Repeativly finds a player every 20 seconds",
         id = 5,
         func = function(cmd, params)
-            if not Settings.autoFind[0] then
+            if not Automation.autoFind[0] then
                 sampSendChat("/find " .. params)
                 return
             end
@@ -101,7 +110,7 @@ local clientCommands = {
                 if autofind.enable[0] then
                     formattedAddChatMessage("You are no longer finding anyone.")
                     autofind.enable[0] = false
-                    copy(autofind.playerName, "", sizeof(autofind.playerName))
+                    setBuffer(autofind.playerName, "")
                     autofind.playerId[0] = -1
                 else
                     formattedAddChatMessage(string.format("USAGE: /%s [playerid/partofname]", cmd))
@@ -126,11 +135,11 @@ local clientCommands = {
             end
     
             autofind.playerId[0] = playerid
-            copy(autofind.playerName, name, sizeof(autofind.playerName))
+            setBuffer(autofind.playerName, name)
             if autofind.enable[0] then
                 local displayName = name and name:gsub("_", " ") or "N/A"
                 formattedAddChatMessage(string.format("Now finding: {%06x}%s (ID %d).", clr_REALGREEN, displayName, playerid))
-                copy(autofind.location, "", sizeof(autofind.location))
+                setBuffer(autofind.location, "")
                 return
             end
     
@@ -194,7 +203,7 @@ local clientCommands = {
         end
     },
     vestall = {
-        cmd = "vestall", 
+        cmd = "vestall",
         desc = "Allows you to offer vests to all players, bypasses any skin/color restrictions",
         id = 11,
         func = function(cmd)
@@ -235,117 +244,12 @@ local clientCommands = {
             sampSendChat("/usesprunk")
         end
     },
-    vstorage = {
-        cmd = "v",
-        alt = {"vstorage", "vst"},
-        desc = "Opens or spawns from vehicle storage via slot ID or partial vehicle name",
-        id = 13,
-        func = function(cmd, params)
-            if not VehicleStorage.enable[0] then
-                sampSendChat("/vst")
-                return
-            end
-
-            if not params or params == "" then
-                if VehicleStorage.menu[0] and (not VehicleStorage.chatInputText[0] and not VehicleStorage.chatInput[0]) then
-                    menu.VehicleStorage.window[0] = not menu.VehicleStorage.window[0]
-                else
-                    sampSendChat("/vst")
-                end
-                formattedAddChatMessage(string.format("USAGE: /%s [slot id/partial vehicle name]", cmd))
-                return
-            end
-
-            local playerName, playerId = updateCurrentPlayer(false)
-            if not playerName or not playerId then
-                formattedAddChatMessage("Current playing player not found!")
-                return
-            end
-    
-            VehicleStorage.Vehicles[playerName] = VehicleStorage.Vehicles[playerName] or {}
-            local vehsForPlayer = VehicleStorage.Vehicles[playerName]
-    
-            if #vehsForPlayer == 0 then
-                formattedAddChatMessage("Your vehicles are not yet populated! Spawning selected vehicle if valid...")
-                vehicles.spawning[0] = true
-
-                local possibleIndex = tonumber(params)
-                vehicles.currentIndex[0] = (possibleIndex and possibleIndex > 0) and (possibleIndex - 1) or -1
-                sampSendChat("/vst")
-                return
-            end
-
-            if params ~= "inf" then
-                local parsedIndex = tonumber(params)
-                if parsedIndex then
-                    if parsedIndex < 1 or parsedIndex > 20 then
-                        formattedAddChatMessage("Please pick a number between 1 and 20!")
-                        return
-                    end
-        
-                    local serverIndex = parsedIndex - 1
-        
-                    local foundNumeric = false
-                    for _, vehicleData in ipairs(vehsForPlayer) do
-                        if vehicleData.id == serverIndex then
-                            foundNumeric = true
-                            vehicles.spawning[0] = true
-                            vehicles.currentIndex[0] = serverIndex
-                            sampSendChat("/vst")
-                            break
-                        end
-                    end
-        
-                    if not foundNumeric then
-                        formattedAddChatMessage("No vehicle found at that slot or invalid slot used!")
-                    end
-                    return
-                end
-            end
-
-            local nameMatches = findVehiclesByName(vehsForPlayer, params)
-            local matchCount = #nameMatches
-    
-            if matchCount == 0 then
-                formattedAddChatMessage(("No vehicles found matching '%s'!"):format(params))
-                return
-            elseif matchCount == 1 then
-                local matchedVehicle = nameMatches[1]
-                vehicles.spawning[0] = true
-                vehicles.currentIndex[0] = matchedVehicle.id
-                sampSendChat("/vst")
-            else
-                formattedAddChatMessage(("Multiple matches for '%s' found:"):format(params))
-                for _, vData in ipairs(nameMatches) do
-                    local userSlot = (vData.id or 0) + 1
-                    formattedAddChatMessage(
-                        ("[Slot %d] Vehicle: %s, Status: %s, Location: %s"):format(
-                            userSlot,
-                            vData.vehicle,
-                            vData.status or "N/A",
-                            vData.location or "N/A"
-                        )
-                    )
-                end
-                formattedAddChatMessage(string.format("Use /%s [Slot ID] for the specific vehicle you want.", cmd))
-            end
-        end
-    },
-    resetvst = {
-        cmd = "resetvst", 
-        alt = {"rvst"},
-        desc = "Resets your vehicle storage, will populate vehicles again for the menu",
-        id = 14,
-        func = function(cmd)
-            resetVehicleStorage()
-        end
-    },
     autofarm = {
         cmd = "autofarm",
         desc = "Auto farm job, just type /farm while in harvest truck and drive!",
         id = 15,
         func = function(cmd)
-            Settings.autoFarm[0] = toggleBind("Auto Farm", Settings.autoFarm[0])
+            Automation.autoFarm[0] = toggleBind("Auto Farm", Automation.autoFarm[0])
         end
     },
     autopicklock = {
@@ -359,10 +263,10 @@ local clientCommands = {
                 formattedAddChatMessage(string.format("Fail: {%06x}Keeps trying to pick the lock on failure.", clr_GREY))
             elseif params:match("^success$") then
                 formattedAddChatMessage(string.format("Success: {%06x}Locks personal vehicle and picks the lock again. (Good for leveling up)", clr_GREY))
-                Settings.autoPicklockOnSuccess[0] = toggleBind("Auto Picklock On Success", Settings.autoPicklockOnSuccess[0])
+                Automation.autoPicklockOnSuccess[0] = toggleBind("Auto Picklock On Success", Automation.autoPicklockOnSuccess[0])
             elseif params:match("^fail$") then
                 formattedAddChatMessage(string.format("Fail: {%06x}Keeps trying to pick the lock on failure.", clr_GREY))
-                Settings.autoPicklockOnFail[0] = toggleBind("Auto Picklock On Fail", Settings.autoPicklockOnFail[0])
+                Automation.autoPicklockOnFail[0] = toggleBind("Auto Picklock On Fail", Automation.autoPicklockOnFail[0])
             else
                 formattedAddChatMessage(string.format("USAGE: /%s [success|fail]", cmd))
             end
@@ -378,10 +282,28 @@ local clientCommands = {
     },
     reconnect = {
         cmd = "recon",
-        desc = "Reconnects you to the server",
+        desc = "Reconnects you to the server (/recon stop to cancel)",
         id = 18,
-        func = function(cmd)
-            reconnectToServer()
+        func = function(cmd, params)
+            local arg = (params or ""):lower():trim()
+            if arg == "stop" or arg == "cancel" or arg == "off" then
+                if not cancelReconnect() then
+                    formattedAddChatMessage("No reconnect is pending.")
+                end
+                return
+            end
+
+            if arg == "status" then
+                local status = reconnectStatus()
+                if status.active then
+                    formattedAddChatMessage(("Reconnecting: %s (attempt %d, gamestate: %s)"):format(status.label, status.attempt, status.gamestate))
+                else
+                    formattedAddChatMessage(("Not reconnecting (gamestate: %s)"):format(status.gamestate))
+                end
+                return
+            end
+
+            reconnectToServer("manual")
         end
     },
     autoreconnect = {
@@ -425,17 +347,17 @@ local clientCommands = {
                 local modeName = "Civilian"
                 formattedAddChatMessage(string.format("You have changed your mode to {%06x}%s.", clr_GREY, modeName))
 
-                copy(Settings.mode, modeName)
+                setBuffer(Settings.mode, modeName)
             elseif params:match("^[Ff][Aa][Cc]$") then
                 local modeName = "Faction"
                 formattedAddChatMessage(string.format("You have changed your mode to {%06x}%s.", clr_ARES, modeName))
 
-                copy(Settings.mode, modeName)
+                setBuffer(Settings.mode, modeName)
             elseif params:match("^[Ff][Aa][Mm]$") then
                 local modeName = "Family"
                 formattedAddChatMessage(string.format("You have changed your mode to {%06x}%s.", clr_YELLOW, modeName))
 
-                copy(Settings.mode, modeName)
+                setBuffer(Settings.mode, modeName)
             else
                 formattedAddChatMessage(string.format("USAGE: /%s [civ|fac|fam]", cmd))
             end
@@ -551,39 +473,39 @@ local clientCommands = {
             if #params < 1 then
                 formattedAddChatMessage(string.format(
                     "Status: {%06x}%s{%06x}, Current Radio: {%06x}%s.", 
-                    Settings.noRadio[0] and clr_GREEN or clr_RED, 
-                    Settings.noRadio[0] and "On" or "Off",
+                    Radio.noRadio[0] and clr_GREEN or clr_RED, 
+                    Radio.noRadio[0] and "On" or "Off",
                     clr_WHITE,
                     clr_LIGHTBLUE, 
-                    Settings.noRadio[0] and getRadioStationName(currentRadio[0]) or "Radio Off"
+                    Radio.noRadio[0] and getRadioStationName(currentRadio[0]) or "Radio Off"
                 ))
                 formattedAddChatMessage(string.format("USAGE: /%s [channel|tgl|fav|list]", cmd))
                 return
             end
 
             if params:match("^tgl$") then
-                Settings.noRadio[0] = toggleBind("Radio", Settings.noRadio[0])
+                Radio.noRadio[0] = toggleBind("Radio", Radio.noRadio[0])
 
                 safeThread("thread:commands:1", function()
-                    if isCharInAnyCar(ped) and not Settings.noRadio[0] then
+                    if isCharInAnyCar(ped) and not Radio.noRadio[0] then
                         setRadioChannel(12)
                         wait(500)
                     end
     
-                    toggleRadio(Settings.noRadio[0])
+                    toggleRadio(Radio.noRadio[0])
 
-                    if Settings.noRadio[0] then
+                    if Radio.noRadio[0] then
                         wait(500)
-                        setRadioChannel(Settings.favoriteRadio[0])
-                        formattedAddChatMessage(string.format("Radio has been turned on, favorite channel set to {%06x}%s.", clr_LIGHTBLUE, getRadioStationName(Settings.favoriteRadio[0])))
+                        setRadioChannel(Radio.favoriteRadio[0])
+                        formattedAddChatMessage(string.format("Radio has been turned on, favorite channel set to {%06x}%s.", clr_LIGHTBLUE, getRadioStationName(Radio.favoriteRadio[0])))
                     end
                     return
                 end)
             elseif params:match("^fav%s*(%d*)") then
                 local newParams = params:match("^fav%s*(%d*)")
                 if #newParams < 1 then
-                    setRadioChannel(Settings.favoriteRadio[0])
-                    formattedAddChatMessage(string.format("Favorite radio channel has been set to {%06x}%s.", clr_LIGHTBLUE, getRadioStationName(Settings.favoriteRadio[0])))
+                    setRadioChannel(Radio.favoriteRadio[0])
+                    formattedAddChatMessage(string.format("Favorite radio channel has been set to {%06x}%s.", clr_LIGHTBLUE, getRadioStationName(Radio.favoriteRadio[0])))
                 else
                     local channel = tonumber(newParams)
                     if channel and channel >= 0 and channel <= 11 then
@@ -592,7 +514,7 @@ local clientCommands = {
                         -- Fix user tracks
                         if channel == 11 then channel = 24 end
 
-                        Settings.favoriteRadio[0] = channel
+                        Radio.favoriteRadio[0] = channel
 
                         setRadioChannel(channel)
                     else
@@ -613,8 +535,8 @@ local clientCommands = {
                 if channel and channel >= 0 and channel <= 11 then
                     formattedAddChatMessage(string.format("Radio channel has been set to {%06x}%s.", clr_LIGHTBLUE, getRadioStationName(channel)))
                     safeThread("thread:commands:2", function()
-                        if not Settings.noRadio[0] then
-                            Settings.noRadio[0] = true
+                        if not Radio.noRadio[0] then
+                            Radio.noRadio[0] = true
                             toggleRadio(true)
                             wait(500)
                         end
@@ -637,7 +559,7 @@ local clientCommands = {
         desc = "Calls secondary backup over department radio or portable radio",
         id = 25,
         func = function(cmd)
-            Settings.callSecondaryBackup[0] = toggleBind("Secondary Backup", Settings.callSecondaryBackup[0])
+            Faction.callSecondaryBackup[0] = toggleBind("Secondary Backup", Faction.callSecondaryBackup[0])
         end
     },
     playerradio = {
@@ -645,7 +567,7 @@ local clientCommands = {
         desc = "Allows player set radio stations to be played",
         id = 26,
         func = function(cmd)
-            Settings.AllowPlayerRadio[0] = toggleBind("Player Radio", Settings.AllowPlayerRadio[0])
+            Radio.AllowPlayerRadio[0] = toggleBind("Player Radio", Radio.AllowPlayerRadio[0])
         end
     },
     hzradio = {
@@ -654,7 +576,7 @@ local clientCommands = {
         desc = "Disable the horizon radio from being played",
         id = 26.5,
         func = function(cmd)
-            Settings.HZRadio[0] = toggleBind("Horizon Radio", Settings.HZRadio[0])
+            Radio.HZRadio[0] = toggleBind("Horizon Radio", Radio.HZRadio[0])
         end
     },
     loginmusic = {
@@ -663,48 +585,7 @@ local clientCommands = {
         desc = "Disables the horizon login music",
         id = 27,
         func = function(cmd)
-            Settings.LoginMusic[0] = toggleBind("Login Music", Settings.LoginMusic[0])
-        end
-    },
-    hidechargereporter = {
-        cmd = "hidechargereporter",
-        alt = {"hcr"},
-        desc = "Hides the first part of the charge reporter",
-        id = 28,
-        func = function(cmd)
-            Settings.Faction.hideChargeReporter[0] = toggleBind("Combined Charge Reporter", Settings.Faction.hideChargeReporter[0])
-        end
-    },
-    hidearrestreporter = {
-        cmd = "hidearrestreporter",
-        alt = {"har"},
-        desc = "Hides the first part of the arrest reporter",
-        id = 29,
-        func = function(cmd)
-            Settings.Faction.hideArrestReporter[0] = toggleBind("Combined Arrest Reporter", Settings.Faction.hideArrestReporter[0])
-        end
-    },
-    wanted = {
-        cmd = "wanted",
-        desc = "Displays the wanted list in the chat",
-        id = 30,
-        func = function(cmd)
-            if not Wanted.Enabled[0] or not wanted.lawyer[0] then
-                sampSendChat("/wanted")
-                return
-            end
-
-            sampAddChatMessage("__________WANTED LIST__________", clr_ORANGE)
-            if Wanted.List and #Wanted.List > 0 then
-                for _, entry in ipairs(Wanted.List) do
-                    local wantedString = wantedM.formatWantedString(entry, false, false)
-
-                    sampAddChatMessage(wantedString, clr_WHITE)
-                end
-            else
-                sampAddChatMessage("No current wanted suspects.", clr_WHITE)
-            end
-            sampAddChatMessage("________________________________", clr_ORANGE)
+            Radio.LoginMusic[0] = toggleBind("Login Music", Radio.LoginMusic[0])
         end
     },
     blankmessages = {
@@ -749,18 +630,18 @@ local clientCommands = {
             toggleSun(TimeAndWeather.enableSun[0])
         end
     },
-    fastmap = {
-        cmd = "fastmap",
-        desc = "Toggles the fast map",
-        id = 34,
-        func = function(cmd)
-            FastMap.Enable[0] = toggleBind("Fast Map", FastMap.Enable[0])
-        end
-    }
 }
 
 local function registerClientCommands()
     for _, command in pairs(clientCommands) do
+        -- A command belonging to a claim another script owns is not ours to
+        -- register. sampRegisterChatCommand does not arbitrate - and this
+        -- registrar UNREGISTERS first - so registering it anyway would steal
+        -- the command back from the mod that owns the feature behind it.
+        if command.claim and not coreM.owns(command.claim) then
+            goto nextCommand
+        end
+
         if sampIsChatCommandDefined(command.cmd) then
             sampUnregisterChatCommand(command.cmd)
         end
@@ -780,6 +661,8 @@ local function registerClientCommands()
         sampRegisterChatCommand(command.cmd, function(params)
             safeCall("cmd:/" .. command.cmd, command.func, command.cmd, params)
         end)
+
+        ::nextCommand::
     end
 end
 
@@ -791,7 +674,7 @@ local autobindCommands = {
         if #newParams < 1 then
             formattedAddChatMessage(string.format("%s | Type '/%s %s desc' to display the description of all commands.", cmd:upperFirst(), alias, cmd), clr_GREY)
             formattedAddChatMessage(string.format("/%s {%06x}cmds, detectmode, getskin, getanim, reload, debug, saveall, loadall", alias, clr_GREY))
-            formattedAddChatMessage(string.format("/%s {%06x}skins, names, bms, locker, charges, errors, changelog, perf", alias, clr_GREY))
+            formattedAddChatMessage(string.format("/%s {%06x}skins, names, bms, locker, errors, perf", alias, clr_GREY))
         elseif newParams:match("^desc$") then
             local commandDescriptions = {
                 {cmd = "", desc = "Opens the autobind main menu"},
@@ -805,13 +688,12 @@ local autobindCommands = {
                 {cmd = "names", desc = "Opens the names menu"},
                 {cmd = "bms", desc = "Opens the black market menu"},
                 {cmd = "locker", desc = "Opens the faction locker menu"},
-                {cmd = "charges", desc = "Opens the charges menu"},
                 {cmd = "detectmode", desc = "Delects the mode"},
                 {cmd = "saveall", desc = "Saves all configs"},
                 {cmd = "loadall", desc = "Loads all configs"},
                 {cmd = "errors", desc = "Shows error stats; 'toggle' switches remote reporting"},
-                {cmd = "changelog", desc = "Shows recent changes for your update branch"},
-                {cmd = "perf", desc = "Toggles the UI performance overlay (frame ms, allocations, per-window cost)"}
+                {cmd = "perf", desc = "Toggles the UI performance overlay (frame ms, allocations, per-window cost)"},
+                {cmd = "cursor", desc = "Shows cursor/input refcounts and which guard is suppressing the cursor"}
             }
             
             local dialogContent = ""
@@ -846,10 +728,8 @@ local autobindCommands = {
             local commandsList = {}
             local commandCount = 0
             for _, command in pairs(clientCommands) do
-                if command.cmd ~= "wanted" then
-                    table.insert(commandsList, string.format("/%s", command.cmd))
-                    commandCount = commandCount + 1
-                end
+                table.insert(commandsList, string.format("/%s", command.cmd))
+                commandCount = commandCount + 1
             end
             table.sort(commandsList)
 
@@ -880,9 +760,7 @@ local autobindCommands = {
         elseif newParams:match("^desc$") then
             local sortedCommands = {}
             for _, command in pairs(clientCommands) do
-                if command.cmd ~= "wanted" then
-                    table.insert(sortedCommands, command)
-                end
+                table.insert(sortedCommands, command)
             end
             table.sort(sortedCommands, function(a, b) return a.id < b.id end)
 
@@ -965,9 +843,6 @@ local autobindCommands = {
     ["names"] = function()
         menu.Names.window[0] = not menu.Names.window[0]
     end,
-    ["charges"] = function()
-        menu.Charges.window[0] = not menu.Charges.window[0]
-    end,
     ["skins"] = function()
         menu.Skins.window[0] = not menu.Skins.window[0]
     end,
@@ -1015,49 +890,18 @@ local autobindCommands = {
             ::continue::
         end
     end,
+    --[[
+        The colour editors moved into the settings window, so this opens that
+        rather than toggling the separate floating window it used to raise.
+
+        Page 7, not 6: Colors was split off Display in b55 when six pickers
+        under four scale rows stopped fitting the body. The id has to follow
+        the pickers, or the one command named after them lands on the tab they
+        are no longer on.
+    ]]
     ["editcolors"] = function()
-        colorEditor[0] = not colorEditor[0]
-    end,
-    ["changelog"] = function(newParams, cmd, alias)
-        formattedAddChatMessage("Fetching changelog...")
-        coreM.fetchJsonDataDirectlyFromURL(Urls.changelog, function(data)
-            -- expected shape: { entries = { { version, date, changes = {...} }, ... } }, newest first.
-            -- The file is branch-agnostic (main mirrors beta 1:1); the dialog
-            -- title reports the LOCAL branch, which is where it was fetched from.
-            if type(data) ~= "table" or type(data.entries) ~= "table" or #data.entries == 0 then
-                formattedAddChatMessage("Failed to fetch the changelog, please try again later.")
-                return
-            end
-
-            local text = ""
-            local truncated = false
-            for _, entry in ipairs(data.entries) do
-                local block = string.format("{%06x}%s%s\n", clr_YELLOW, entry.version or "?", entry.date and string.format(" {%06x}- %s", clr_GREY, entry.date) or "")
-                for _, change in ipairs(entry.changes or {}) do
-                    block = block .. string.format("{%06x}* {%06x}%s\n", clr_GREY, clr_WHITE, change)
-                end
-                block = block .. "\n"
-
-                -- SA-MP dialog text caps at ~4096 bytes; cut at entry boundaries
-                if #text + #block > 3600 then
-                    truncated = true
-                    break
-                end
-                text = text .. block
-            end
-            if truncated then
-                text = text .. string.format("{%06x}(older entries truncated - full history: %s)", clr_GREY, "CHANGELOG.md in the repository")
-            end
-
-            sampShowDialog(
-                features().dialogIds.abCommand.changelog,
-                string.format("{%06x}%s{%06x} - Changelog (%s branch)", clr_GREY, shortName:upper(), clr_WHITE, getBranchFile()),
-                text,
-                "Close",
-                "",
-                0
-            )
-        end)
+        menu.Settings.pageId = 7        -- topMenuButtons id 7 = Colors
+        menu.Settings.window[0] = true
     end,
     ["perf"] = function()
         perfStats.enabled = not perfStats.enabled
@@ -1069,6 +913,59 @@ local autobindCommands = {
         end
         formattedAddChatMessage(string.format("UI performance monitor %s.", perfStats.enabled and "enabled" or "disabled"))
     end,
+    -- Cursor/input ownership diagnostics (akacross.cursor). "the cursor didn't
+    -- come up" is otherwise invisible: this names the refcounts, which guard is
+    -- firing, and which window is blocked by it.
+    ["cursor"] = function()
+        local snap = cursorM.snapshot()
+        formattedAddChatMessage(string.format(
+            "Cursor: %s (refcount %d) | input: %s (%d) | lock: %s (%d) | focused: %s",
+            snap.effective.cursor and "on" or "off", snap.counts.cursor,
+            snap.effective.input and "on" or "off", snap.counts.input,
+            snap.effective.lock and "on" or "off", snap.counts.lock,
+            tostring(snap.focused)
+        ))
+        formattedAddChatMessage(string.format(
+            "Pointer drawn by: %s | imgui input forwarding: %s",
+            snap.drawnBy, snap.inputHeld and "on" or "off"
+        ), clr_GREY)
+
+        local firing = {}
+        for name, fired in pairs(snap.guards) do
+            if fired then table.insert(firing, name) end
+        end
+        table.sort(firing)
+        formattedAddChatMessage(#firing > 0
+            and ("Guards firing: " .. table.concat(firing, ", "))
+            or "Guards firing: none", #firing > 0 and clr_YELLOW or clr_GREY)
+
+        local shown = 0
+        if snap.consumers then
+            for _, row in ipairs(snap.consumers) do
+                if row.requested then
+                    shown = shown + 1
+                    local blocked = ""
+                    if row.blockedBy and row.blockedInput then
+                        blocked = (" BLOCKED by %s"):format(row.blockedBy)
+                    elseif row.blockedBy then
+                        -- cursor-only guard: something else owns a pointer, but the
+                        -- window is still clickable
+                        blocked = (" cursor off (%s), input still live"):format(row.blockedBy)
+                    elseif row.blockedInput then
+                        blocked = (" input off (%s)"):format(row.blockedInput)
+                    end
+                    formattedAddChatMessage(string.format(
+                        "  %s: cursor=%s input=%s lock=%s%s",
+                        row.name, tostring(row.cursor), tostring(row.input), tostring(row.lock),
+                        blocked
+                    ), row.blockedBy and clr_REALRED or clr_GREY)
+                end
+            end
+        end
+        if shown == 0 then
+            formattedAddChatMessage("  no window is currently requesting a cursor.", clr_GREY)
+        end
+    end,
     ["errors"] = function(newParams, cmd, alias)
         local errors = require('autobind.errors')
         if newParams:match("^toggle$") then
@@ -1078,7 +975,7 @@ local autobindCommands = {
         elseif newParams:match("^test$") then
             local ok, reason = errors.sendTest()
             formattedAddChatMessage(ok
-                and "Test event queued — check '/" .. alias .. " " .. cmd .. "' in a few seconds for the delivery result."
+                and "Test event queued - check '/" .. alias .. " " .. cmd .. "' in a few seconds for the delivery result."
                 or "Cannot send test: " .. reason)
         elseif #newParams < 1 then
             local stats = errors.getStats()
@@ -1086,8 +983,16 @@ local autobindCommands = {
                 "Errors this session: %d unique (%d total) | queued: %d, sent: %d | reporting: %s%s",
                 stats.unique, stats.total, stats.queued, stats.sent,
                 stats.enabled and "enabled" or "disabled",
-                stats.remote and "" or " (no DSN configured)"
+                -- `remote` false with reporting enabled has two causes now;
+                -- naming the right one keeps this from reading as broken
+                stats.remote and "" or (stats.heldBack and " (held back)" or " (no DSN configured)")
             ), clr_GREY)
+            if stats.integrity == "modified" then
+                formattedAddChatMessage(string.format(
+                    "{%06x}%d file(s) of this build were edited locally. Remote reports are %s: a traceback from edited code does not describe the release. Reinstall from the update window puts the published copies back.",
+                    clr_YELLOW, stats.modifiedCount,
+                    stats.heldBack and "held back" or "tagged"), clr_GREY)
+            end
             if stats.lastResult then
                 local r = stats.lastResult
                 formattedAddChatMessage(string.format("Last delivery (%s): %s", r.when,

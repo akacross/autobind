@@ -10,40 +10,43 @@ log instead of crashing the script. In-game equivalents: `/ab cmds` (list),
 
 | Command | Aliases | Description |
 |---|---|---|
-| `/vestnear` | — | Sends a vest offer to the nearest player |
-| `/repairnear` | — | Sends a repair request to the nearest player in a vehicle |
-| `/bikebind` | — | Automatic pedalling for bicycles; motorcycles go faster |
+| `/vestnear` | - | Sends a vest offer to the nearest player |
+| `/repairnear` | - | Sends a repair request to the nearest player in a vehicle |
+| `/bikebind` | - | Automatic pedalling for bicycles; motorcycles go faster |
 | `/autofind [id/name]` | `/af` | Repeatedly finds a player every 20 seconds; run again to stop |
 | `/autocap` | `/tcap`, `/ac` | Automatically types `/capturf` every 1.5 seconds |
-| `/capcheck` | — | Automatically types `/capturf` at signcheck time (mode-aware) |
+| `/capcheck` | - | Automatically types `/capturf` at signcheck time (mode-aware) |
 | `/autoguard` | `/autog`, `/ag` | Toggles auto guarding (auto vest offers) |
 | `/autovest` | `/avest`, `/av` | Automatically accepts vest offers |
-| `/ddmode` | — | Toggles Diamond Donator vesting (changes the vest cooldown) |
-| `/vestall` | — | Offer vests to everyone, bypassing skin/color restrictions |
-| `/sprunkspam` | — | Opens a sprunk can and heals to full health |
+| `/ddmode` | - | Toggles Diamond Donator vesting (changes the vest cooldown) |
+| `/vestall` | - | Offer vests to everyone, bypassing skin/color restrictions |
+| `/sprunkspam` | - | Opens a sprunk can and heals to full health |
 | `/v [slot/name]` | `/vstorage`, `/vst` | Opens vehicle storage or spawns by slot ID / partial vehicle name |
 | `/resetvst` | `/rvst` | Resets vehicle storage (repopulates the menu) |
-| `/autofarm` | — | Auto farm job: type `/farm` in a harvest truck and drive |
-| `/autopicklock [success\|fail]` | — | Auto picklock on success (re-lock loop, good for levelling) or on failure (retry) |
-| `/autobadge` | — | Automatically types `/badge` on spawn (faction mode) |
-| `/recon` | — | Reconnects to the server |
-| `/autorecon` | — | Auto reconnect on rejection, closure, ban, or disconnect |
-| `/name [new_name]` | — | Changes your name (must contain `_`) and reconnects |
+| `/autofarm` | - | Auto farm job: type `/farm` in a harvest truck and drive |
+| `/autopicklock [success\|fail]` | - | Auto picklock on success (re-lock loop, good for levelling) or on failure (retry) |
+| `/autobadge` | - | Automatically types `/badge` on spawn (faction mode) |
+| `/recon [stop\|status]` | - | Reconnects to the server; `stop` cancels a pending reconnect, `status` shows it |
+| `/autorecon` | - | Auto reconnect on rejection, closure, ban, or disconnect (per-reason delays and backoff) |
+| `/name [new_name]` | - | Changes your name (must contain `_`) and reconnects |
+| `/camlock` | - | Holds the current camera view and blocks the Change Camera key |
+| `/cam [0-5]` | - | Vehicle camera view: `0` bumper, `1` near, `2` mid, `3` far, `5` cinematic |
+| `/camped [1-3]` | - | On-foot camera view: `1` near, `2` mid, `3` far |
 | `/changemode [civ\|fac\|fam]` | `/cm`, `/switchmode` | Switch between Civilian / Faction / Family modes |
 | `/changeweather [id\|tgl\|list]` | `/cw` | Local weather override: set ID, toggle, or pick from a list dialog |
 | `/changetime [h(:m)\|tgl]` | `/ct` | Local time override: set time or toggle |
-| `/radio [ch\|tgl\|fav\|list]` | — | Vehicle radio control: channel, toggle, favourite, station list |
+| `/radio [ch\|tgl\|fav\|list]` | - | Vehicle radio control: channel, toggle, favourite, station list |
 | `/secondarybackup` | `/sb` | Calls secondary backup over department/portable radio |
-| `/playerradio` | — | Allow player-set radio stations |
+| `/playerradio` | - | Allow player-set radio stations |
 | `/hzradio` | `/hzr` | Disable the Horizon radio station |
 | `/loginmusic` | `/lm` | Disable the Horizon login music |
 | `/hidechargereporter` | `/hcr` | Combine/hide the first line of charge reports |
 | `/hidearrestreporter` | `/har` | Combine/hide the first line of arrest reports |
-| `/wanted` | — | Prints the locally tracked wanted list into chat |
-| `/blankmessages` | — | Removes the blank chat messages after login |
-| `/atm` | — | Opens the ATM menu (must be near an ATM object) |
-| `/sun` | — | Toggles the sun rendering |
-| `/fastmap` | — | Toggles the FastMap feature |
+| `/wanted` | - | Prints the locally tracked wanted list into chat |
+| `/blankmessages` | - | Removes the blank chat messages after login |
+| `/atm` | - | Opens the ATM menu (must be near an ATM object) |
+| `/sun` | - | Toggles the sun rendering |
+| `/fastmap` | - | Toggles the FastMap feature |
 
 ## `/ab` subcommands
 
@@ -92,8 +95,8 @@ three keys with per-key Tap/Hold behaviour. Defaults in parentheses.
 | First Aid | F1 | Types `/faid` |
 | Reconnect | SHIFT+0 | Reconnects to the server |
 | Fast Map | M | Opens the fast map (hold-to-view) |
-| BlackMarket kit 1–3 | ALT+1/2/3 | Buys the configured Black Market kit |
-| FactionLocker kit 1–3 | ALT+X/C/V | Equips the configured Faction Locker kit |
+| BlackMarket kit 1-3 | ALT+1/2/3 | Buys the configured Black Market kit |
+| FactionLocker kit 1-3 | ALT+X/C/V | Equips the configured Faction Locker kit |
 
 Locker kit binds are registered dynamically up to each locker's configured
 `maxKits`; kits 4+ are configurable in the locker menus.

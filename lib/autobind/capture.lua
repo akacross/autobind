@@ -1,17 +1,18 @@
 --[[
-    autobind.capture — turf/point capture helpers split out of autobind.lua.
+    autobind.capture - turf/point capture helpers split out of autobind.lua.
     Loaded with require() into the same Lua state as the main script.
 
     De-globalized: all functions are module-local and exported on M
     (features' functionsToRun captures captureM.createAutoCapture/
-    createGangZoneBounds, chat calls captureM.handleCapture, the entry and
-    fastmap call captureM.refreshGangZonePool). This module owns the
-    gangzone pool cache; refreshGangZonePool returns it for the readers.
+    createGangZoneBounds, chat calls captureM.handleCapture, the entry calls
+    captureM.refreshGangZonePool). akacross.gangzones owns the pool cache;
+    fastmap.capture is a compatibility adapter over that same implementation.
     Shared config state (autoCapture, Faction/Family, timers) still lives
     in autobind.lua.
 ]]
 
-local M = { _VERSION = '0.2.0' }
+local M = { _VERSION = '0.3.0' }
+local gangzonesM = require('akacross.gangzones')
 
 local function createAutoCapture()
     if not autoCapture[0] or checkTimer(timers.Muted) then
@@ -33,21 +34,12 @@ end
 -- every read; drop the cache whenever we are not fully connected.
 -- Module-owned cache; returns (gangZoneData, gangZonePoolPtr) so readers
 -- (fastmap's overlay, the entry's startup log) never touch the raw state.
-local gangZonePoolPtr, gangZoneData
+local gangZoneData
 
 local function refreshGangZonePool()
-    if sampGetGamestate() ~= 3 then
-        gangZonePoolPtr, gangZoneData = nil, nil
-        return nil, nil
-    end
-    local p = sampGetGangzonePoolPtr()
-    if not p or p == 0 then
-        gangZonePoolPtr, gangZoneData = nil, nil
-    elseif p ~= gangZonePoolPtr then
-        gangZonePoolPtr = p
-        gangZoneData = ffi.cast('struct stGangzonePool*', p)
-    end
-    return gangZoneData, gangZonePoolPtr
+    local ptr
+    gangZoneData, ptr = gangzonesM.refresh()
+    return gangZoneData, ptr
 end
 
 local function createGangZoneBounds()
@@ -184,8 +176,7 @@ local function updateFaction(name, clear)
 end
 
 -- Wiring points: features (createAutoCapture/createGangZoneBounds), chat
--- (handleCapture), fastmap + entry (refreshGangZonePool), entry
--- (updateFaction).
+-- (handleCapture), entry (refreshGangZonePool, updateFaction).
 M.createAutoCapture = createAutoCapture
 M.createGangZoneBounds = createGangZoneBounds
 M.refreshGangZonePool = refreshGangZonePool
