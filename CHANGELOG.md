@@ -4,7 +4,17 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
-## [1.8.32b60] - 2026-09-22 - current workspace
+## [1.8.32b60] - 2026-09-23 - cross-mod window order, shared runtime catch-up
+
+### Added
+- **`/overlaylayer`** orders autobind's on-screen text against other mods'
+  (hud's in particular). Both are now drawn by one shared overlay owner, so
+  which one is on top no longer depends on script load order. Defaults are
+  `hud:main = 100` and `autobind:elements = 200`, and overrides persist in
+  `config/akacross/overlay_layers.json`.
+- The font picker lists only fonts that are actually installed, read from the
+  font files themselves. Typing a name that was not installed could hand the
+  renderer a face with no letters in it, which crashed the client.
 
 ### Changed
 
@@ -26,6 +36,34 @@ project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
   to the front immediately; previously the first menu stayed on top until an
   empty spot was clicked. Newly opened menus also come forward over other
   mods' menus.
+- Settings saved under either mimgui build (1.72 or 1.92.8) load under the
+  other; they no longer fall back to defaults after a switch.
+- Notifications share the settings window's frame: toasts draw under the
+  windows and confirmation modals over them, with no separate notification
+  frame competing for the cursor.
+- Gangzone data, hotkeys and chat helpers come from the shared runtime, and
+  gangzone access refreshes safely across reconnects.
+
+### Fixed
+- A player, vehicle or place name containing `%s` (e.g. a player called
+  `100%s`) no longer garbles or breaks tooltips. Names were passed to ImGui as
+  a format string instead of as text.
+- Text written into fixed-size fields (mode, faction type, element settings)
+  no longer reads past the end of the source string, or leaves the tail of a
+  longer earlier value behind a shorter one.
+- The update window can no longer be grabbed through the Settings window: a
+  drag only starts once ImGui has worked out which window and widget is
+  actually under the cursor, and only one window owns a drag at a time.
+- Newly opened windows take focus, and Escape closes the window that has it.
+
+### Performance
+- The update window no longer re-hashes the 22 MB skin atlas every session
+  while showing its file list; the hashes it computes are saved.
+- Update and reinstall previews are cached until the window reopens, a new
+  release arrives, or Check again is pressed, and the recurring two-second
+  dependency scan is gone from the render path.
+- `branch.txt` is read once and cached instead of three to four times per
+  frame while the update window is open.
 
 ## [1.8.32b59] - 2026-09-18 - the changelog is a page of the update window
 

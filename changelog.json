@@ -2,14 +2,22 @@
     "entries": [
         {
             "version": "1.8.32b60",
-            "date": "09/22/26",
+            "date": "09/23/26",
             "changes": [
                 "FastMap and MiniMap visibility are independent; the MiniMap remains visible above the fullscreen map and can be dragged only while the FastMap settings window is open.",
                 "Shared overlay drawing and window ownership now keep cross-mod render order and input behavior consistent.",
                 "The mimgui compatibility layer and carbJsonConfig fork are documented, including the reason persisted vector settings remain readable across the 1.72 and 1.92.8 bindings.",
                 "Menu defaults no longer allow accidental scrolling, and the ATM panel has enough width for its action buttons without clipping.",
                 "With menus from two different mods open, clicking either one brings it to the front immediately instead of only after clicking an empty spot; newly opened menus also come forward.",
-                "Release documentation records manifest generation, SHA-256 integrity checks, staged updates, and the separate autobind release snapshot."
+                "Release documentation records manifest generation, SHA-256 integrity checks, staged updates, and the separate autobind release snapshot.",
+                "/overlaylayer orders autobind's on-screen text against other mods' (hud's in particular); both are drawn by one shared overlay owner, so load order no longer decides which is on top.",
+                "The font picker lists only installed fonts. A name that was not installed could crash the client.",
+                "Settings saved under either mimgui build (1.72 or 1.92.8) load under the other instead of falling back to defaults.",
+                "Notifications share the settings window's frame: toasts under the windows, confirmation modals over them.",
+                "Fixed tooltips breaking on player, vehicle or place names containing %s.",
+                "Fixed text fields reading past their source or keeping the tail of an older, longer value.",
+                "Fixed the update window being grabbable through the Settings window; only one window owns a drag at a time.",
+                "The update window no longer re-hashes the 22 MB skin atlas every session, caches its previews, and no longer reads branch.txt several times per frame."
             ]
         },
         {
