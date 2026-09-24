@@ -66,7 +66,7 @@
     a newer hud.lua has to work under an older autobind.lua.
 ]]
 
-local M = { _VERSION = '0.4.0' }
+local M = { _VERSION = '0.4.2' }
 
 local render = require('akacross.render')
 local overlayClient = require('akacross.overlay_client')
@@ -169,7 +169,7 @@ local function report(slot, err, now)
     slot.errStamp = now
     local log = injected.log or debugMessage
     if type(log) == 'function' then
-        pcall(log, ('hud: element %s failed: %s'):format(slot.key, tostring(err)), true, true)
+        pcall(log, ('element %s failed: %s'):format(slot.key, tostring(err)), true, true)
     end
 end
 
@@ -468,6 +468,12 @@ local function refresh(slot, now, preview)
         slot.text = text
         slot.width = render.measure(slot.font, render.plain(text))
     end
+    -- syncFont reads the height when the font is made, which at startup is
+    -- init - a context where some builds answer 0 (see render.height). A zero
+    -- height is a drag box nobody can hit, so keep asking from here, on the
+    -- present path, until the real one arrives. It reads a font; it never
+    -- creates one, and REFRESH already rate limits it.
+    if slot.height <= 0 then slot.height = render.height(slot.font) end
     slot.visible = true
 end
 

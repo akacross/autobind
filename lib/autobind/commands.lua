@@ -10,7 +10,9 @@
     by the /version command are injected via M.init(core).
 ]]
 
-local M = { _VERSION = '0.4.3' }
+local M = { _VERSION = '0.4.4' }
+
+local logM = require('akacross.log')
 
 
 -- autobind.vest loads after this module in the entry sequence, so it can't
@@ -673,7 +675,7 @@ local autobindCommands = {
     ["help"] = function(newParams, cmd, alias)
         if #newParams < 1 then
             formattedAddChatMessage(string.format("%s | Type '/%s %s desc' to display the description of all commands.", cmd:upperFirst(), alias, cmd), clr_GREY)
-            formattedAddChatMessage(string.format("/%s {%06x}cmds, detectmode, getskin, getanim, reload, debug, saveall, loadall", alias, clr_GREY))
+            formattedAddChatMessage(string.format("/%s {%06x}cmds, detectmode, getskin, getanim, reload, log, debug, saveall, loadall", alias, clr_GREY))
             formattedAddChatMessage(string.format("/%s {%06x}skins, names, bms, locker, errors, perf", alias, clr_GREY))
         elseif newParams:match("^desc$") then
             local commandDescriptions = {
@@ -683,7 +685,8 @@ local autobindCommands = {
                 {cmd = "getskin", desc = "Gets the skin ID of a player"},
                 {cmd = "getanim", desc = "Gets the anim ID of a player"},
                 {cmd = "reload", desc = "Reloads the script"},  
-                {cmd = "debug", desc = "Displays debug messages"},
+                {cmd = "log", desc = "What shows in chat: '/ab log <off|error|warn|info|debug|trace>', or '/ab log <area>' to toggle one part (e.g. '/ab log capture'). Also in Settings > Logging"},
+                {cmd = "debug", desc = "Shortcut: debug messages to chat and console on, or back to the defaults"},
                 {cmd = "skins", desc = "Opens the skins menu"},
                 {cmd = "names", desc = "Opens the names menu"},
                 {cmd = "bms", desc = "Opens the black market menu"},
@@ -866,9 +869,24 @@ local autobindCommands = {
             return
         end)
     end,
-    ["debug"] = function()
-        Settings.enableDebugMessages[0] = not Settings.enableDebugMessages[0]
-        formattedAddChatMessage(string.format("Debug messages are now %s.", Settings.enableDebugMessages[0] and "enabled" or "disabled"))
+    -- What is printed, and where. akacross.log owns the parsing, so the
+    -- grammar is the same in every mod that mounts it.
+    ["log"] = function(newParams, cmd, alias)
+        local logger = logM.get()
+        for _, line in ipairs(logger.command(newParams, ("/%s %s"):format(alias, cmd))) do
+            formattedAddChatMessage(line)
+        end
+    end,
+    -- The old on/off switch, kept as a shortcut onto the levels.
+    ["debug"] = function(newParams, cmd, alias)
+        local logger = logM.get()
+        if logger.level >= logM.DEBUG then
+            logger.off()
+            formattedAddChatMessage(("Debug messages off. '/%s log' or the Logging settings for more."):format(alias))
+        else
+            logger.set('debug')
+            formattedAddChatMessage(("Debug messages on. '/%s debug' again to turn them off."):format(alias))
+        end
     end,
     ["detectmode"] = function()
         formattedAddChatMessage("Detecting mode...")

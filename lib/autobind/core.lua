@@ -14,7 +14,11 @@
     so consumers must not hold a stale binding).
 ]]
 
-local M = { _VERSION = '0.4.4' }
+local M = { _VERSION = '0.4.5' }
+
+local logM = require('akacross.log')
+local logConfig = logM.scope('config')
+local logAssets = logM.scope('assets')
 
 -- entry-script context, injected once via M.setup
 local Paths, Files, Urls
@@ -206,9 +210,9 @@ local function ensureSet()
 
     configSet = configM.open('autobind', {
         dir = Paths.settings,
-        log = function(msg)
-            if debugMessage then debugMessage(msg, true, true) else print(msg) end
-        end
+        -- akacross.config only reports failures: a file it could not load,
+        -- save or reset
+        log = function(msg) logConfig.warn(msg) end
     })
 
     configSet:register('settings', Settings)
@@ -270,47 +274,65 @@ local function clearConfigs() end
               run this, both the deprecated declarations and this migration can
               go.
 
+    v1 -> v2  The debug on/off flag (enableDebugMessages) became a log
+              level. An install that had it on gets debug, which is what it
+              was seeing; one that had it off stays off.
+
     Runs AFTER load, so cjc has already captured the pristine defaults for
     reset() - a factory reset should return the defaults, not the values
     inherited from the old schema.
 ]]
-local CONFIG_VERSION = 1
+local CONFIG_VERSION = 2
 
 local function migrateConfigs()
     if not Settings.configVersion then return false end
-    if Settings.configVersion[0] >= CONFIG_VERSION then return false end
-
-    local moved = {
-        {Radio,      {'noRadio', 'favoriteRadio', 'AllowPlayerRadio', 'HZRadio', 'LoginMusic'}},
-        {Automation, {'autoFind', 'autoFarm', 'autoPicklockOnFail', 'autoPicklockOnSuccess', 'autoRepair'}},
-        {AutoVest,   {'mustTargetToFrisk', 'mustAimToFrisk', 'friskOnlyInjured'}},
-        {Faction,    {'callSecondaryBackup'}},
-    }
+    local from = Settings.configVersion[0]
+    if from >= CONFIG_VERSION then return false end
 
     local copied = 0
-    for _, entry in ipairs(moved) do
-        local dest, keys = entry[1], entry[2]
-        for _, key in ipairs(keys) do
-            if dest and dest[key] ~= nil and Settings[key] ~= nil then
-                local okCopy = pcall(function() dest[key][0] = Settings[key][0] end)
-                if okCopy then copied = copied + 1 end
+    if from < 1 then
+        local moved = {
+            {Radio,      {'noRadio', 'favoriteRadio', 'AllowPlayerRadio', 'HZRadio', 'LoginMusic'}},
+            {Automation, {'autoFind', 'autoFarm', 'autoPicklockOnFail', 'autoPicklockOnSuccess', 'autoRepair'}},
+            {AutoVest,   {'mustTargetToFrisk', 'mustAimToFrisk', 'friskOnlyInjured'}},
+            {Faction,    {'callSecondaryBackup'}},
+        }
+        for _, entry in ipairs(moved) do
+            local dest, keys = entry[1], entry[2]
+            for _, key in ipairs(keys) do
+                if dest and dest[key] ~= nil and Settings[key] ~= nil then
+                    local okCopy = pcall(function() dest[key][0] = Settings[key][0] end)
+                    if okCopy then copied = copied + 1 end
+                end
             end
         end
+    end
+
+    if from < 2 and Settings.logLevel and Settings.enableDebugMessages
+        and Settings.enableDebugMessages[0] then
+        Settings.logLevel[0] = 4      -- debug
+        copied = copied + 1
     end
 
     Settings.configVersion[0] = CONFIG_VERSION
     ensureSet():save()
 
-    if debugMessage then
-        debugMessage(("config: migrated %d settings to their feature configs (schema v%d)")
-            :format(copied, CONFIG_VERSION), true, true)
-    end
+    logConfig.info("migrated %d setting(s) to schema v%d", copied, CONFIG_VERSION)
     return true
+end
+
+--- Set by the entry: runs after every load and reset, so what depends on a
+--- config value (the log levels) follows /loadall and a factory reset.
+M.onConfigsLoaded = nil
+
+local function loaded()
+    if M.onConfigsLoaded then M.onConfigsLoaded() end
 end
 
 local function loadAllConfigs()
     ensureSet():load()
     migrateConfigs()
+    loaded()
 end
 
 local function saveAllConfigs()
@@ -319,6 +341,7 @@ end
 
 local function resetAllConfigs()
     ensureSet():reset()
+    loaded()
 end
 
 -- The registry itself, for callers that need one config rather than all of them
@@ -372,15 +395,9 @@ local function downloadFilesFromURL(urls, progress, callback)
     end
 
     local function onProgress(progressData, file)
-
-        if progressData then
-            print(string.format("ID: %s [File] Downloading '%s': %.2f%% - Total: %.2f - Downloaded: %.2f - Overall: %.2f", progressData.identifier, file.url, progressData.fileProgress, progressData.total, progressData.downloaded, progressData.overallProgress))
+        if progressData and file then
+            logAssets.trace("%s: %.0f%%", file.url, progressData.fileProgress or 0)
         end
-
-        if file then
-            print(file.url, file.index, file.path, file.replace)
-        end
-
     end
 
     downloads:queueDownloads(urls, onComplete, progress and onProgress or nil)
@@ -447,10 +464,20 @@ local function syncAssets(only, cb)
         workDir = workingDir,
         resourceDir = Paths.resource,
         only = only,
-        log = function(msg) debugMessage("assets: " .. tostring(msg), true, true) end,
+        -- one callback carries both progress and trouble; only the trouble
+        -- is worth a warning
+        log = function(msg)
+            msg = tostring(msg)
+            if msg:find('discard') or msg:find('invalid') or msg:find('fail') or msg:find('could not') then
+                logAssets.warn(msg)
+            else
+                logAssets.debug(msg)
+            end
+        end,
     }, function(ok, message, count)
         if not ok then
             logToFile(("asset sync failed: %s"):format(tostring(message)), "error")
+            logAssets.warn("sync failed: %s", tostring(message))
         elseif (count or 0) > 0 then
             formattedAddChatMessage(("Updated %d game asset(s)."):format(count))
         end
@@ -548,7 +575,7 @@ local function downloadImageFiles()
         local function finish()
             local ok, failed = checkImageFiles()
             if not ok then
-                print("Failed to download " .. failed .. " file")
+                logAssets.warn("%s could not be downloaded", tostring(failed))
             end
         end
 

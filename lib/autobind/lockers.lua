@@ -12,7 +12,10 @@
     Note: updateLockersPrices currently has no callers (dead, preserved).
 ]]
 
-local M = { _VERSION = '0.4.0' }
+local M = { _VERSION = '0.4.1' }
+
+local logM = require('akacross.log')
+local logLockers = logM.scope('lockers')
 
 local scaleM = require('autobind.ui.scale') -- leaf module: safe to top-require regardless of entry load order
 
@@ -149,7 +152,7 @@ end
 
 local function handleLocker(kitNumber, name, label)
     if not Lockers[name] then
-        debugMessage("Invalid locker name.", true, true)
+        logLockers.warn("no locker named %s", tostring(name))
         return false
     end
 

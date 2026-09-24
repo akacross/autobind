@@ -22,7 +22,11 @@ local captureM = require('autobind.capture') -- cached (entry loads it earlier);
 local vestM = require('autobind.vest') -- cached (entry loads it earlier); vest send/accept loop bodies
 local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); createKeybinds loop body
 
-local M = { _VERSION = '0.2.5' }
+local M = { _VERSION = '0.2.6' }
+
+local logM = require('akacross.log')
+local logFeatures = logM.scope('features')
+local logCommands = logM.scope('commands')
 
 local dialogIds = {
     abCommand = {
@@ -532,7 +536,7 @@ local function listenToFunctions()
 
             if not item.didFirstRun then
                 item.didFirstRun = true
-                debugMessage("'" .. item.name .. "' function started.", true, true)
+                logFeatures.trace("%s started", item.name)
             end
             item.lastRun = currentTime
         end
@@ -570,24 +574,23 @@ end
 end]]
 
 function sampev.onSendCommand(command)
-    debugMessage("onSendCommand: " .. command, false, true)
+    logCommands.trace("sent %s", command)
     if checkTimer(timers.Muted) then
-        debugMessage(string.format("Muted, skipping command: %s", command), true, true)
+        logCommands.debug("muted, not sending %s", command)
         return false
     end
 
     if isLoadingObjects[0] then
-        debugMessage(string.format("Objects are loading, skipping command: %s", command), true, true)
+        logCommands.debug("objects are loading, not sending %s", command)
         if command == "/stats" then
             safeThread("thread:features:5", function()
                 wait(50)
                 if statsCmdSent[0] then
                     statsCmdSent[0] = false
-                    debugMessage("statsCmdSent false", true, true)
                     wait(2000)
                     sampSendChat("/stats")
                     statsCmdSent[0] = true
-                    debugMessage("statsCmdSent sent", true, true)
+                    logCommands.debug("/stats sent again after objects loaded")
                 end
                 return
             end)
@@ -601,7 +604,7 @@ function sampev.onSendCommand(command)
     end
 
     if isPlayerAFK[0] and not isPlayerSpectating[0] then
-        debugMessage(string.format("Skipping '%s' due to player being AFK", command), true, true)
+        logCommands.debug("AFK, not sending %s", command)
         return false
     end
 

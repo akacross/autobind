@@ -1,6 +1,22 @@
 {
     "entries": [
         {
+            "version": "1.8.32b64",
+            "date": "09/24/26",
+            "changes": [
+                "New Logging section in Settings > Display: pick what shows in chat, from Off to Everything, and turn on individual parts of the mod (Capture, Vest, ...) to follow them. /ab log does the same from chat.",
+                "Errors and warnings always go to moonloader.log now, even with debug off, and a message that repeats is printed once with a count instead of every frame.",
+                "Removed leftover test and noise prints; what remains says its level and which part of the mod it came from."
+            ]
+        },
+        {
+            "version": "1.8.32b63",
+            "date": "09/24/26",
+            "changes": [
+                "The on-screen text elements can be dragged again with the settings window open: on some MoonLoader builds their drag boxes were zero pixels tall, so no click could grab them."
+            ]
+        },
+        {
             "version": "1.8.32b62",
             "date": "09/23/26",
             "changes": [

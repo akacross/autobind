@@ -8,7 +8,11 @@
     are injected once via M.init(core).
 ]]
 
-local M = { _VERSION = '0.2.2' }
+-- _COMPAT 0.2.3: writeTableStructure (an unused debug dumper) was removed.
+local M = { _VERSION = '0.2.3', _COMPAT = '0.2.3' }
+
+local logM = require('akacross.log')
+local logPlayer = logM.scope('player')
 
 -- SA-MP player pool is [0, MAX_PLAYERS). Feeding a native player-lookup
 -- (sampGetPlayerColor, sampGetPlayerNickname, ...) an out-of-range id -
@@ -44,19 +48,6 @@ local scriptPath -- used by removeScriptPath
 function M.init(core)
     Paths = core.Paths
     scriptPath = core.scriptPath
-end
-
-function writeTableStructure(t, indent)
-    indent = indent or ""
-
-    for k,v in pairs(t) do
-        if type(v) == "table" then
-            print(indent .. tostring(k))
-            writeTableStructure(v, indent .. "  ")
-        else
-            print(indent .. tostring(k) .. " = " .. tostring(v))
-        end
-    end
 end
 
 function compareVersions(version1, version2)
@@ -149,16 +140,14 @@ function formattedAddChatMessage(message, color)
     chatMessageTemp(message, color, clr_GREY)
 end
 
-function debugMessage(message, showChat, showPrint)
-    if Settings.enableDebugMessages[0] then
-        if showChat then
-            chatMessageTemp(message, clr_WHITE, clr_GREEN)
-        end
-
-        if showPrint then
-            print(message)
-        end
-    end
+--[[
+    Superseded by akacross.log: take a scope with logM.scope('<category>')
+    and pick a level. Kept only so a module from an older release that still
+    calls it keeps working, at debug level - which is what every one of its
+    messages used to be.
+]]
+function debugMessage(message)
+    logM.get().debug(message)
 end
 
 function logToFile(message, filename)
@@ -171,7 +160,7 @@ function logToFile(message, filename)
 
     local file = io.open(filename, "a")
     if not file then
-        print("Error: Unable to open log file " .. filename)
+        logM.get().warn("cannot open log file %s", filename)
         return
     end
 
@@ -373,7 +362,7 @@ function updateCurrentPlayer(force)
         end
         setBuffer(CurrentPlayerInfo.name, nickname)
         CurrentPlayerInfo.id[0] = playerId
-        debugMessage(string.format("Current player updated: %s (%d)", nickname, playerId), true, true)
+        logPlayer.debug("current player: %s (%d)", nickname, playerId)
         return _str(CurrentPlayerInfo.name), CurrentPlayerInfo.id[0]
     else
         return _str(CurrentPlayerInfo.name), CurrentPlayerInfo.id[0]
@@ -434,7 +423,6 @@ function getVisiblePlayers(maxDist, type)
 end
 
 -- Transitional module-table mirrors of the globals defined above.
-M.writeTableStructure = writeTableStructure
 M.compareVersions = compareVersions
 M.parseVersionString = parseVersionString
 M._str = _str

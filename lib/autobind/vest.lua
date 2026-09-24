@@ -11,7 +11,10 @@
     that is its job until the entry itself is ever converted.
 ]]
 
-local M = { _VERSION = '0.2.1' }
+local M = { _VERSION = '0.2.2' }
+
+local logM = require('akacross.log')
+local logVest = logM.scope('vest')
 
 -- Family/Civilian skin lists are per-username profiles now (pure module, safe
 -- to top-require whatever the entry's require order).
@@ -94,7 +97,7 @@ local function checkAndSendVest(skipArmorCheck)
     if not bodyguard.received[0] then
         for _, player in ipairs(getVisiblePlayers(7, skipArmorCheck and "all" or "armor")) do
             if checkAnimationCondition(player.playerId) and vestModeConditions(player) then
-                debugMessage(string.format("Player: %s (ID: %d) - Color: 0x%X - Skin: %d", player.playerName, player.playerId, player.playerColor, player.skinId), true, true)
+                logVest.debug("offering to %s (%d) - color 0x%X, skin %d", player.playerName, player.playerId, player.playerColor, player.skinId)
                 sampSendChat(AutoVest.donor[0] and '/guardnear' or string.format("/guard %d %d", player.playerId, AutoVest.price[0]))
                 bodyguard.received[0] = true
                 timers.Vest.sentTime = currentTime

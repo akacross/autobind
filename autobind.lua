@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b62")
+script_version("1.8.32b64")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -403,6 +403,10 @@ local dependencies = {
     -- the entry dies with it - the same contract akacross.scale/window/config
     -- already have.
     {required = true, name = "akacross.render", var = "renderM", localFile = "akacross/render.lua"},
+    -- Leveled chat/console output (the `logger` global, /ab log). Required
+    -- here so self-heal fetches it; the entry requires it itself earlier,
+    -- before the autobind modules, since they make their scopes at load.
+    {required = true, name = "akacross.log", var = "logM", localFile = "akacross/log.lua"},
     {required = true, name = "akacross.overlay_client", localFiles = {
         "akacross/overlay_client.lua", "akacross/overlay_host.lua",
         "akacross/overlay_queue.lua", "akacross/overlay_painter.lua",
@@ -549,8 +553,26 @@ local startup = {
     -- being fetched; done/total = counters; message = failure detail
     progress = { status = "checking", current = "", done = 0, total = 0, message = nil },
 }
-local function startupStage(msg)
-    print(("[startup] %.2fs %s"):format(os.clock() - startup.t0, msg))
+--[[
+    Startup timing, at debug level in the `startup` category.
+
+    Most of these run before the logger exists, so they are kept here and
+    handed to it when it is made (initLogger), where they wait with everything
+    else for the saved levels. A stage at warn or worse is printed straight
+    away while there is no logger: that is the failure path, and a script that
+    dies during startup never gets as far as loading its config.
+]]
+local startupPending = {}
+local function startupStage(msg, level)
+    level = level or 'debug'
+    local line = ("%.2fs %s"):format(os.clock() - startup.t0, msg)
+    if logger then
+        logger.scope('startup').log(level, line)
+    elseif level == 'error' or level == 'warn' then
+        print(("[%s] startup: %s"):format(level:upper(), line))
+    else
+        startupPending[#startupPending + 1] = {level, line}
+    end
 end
 
 -- A path existing is not enough: a zero-byte or unreadable file (crashed
@@ -606,9 +628,9 @@ local function downloadFiles(fileTable, onCompleteCallback)
                     startupStage("validated " .. file.path)
                 else
                     if os.remove(file.path) then
-                        startupStage(("discarded invalid download %s (%s)"):format(file.path, tostring(why)))
+                        startupStage(("discarded invalid download %s (%s)"):format(file.path, tostring(why)), "warn")
                     else
-                        startupStage(("invalid download %s (%s) could not be deleted - possibly still mid-write; it will be re-checked next launch"):format(file.path, tostring(why)))
+                        startupStage(("invalid download %s (%s) could not be deleted - possibly still mid-write; it will be re-checked next launch"):format(file.path, tostring(why)), "warn")
                     end
                     table.insert(invalidFiles, {url = file.url, path = file.path, reason = why})
                 end
@@ -728,7 +750,7 @@ function main()
 
     if #missingFiles > 0 then
         startup.progress.status = "downloading"
-        startupStage(("%d dependency file(s) missing - downloading"):format(#missingFiles))
+        startupStage(("%d dependency file(s) missing - downloading"):format(#missingFiles), "warn")
     end
 
     local lastHeartbeat = os.clock()
@@ -738,7 +760,7 @@ function main()
         if startup.failed then
             startup.progress.status = "failed"
             startup.progress.message = startup.failed
-            startupStage("startup failed: " .. tostring(startup.failed))
+            startupStage("startup failed: " .. tostring(startup.failed), "error")
             wait(-1)
         end
 
@@ -754,21 +776,21 @@ function main()
             startup.downloadResult = nil
             if result.ok and startup.initCallback then
                 startup.progress.status = "initializing"
-                startupStage("downloads validated - initializing in place (no reload)")
+                startupStage("downloads validated - initializing in place (no reload)", "info")
                 local okInit, initErr = pcall(startup.initCallback)
                 if okInit and startup.repairing then
                     wait(-1) -- akacross.deps reloads the script once the repair lands
                 end
                 if not okInit or not startup.ready then
                     -- fallback: the old full-reload path, kept as safety net
-                    startupStage("in-place init failed" .. (initErr and (": " .. tostring(initErr)) or "") .. " - reloading script as fallback")
+                    startupStage("in-place init failed" .. (initErr and (": " .. tostring(initErr)) or "") .. " - reloading script as fallback", "error")
                     wait(500)
                     thisScript():reload()
                     wait(-1)
                 end
             else
                 for _, file in ipairs(result.invalid) do
-                    print(("[startup] failed: %s -> %s"):format(file.url, tostring(file.reason)))
+                    startupStage(("download failed: %s -> %s"):format(file.url, tostring(file.reason)), "error")
                 end
                 startup.failed = #result.invalid > 0
                     and "dependency downloads failed validation (see log)"
@@ -877,13 +899,50 @@ do
         if repairing then
             startup.repairing = true
             startup.progress.status = "downloading"
-            startupStage("repairing libraries from the release manifest - reloading when done")
+            startupStage("repairing libraries from the release manifest - reloading when done", "warn")
             return
         end
     else
-        startupStage("akacross.deps is missing or older than 0.5.0 - library versions not checked this launch")
+        startupStage("akacross.deps is missing or older than 0.5.0 - library versions not checked this launch", "warn")
     end
 end
+
+--[[
+    THE LOGGER (akacross.log): the script's shared one, which is also what
+    the modules' require('akacross.log').scope(...) calls reach.
+
+    Nothing it is given is shown until the config loads and syncLogSettings
+    applies the player's levels (see core.onConfigsLoaded below); until then it
+    holds what it is given, startup stages included. Required like any other
+    library: the bootstrap above has already fetched it if it was missing.
+]]
+local saveLogSettings -- assigned once core and Settings exist
+logger = require('akacross.log').new{
+    shared = true,
+    chat = function(text)
+        if chatMessageTemp then chatMessageTemp(text, clr_WHITE, clr_GREY) end
+    end,
+    onChange = function(l) if saveLogSettings then saveLogSettings(l) end end,
+}
+for _, pending in ipairs(startupPending) do
+    logger.scope('startup').log(pending[1], pending[2])
+end
+startupPending = {}
+
+-- The entry's own scopes, in one table: this callback is one function, and
+-- Lua caps a function at 200 locals.
+local logs = {
+    startup = logger.scope('startup'),
+    config = logger.scope('config'),
+    ui = logger.scope('ui'),
+    hud = logger.scope('hud'),
+    assets = logger.scope('assets'),
+    cursor = logger.scope('cursor'),
+    lockers = logger.scope('lockers'),
+    features = logger.scope('features'),
+    capture = logger.scope('capture'),
+    rp = logger.scope('rp'),
+}
 
 -- (SAMP-API compat - RakLua/SF.lua, or SAMPFUNCS - was loaded at the very
 -- top of the script; the download phase stays SAMP-call-free regardless.)
@@ -1021,23 +1080,22 @@ for _, dep in ipairs(dependencies) do
                 if depFile:lower():find("%.lua$") then
                     local okFile, why = validateDownloadedFile(depPath)
                     if not okFile then
-                        startupStage(("dependency %s: %s failed validation: %s"):format(depName, depFile, tostring(why)))
+                        startupStage(("dependency %s: %s failed validation: %s"):format(depName, depFile, tostring(why)), "error")
                     end
                 elseif fileMissingOrEmpty(depPath) then
-                    startupStage(("dependency %s: %s is missing or empty"):format(depName, depFile))
+                    startupStage(("dependency %s: %s is missing or empty"):format(depName, depFile), "error")
                 end
             end
         end
     end
 end
 
-print("Loaded modules: " .. table.concat(statusMessages.success, ", "))
+logs.startup.debug("loaded modules: %s", table.concat(statusMessages.success, ", "))
 if #statusMessages.failed > 0 then
-    print("Failed to load modules: " .. table.concat(statusMessages.failed, ", "))
+    logs.startup.error("failed to load modules: %s", table.concat(statusMessages.failed, ", "))
 end
 startupStage("dependency loop done")
 
-startupStage("library versions are resolved by akacross.deps (see the top of the init callback)")
 
 script_dependencies(table.unpack(statusMessages.success))
 
@@ -1090,6 +1148,12 @@ mousePos.x, mousePos.y = getCursorPos()
 -- weight and can be deleted.
 Settings = {
     configVersion = new.int(0),   -- schema version; see core.migrateConfigs
+    -- akacross.log: what shows in chat (0 off .. 5 trace), set in the
+    -- Logging section of the settings or with /ab log. moonloader.log always
+    -- gets errors and warnings whatever this is.
+    logLevel = new.int(0),
+    logAreas = new.char[256](""), -- areas turned on, "capture=debug,vest=debug"
+    -- DEPRECATED, migrated to logLevel (schema v2)
     enableDebugMessages = new.bool(false),
     checkForUpdatesAtStart = new.bool(true),
     updateInProgress = new.bool(false),
@@ -1416,6 +1480,21 @@ DefaultWindows = deepCopyCdata(Windows)
 DefaultLockers = deepCopyCdata(Lockers)
 DefaultTimeAndWeather = deepCopyCdata(TimeAndWeather)
 DefaultKeybinds = deepCopyCdata(Keybinds)
+
+-- The player's log levels live in settings.json; these move them between the
+-- config and the logger. core runs the sync after every load and reset, so
+-- /loadall and a factory reset take effect without a reload. The first sync
+-- is also what releases everything the logger has held since startup.
+local function syncLogSettings()
+    logger.load{level = Settings.logLevel[0], areas = str(Settings.logAreas)}
+end
+saveLogSettings = function(l)
+    local state = l.state()
+    Settings.logLevel[0] = state.level
+    setBuffer(Settings.logAreas, state.areas)
+    core.configs():save('settings')
+end
+core.onConfigsLoaded = syncLogSettings
 
 -- Clear and Load Configs
 core.loadAllConfigs()
@@ -2042,7 +2121,7 @@ end
 windowRegistry = windowM.new{
     screenRes = screenRes,
     mousePos = mousePos,
-    log = function(msg) debugMessage(msg, true, true) end,
+    log = function(msg) logs.ui.error(msg) end,
     -- non-overlay windows get the same custom chrome as before
     onTitleBar = customTitleBar
 }
@@ -2054,7 +2133,7 @@ hudM.init{
     elements = Elements,
     screenRes = screenRes,
     mousePos = mousePos,
-    log = function(msg, chat, print_) debugMessage(msg, chat, print_) end
+    log = function(msg) logs.hud.warn(msg) end
 }
 
 -- Resolution-aware window sizing (see docs/RESPONSIVE_UI_PLAN.md): scale the
@@ -2139,7 +2218,7 @@ lua_thread.create(function()
         if w and w > 0 and (w ~= screenRes.x or h ~= screenRes.y) then
             screenRes.x, screenRes.y = w, h
             uiScaleDirty = true
-            debugMessage(string.format("Resolution changed to %dx%d", w, h), true, true)
+            logs.ui.debug("resolution changed to %dx%d", w, h)
         end
     end
 end)
@@ -2147,11 +2226,9 @@ end)
 initFunctions = {
     function()
         commandsM.registerClientCommands()
-        debugMessage("registerClientCommands initialized", true, true)
     end,
     function()
         hudM.createFonts()
-        debugMessage("Fonts initialized", true, true)
     end,
     function()
         timers.Vest.timer = vestM.setDonorGuardTime(AutoVest.donor[0])
@@ -2169,7 +2246,6 @@ initFunctions = {
                 timer.sentTime = currentTime - timer.timeOut
             end
         end
-        debugMessage("Timers initialized", true, true)
     end,
     function()
         if TimeAndWeather.modifyWeather[0] then
@@ -2181,21 +2257,17 @@ initFunctions = {
         end
 
         toggleSun(TimeAndWeather.enableSun[0])
-        debugMessage("Weather/Time/Sun initialized", true, true)
     end,
     function()
         keybindsM.setupLockerKeyFunctions()
-        debugMessage("Locker Key Functions initialized", true, true)
     end,
     function()
     end,
     function()
         core.checkAutoFetches()
-        debugMessage("Auto Fetch finished", true, true)
     end,
     function()
         core.downloadImageFiles()
-        debugMessage("Checking Images finished", true, true)
     end,
     function()
         if Settings.updateInProgress[0] then
@@ -2210,7 +2282,6 @@ initFunctions = {
                 notification.Notification("Update", updateStatusIcons[status](false) or "Update", updateTypeStyles[status] or "error", 8.0)
             end)
         end
-        debugMessage("Update Checks Finished", true, true)
     end
 }
 
@@ -2254,7 +2325,7 @@ startup.runMain = function()
     for _, file in ipairs(unusedFiles) do
         if doesFileExist(Paths.settings .. file) then
             os.remove(Paths.settings .. file)
-            debugMessage("Removed unused file: " .. file, true, true)
+            logs.config.info("removed unused file %s", file)
         end
     end
     
@@ -2280,10 +2351,10 @@ startup.runMain = function()
 
         while sampGetGamestate() ~= 3 do wait(500) end
 
-        debugMessage("Gamestate: " .. sampGetGamestate(), true, true)
-
         local _, gzPoolPtr = captureM.refreshGangZonePool() -- primes capture's module-owned cache
-        debugMessage(string.format("Gangzone Pool Pointer: 0x%X", gzPoolPtr or 0), true, true)
+        if not gzPoolPtr or gzPoolPtr == 0 then
+            logs.capture.warn("gangzone pool not found - turf and point tracking is off")
+        end
 
         local ip, port = sampGetCurrentServerAddress()
         local servername = sampGetCurrentServerName()
@@ -2307,7 +2378,7 @@ startup.runMain = function()
         end
         rpProfile = rpProfile or rpM.profiles.hrp
         rpM.setup{script = scriptName, profile = rpProfile}
-        debugMessage("rp: profile set to " .. tostring(rpProfile.name), true, true)
+        logs.rp.debug("profile set to %s", tostring(rpProfile.name))
 
         return
     end)
@@ -2324,7 +2395,7 @@ startup.runMain = function()
     local function mainTick()
         local ok, result = safeCall("main:listenToFunctions", featuresM.listenToFunctions)
         if not ok then
-            debugMessage("listenToFunctions error: " .. removeScriptPath(result), true, true)
+            logs.features.error("feature tick failed: %s", removeScriptPath(result))
         end
 
         local now = os.clock()
@@ -2366,14 +2437,12 @@ function onScriptTerminate(scr, quitGame)
                     imgui.ReleaseTexture(tex)
                 end
             end
-            print("Textures released.")
         end)
 
         safeCall("terminate:downloads", function()
             if downloads and downloads.uninitialize then
                 downloads:uninitialize()
                 downloads = nil
-                print("Downloads uninitialized.")
             end
         end)
 
@@ -2386,12 +2455,10 @@ function onScriptTerminate(scr, quitGame)
                     end
                 end
             end
-            print("Commands Unregistered.")
         end)
 
         safeCall("terminate:configs", function()
             core.saveAllConfigs()
-            print("Configs saved.")
         end)
 
         errors.shutdown()
@@ -2413,18 +2480,6 @@ end
 -- contenders, and B4 is what will exercise it next.
 dialogM.setup{script = scriptName}
 
--- Probes: they only read, so they run in every state and can never answer.
-dialogM.register("debug.points", {
-    observe = true,
-    match = function(d) return d.title:find("Horizon Roleplay Points") ~= nil end,
-    handle = function(d) debugMessage(d.text, false, true) end
-})
-dialogM.register("debug.turfs", {
-    observe = true,
-    match = function(d) return d.title:find("Horizon Roleplay Turfs") ~= nil end,
-    handle = function(d) debugMessage(d.text, false, true) end
-})
-
 dialogM.register("locker.blackMarket", {
     match = function() return true end,
     handle = function(d)
@@ -2432,7 +2487,7 @@ dialogM.register("locker.blackMarket", {
             mainWords = {{"Black Market"}}
         })
         if not ok then
-            debugMessage(string.format("onShowDialog locker error (Black Market): %s", removeScriptPath(handled)), true, true)
+            logs.lockers.error("Black Market dialog failed: %s", removeScriptPath(handled))
             return nil
         end
         return handled
@@ -2448,7 +2503,7 @@ dialogM.register("locker.faction", {
             intermediateMenuIndex = 1
         })
         if not ok then
-            debugMessage(string.format("onShowDialog locker error (Faction Locker): %s", removeScriptPath(handled)), true, true)
+            logs.lockers.error("Faction Locker dialog failed: %s", removeScriptPath(handled))
             return nil
         end
         return handled
@@ -2707,14 +2762,14 @@ local function d3dPresentTick()
 
     local ok, result = safeCall("d3d:drawElements", hudM.drawElements)
     if not ok then
-        debugMessage(string.format("onD3DPresent drawElements error: %s", removeScriptPath(result)), true, true)
+        logs.hud.error("drawing the elements failed: %s", removeScriptPath(result))
         goto skipOnD3DPresent
     end
 
     if menu.Settings.window[0] then
         local ok, result = safeCall("d3d:dragElements", hudM.dragElements)
         if not ok then
-            debugMessage(string.format("onD3DPresent dragElements error: %s", removeScriptPath(result)), true, true)
+            logs.hud.error("dragging the elements failed: %s", removeScriptPath(result))
             goto skipOnD3DPresent
         end
     end
@@ -2888,16 +2943,10 @@ local textureLoader = textureLoaderM.new{
                 core.checkImageFiles()
             end)
         end
-        if started then print(("[assets] %s: fetching %s"):format(name, assetPath)) end
+        if started then logs.assets.debug("%s: fetching %s", name, assetPath) end
         return started
     end,
-    debug = function(message)
-        if message:find('texture loader:', 1, true) then
-            debugMessage(message, false, true)
-        else
-            print('[assets] ' .. message)
-        end
-    end,
+    debug = function(message) logs.assets.debug(message) end,
 }
 
 function pumpTextureLoader() return textureLoader:pump() end
@@ -2938,10 +2987,9 @@ imgui.OnInitialize(function()
     local defaultFont = Files.trebucbd
     assert(doesFileExist(defaultFont), string.format('[%s] Font "%s" doesn\'t exist!', shortName:upper(), defaultFont))
     if doesFileExist(Files.samsungSans) then
-        debugMessage("Font Samsung Sans found, using it as default font.", true, true)
         defaultFont = Files.samsungSans
     else
-        debugMessage("Font Samsung Sans not found, using default font.", true, true)
+        logs.ui.debug("Samsung Sans not found, using the default font")
     end
     fontDefaultPath = defaultFont -- reused by rebuildFontAtlas() for the crisp re-bake
     for _, font in pairs(fontData) do
@@ -2951,7 +2999,7 @@ imgui.OnInitialize(function()
         end
     end
     if not fa then
-        debugMessage("Font Awesome not found, icons will not be displayed.", true, true)
+        logs.ui.warn("Font Awesome not found - icons will not be displayed")
     end
 
     apply_custom_style(Windows.colors.main)
@@ -3216,7 +3264,7 @@ topMenuButtons = {
     {
         id = 6,
         icon = getImGuiFontIcon("SLIDERS_H") .. " Display",
-        tooltip = "UI scale and window placement",
+        tooltip = "UI scale, window placement and logging",
         render = function() menusM.renderDisplay() end
     },
     --[[
@@ -3315,7 +3363,7 @@ for name, rf in pairs(renderFunctions) do
             perfStats.windows[name] = prev and (prev * 0.9 + ms * 0.1) or ms
         end
         if not ok then
-            debugMessage(string.format("%s error: %s", name, removeScriptPath(result)), true, true)
+            logs.ui.error("%s failed: %s", name, removeScriptPath(result))
         end
     end
 
@@ -3492,14 +3540,12 @@ end)
 cursorM.setup({
     guards = { spawned = false },
     debug = false,
-    -- print, not debugMessage: debugMessage is gated behind
-    -- Settings.enableDebugMessages, and the "cursor was requested but a guard
-    -- blocked it" notice has to reach moonloader.log unconditionally. It only
-    -- fires when the reason changes, so it costs a line, not a stream. The chat
-    -- copy still respects the debug setting.
+    -- Two kinds arrive here: "a guard blocked the cursor" notices, which fire
+    -- only when the reason changes and explain a pointer that did not appear
+    -- (info), and the manager's own update failing (error).
     log = function(msg)
-        print(msg)
-        debugMessage(msg, true, false)
+        msg = tostring(msg):gsub('^%[cursor%] ', '')
+        if msg:find('failed', 1, true) then logs.cursor.error(msg) else logs.cursor.info(msg) end
     end
 })
 cursorM.attach(mainFrame)
@@ -3524,9 +3570,9 @@ windowRegistry:attachLayers("autobind")
 -- Registered once here rather than in the connect block, which runs again on
 -- every reconnect and would stack duplicate listeners.
 rpM.onIdentity(function(me)
-    debugMessage(("rp: name=%s mode=%s org=%s rank=%s lawyer=%s")
-        :format(tostring(me.name), tostring(me.mode), tostring(me.org),
-                tostring(me.rank), tostring(me.lawyer)), true, true)
+    logs.rp.debug("identity: name=%s mode=%s org=%s rank=%s lawyer=%s",
+        tostring(me.name), tostring(me.mode), tostring(me.org),
+        tostring(me.rank), tostring(me.lawyer))
 end)
 
 -- Every sampev handler (entry + modules) is now assigned; wrap them all so
@@ -3538,9 +3584,11 @@ startup.ready = true
 
 end) -- End of checkAndDownloadDependencies
 
-if resultScript then
-    print("resultScript:")
-    print(resultScript)
+if not okScript then
+    -- whatever the logger was still holding for the config goes out now, at
+    -- the default levels, or the errors that led here would never be seen
+    if logger and logger.load then pcall(logger.load, {}) end
+    print(("[ERROR] startup: %s"):format(tostring(resultScript)))
 end
 
 --[[

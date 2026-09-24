@@ -24,7 +24,11 @@ local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier
 local commandsM = require('autobind.commands') -- cached (entry requires it ~50 lines earlier); clientCommands
 local rpM = require('akacross.rp') -- shared roleplay facts; observes the stream, never suppresses
 
-local M = { _VERSION = '0.4.4' }
+local M = { _VERSION = '0.4.5' }
+
+local logM = require('akacross.log')
+local logChat = logM.scope('chat')
+local logCapture = logM.scope('capture')
 
 -- injected from autobind.lua via M.init (values come from core.setup)
 local shortName
@@ -104,11 +108,9 @@ local messageHandlersPRP = {
                         rpM.statsRequested()
                     end
                     statsCmdSent[0] = true
-                    debugMessage("statsCmdSent set to true", true, true)
 
                     wait(500)
                     CurrentPlayerInfo.welcomeMessage[0] = true
-                    debugMessage("welcomeMessage set to true", true, true)
                     return
                 end)
 
@@ -157,11 +159,9 @@ local messageHandlersHRP = {
                         rpM.statsRequested()
                     end
                     statsCmdSent[0] = true
-                    debugMessage("statsCmdSent set to true", true, true)
 
                     wait(500)
                     CurrentPlayerInfo.welcomeMessage[0] = true
-                    debugMessage("welcomeMessage set to true", true, true)
                     return
                 end)
 
@@ -181,8 +181,6 @@ local messageHandlersHRP = {
         pattern = "^([Family||LSFMD].+) MOTD: (.+)",
         color = clrRGBA["YELLOW"],
         action = function(type, motdMsg)
-            debugMessage(string.format("%s %s", type, motdMsg), false, true)
-
             return {clrRGBA["DEPTRADIO"], string.format("%s MOTD: %s", type, motdMsg)}
         end
     },
@@ -253,12 +251,11 @@ local messageHandlersHRP = {
 
                     Family()
                 else
-                    print("Other type:", typeName)
+                    logChat.debug("unrecognised /stats type %s", tostring(typeName))
                 end
 
                 Settings()
                 CurrentPlayerInfo()
-                debugMessage("Saved configs", true, true)
 
                 safeThread("thread:chat:3", function()
                     wait(500)
@@ -1162,14 +1159,6 @@ local messageHandlersHRP = {
         end
     },
     {
-        name = "Vehicle Sold",
-        pattern = "^%* You sold your (.+) to (.+) for %$([%d,]+)%.$",
-        color = clrRGBA["WHITE"],
-        action = function(vehicle, buyer, price)
-            debugMessage(string.format("You sold your %s to %s for $%s.", vehicle, buyer, price), false, true)
-        end
-    },
-    {
         name = "Donator Purchase",
         pattern = "^DIAMOND DONATOR: You have purchased an? (.-) for %$([%d,]+)%.$",
         color = clrRGBA["BLUE"],
@@ -1370,41 +1359,6 @@ local messageHandlersHRP = {
         end
     },
     {
-        name = "Turf or Point Available",
-        pattern = "^(.-)%s*has become available for capture%.$",
-        color = clrRGBA["YELLOW"],
-        action = function(location)
-            local locationType = locationTypes[location]
-            if locationType then
-                if locationType == "turf" then
-                    debugMessage(string.format("A turf has become available for capture. [%s]", location), true, true)
-                elseif locationType == "point" then
-                    debugMessage(string.format("A point has become available for capture. [%s]", location), true, true)
-                end
-            end
-        end
-    },
-    {
-        name = "Point Start",
-        pattern = "^(.-)%s*is attempting to take over of the%s*(.-)%s*for%s*(.-)%, they'll own it in 10 minutes%.$",
-        color = clrRGBA["YELLOW"],
-        action = function(name, location, captureBy)
-            debugMessage("Point Started", true, true)
-        end
-    },
-    {
-        name = "Turf Start",
-        pattern = "^(.-)%s*is attempting to take control of%s*(.-)%s*for%s*(.-)%s*%(15 minutes remaining%)%.$",
-        color = clrRGBA["YELLOW"],
-        action = function(name, location, captureBy)
-            if captureBy:match("^Law Enforcement$") then
-                debugMessage("Turf Started by LEO", true, true)
-            else
-                debugMessage("Turf Started by " .. captureBy, true, true)
-            end
-        end
-    },
-    {
         name = "Turf or Point Ended",
         pattern = "^(.-)%s*has taken control of%s*(.-)%s*for%s*(.-)%.$",
         color = clrRGBA["YELLOW"],
@@ -1413,20 +1367,12 @@ local messageHandlersHRP = {
             local locationType = locationTypes[location]
             if locationType then
                 if locationType == "turf" then
-                    if capturedBy:match("^Law Enforcement$") then
-                        debugMessage("Turf Ended by LEO", true, true)
-                    else
-                        debugMessage("Turf Ended by " .. capturedBy, true, true)
-                    end
-                    
                     if autoCapture[0] and _str(Settings.mode) == "Family" and 
                     Family.turf[0] and Family.disableAfterCapturing[0] then
                         autoCapture[0] = false
                         formattedAddChatMessage("Auto-capture has been disabled after failed turf capture.")
                     end
                 elseif locationType == "point" then
-                    debugMessage("Point Ended", true, true)
-                    
                     if autoCapture[0] and _str(Settings.mode) == "Family" and 
                     Family.point[0] and Family.disableAfterCapturing[0] then
                         autoCapture[0] = false
@@ -1434,62 +1380,10 @@ local messageHandlersHRP = {
                     end
                 end
             else
-                debugMessage("Unknown location type: " .. location, true, true)
+                -- a location the table does not know is one to add to it
+                logCapture.debug("unknown capture location %q", location)
                 return
             end
-        end
-    },
-    {
-        name = "Turf or Point Info",
-        pattern = "^%*%s*(.-)%s*%|%s*Capper:%s*(.-)%s*%|%s*([By:|Family:].-)%s*%|%s*Time left:%s*([Less than%s*].-)%s*minutes?$",
-        color = clrRGBA["WHITE"],
-        action = function(location, capper, capturedBy, time)
-            capturedBy = capturedBy:gsub("By: ", ""):gsub("Family: ", "")
-            time = time:gsub("Less than ", "")
-
-            local locationType = locationTypes[location]
-            if locationType then
-                if locationType == "turf" then
-                    if capturedBy:match("^Law Enforcement$") then
-                        debugMessage("Turf is being captured by LEO", true, true)
-                        debugMessage("Time left: " .. time .. " minutes", true, true)
-                    else
-                        debugMessage("Turf is being captured by " .. capturedBy, true, true)
-                        debugMessage("Time left: " .. time .. " minutes", true, true)
-                    end
-                elseif locationType == "point" then
-                    debugMessage("Point is being captured by " .. capturedBy, true, true)
-                    debugMessage("Time left: " .. time .. " minutes", true, true)
-                end
-            end
-        end
-    },
-    {
-        name = "Turf Info",
-        pattern = "^([Turf|Point].-) Info:%s*",
-        color = clrRGBA["NEWS"],
-        action = function(type)
-            if type == "Turf" then
-                debugMessage("Turf Info", true, true)
-            elseif type == "Point" then
-                debugMessage("Point Info", true, true)
-            end
-        end
-    },
-    {
-        name = "No Turf Info",
-        pattern = "^Nobody is attempting to capture any turfs or no turfs are available for capture yet%.$",
-        color = clrRGBA["GRAD2"],
-        action = function()
-            debugMessage("No turf info available", true, true)
-        end
-    },
-    {
-        name = "No Point Info",
-        pattern = "^No family has capped the point or the point is not ready to be capped%.$",
-        color = clrRGBA["GRAD2"],
-        action = function()
-            debugMessage("No point info available", true, true)
         end
     },
     {
@@ -1501,30 +1395,6 @@ local messageHandlersHRP = {
                 return false
             end
         end
-    },
-    {
-        name = "/families or /gangs (Family)",
-        pattern = "^%*%s*(.-)%.%s*%{(.-)%}(.-){%x+}%s*|%s*Leader:%s*{%x+}(.-){%x+}%s*|%s*Members:%s*{%x+}(.-){%x+}%s*|%s*Online:%s*{%x+}(.-)$",
-        color = clrRGBA["LIGHTGREY2"],
-        action = function(id, color, family, leader, members, online)
-            debugMessage(string.format("%s %s %s %s %s %s", id, color, family, leader, members, online), false, true)
-        end 
-    },
-    {
-        name = "Members Online",
-        pattern = "^Members%s*Online%:$",
-        color = clrRGBA["NEWS"],
-        action = function()
-            debugMessage("Members Online:", false, true)
-        end
-    },
-    {
-        name = "/members (Faction/Family)",
-        pattern = "^%*%s*(.-)%s*{%x+}(.-){%x+}%s*%((.-)%)%s*%(?(.-)%)?%s*{%x+}A?F?K?$",
-        color = clrRGBA["WHITE"],
-        action = function(begin, name, rank, crew)
-            debugMessage(string.format("%s %s %s %s", begin, name, rank, crew), false, true)
-        end 
     },
     {
         name = "You used 2 grams of pot",
@@ -1648,7 +1518,7 @@ local function setMessageHandlers()
 
     messageHandlers = deepCopy(pick())
     indexMessageHandlers()
-    print("Set message handlers for " .. profile.name)
+    logChat.debug("message handlers set for %s", profile.name)
 end
 
 function sampev.onServerMessage(color, text)
@@ -1668,7 +1538,7 @@ function sampev.onServerMessage(color, text)
             local ok, result = safeCall(handler.label, handler.action, table.unpack(captures))
             if not ok then
                 -- matches the old behavior: a failing handler ends processing
-                debugMessage(string.format("onServerMessage handler error for pattern '%s': %s", handler.name, removeScriptPath(result)), true, true)
+                logChat.error("handler %s failed: %s", handler.name, removeScriptPath(result))
                 return
             end
 

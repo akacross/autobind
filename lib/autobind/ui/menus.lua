@@ -10,7 +10,7 @@
     autobind.lua.
 ]]
 
-local M = { _VERSION = '0.3.13' }
+local M = { _VERSION = '0.3.14' }
 
 -- render-path locals: every renderer in this file runs per frame while its
 -- window is open; resolving imgui/imgui_funcs as globals on each of the
@@ -57,6 +57,7 @@ local setDonorGuardTime = require('autobind.vest').setDonorGuardTime -- cached (
     alike. Before, this window wore two.
 ]]
 local sharedStyleM = require('akacross.style')
+local logM = require('akacross.log')
 
 -- Short-TTL caches for per-frame data-model rebuilds (UI plan Phase C):
 -- these windows rebuilt + sorted their lists EVERY frame; 250 ms staleness
@@ -145,6 +146,62 @@ local function placeSkinCell(x, y)
     imgui.Dummy(skinImageSize)
     imgui.SetCursorPosX(x)
     imgui.SetCursorPosY(y)
+end
+
+--[[
+    LOGGING - the menu face of akacross.log, the same state /ab log changes.
+
+    One dropdown for what shows in chat, worded as what you will SEE rather
+    than the level names, and a checkbox per area for following one part of
+    the mod without drowning in the rest. Both go through the logger, which
+    saves on every change, so there is no Apply and nothing to lose on a
+    crash. moonloader.log gets errors and warnings whatever is chosen here.
+]]
+local LOG_CHOICES = {
+    [0] = 'Off',
+    'Errors',
+    'Warnings and errors',
+    'Info and above',
+    'Debug and above',
+    'Everything',
+}
+-- names that do not read right with just the first letter raised
+local AREA_LABELS = {ui = 'UI', hud = 'HUD', rp = 'Roleplay'}
+local AREA_COLUMNS, AREA_COLUMN_W = 4, 130
+local areaChecks = {}   -- area name -> scratch bool, reused every frame
+
+local function renderLogging()
+    local logger = logM.get()
+    sharedStyleM.section("Logging")
+
+    sharedStyleM.labelled("Show in chat")
+    if imgui.BeginCombo("##abLogLevel", LOG_CHOICES[logger.level] or LOG_CHOICES[0]) then
+        for level = 0, #LOG_CHOICES do
+            if imgui.Selectable(LOG_CHOICES[level], level == logger.level) then
+                logger.set(level)
+            end
+        end
+        imgui.EndCombo()
+    end
+    sharedStyleM.endLabelled()
+    imgui_funcs.CustomTooltip("What autobind prints in chat. Each choice includes the ones above it.\nErrors and warnings always go to moonloader.log, whatever is picked here.")
+
+    imgui.Text("Also show")
+    imgui_funcs.CustomTooltip("Turn on everything one part of autobind reports, debug included,\nwithout raising the level above for all the rest.")
+    local areas = logger.knownAreas()
+    for i, area in ipairs(areas) do
+        local check = areaChecks[area]
+        if not check then
+            check = imgui.new.bool(false)
+            areaChecks[area] = check
+        end
+        check[0] = logger.areas[area] ~= nil
+        local column = (i - 1) % AREA_COLUMNS
+        if column > 0 then imgui.SameLine(scaleM.f(20 + column * AREA_COLUMN_W)) end
+        if imgui.Checkbox((AREA_LABELS[area] or area:upperFirst()) .. "##abLogArea", check) then
+            logger.toggle(area)
+        end
+    end
 end
 
 local applyUIScale = false
@@ -277,6 +334,8 @@ local function renderDisplay()
     sharedStyleM.toggle("Reopen menus on launch", "abRestoreWins",
         Settings.restoreOpenWindows)
     imgui_funcs.CustomTooltip("On: a menu left open when you quit comes back open next launch.\nOff: autobind always starts with every menu closed.\nWhich windows were open is still recorded either way, so turning this\nback on restores what you had. Applies from the next launch.")
+
+    renderLogging()
 
     imgui.PopFont()
 end

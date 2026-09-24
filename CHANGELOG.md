@@ -4,6 +4,42 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b64] - 2026-09-24 - logging levels, and far less noise
+
+### Added
+- **A Logging section in Settings > Display.** "Show in chat" picks what
+  autobind prints there: Off, Errors, Warnings and errors, Info and above,
+  Debug and above, or Everything. "Also show" has a checkbox per part of the
+  mod (Capture, Vest, Lockers, ...) that shows everything that part reports
+  without making the rest louder. Changes save straight away.
+- **`/ab log`** does the same from chat: `/ab log debug` sets the level,
+  `/ab log capture` toggles one part, `/ab log off` turns it all off, and
+  `/ab log` on its own shows what is on. `/ab debug` still toggles debug.
+
+### Changed
+- **Errors and warnings always reach moonloader.log.** Before, every message
+  was behind the one debug switch, so with it off a failing render, dialog or
+  chat handler left no trace at all.
+- **A message that repeats is printed once** per few seconds, with a count of
+  how many were skipped, instead of once a frame.
+- **Debug output was audited.** Test and leftover prints are gone: the
+  download progress dumps, the "X initialized" and shutdown lines, the
+  gamestate and gangzone pointer, two dialog dumps, flag echoes, and eleven
+  chat handlers that only repeated a server line you had already seen. What is
+  left is labelled with its level and the part of the mod it came from.
+- Having debug messages on carries over as "Debug and above".
+
+## [1.8.32b63] - 2026-09-24 - on-screen text can be dragged again
+
+### Fixed
+- **The on-screen text elements can be dragged again.** With the settings
+  window open, clicking an element (Offered To, Peds Count, Last Backup and
+  the rest) grabbed nothing. The elements' fonts are made at startup, and on
+  some MoonLoader builds (seen under Wine) the game answers a font's height
+  with 0 when asked from there. That 0 was kept for the life of the font, so
+  every element's drag box was zero pixels tall. A 0 is no longer kept, and
+  each element asks again until the real height arrives.
+
 ## [1.8.32b62] - 2026-09-23 - skin atlas updates, older mods load again
 
 ### Fixed
