@@ -11,7 +11,7 @@ per-mod version bumps.
 
 | Mod | Entry file | Current version | Changelog source |
 | --- | --- | --- | --- |
-| autobind | `autobind.lua` | `1.8.32b61` | [CHANGELOG.md](../CHANGELOG.md) |
+| autobind | `autobind.lua` | `1.8.32b62` | [CHANGELOG.md](../CHANGELOG.md) |
 | autofps | `autofps.lua` | `0.5.1` | this file |
 | autologin | `autologin.lua` | `0.3.1` | this file |
 | camera | `camera.lua` | `0.1.1` | this file |

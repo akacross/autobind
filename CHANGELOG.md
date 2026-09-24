@@ -4,6 +4,22 @@ All notable changes to autobind are recorded here. Versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b62] - 2026-09-23 - skin atlas updates, older mods load again
+
+### Fixed
+- **An out-of-date skin atlas is now replaced.** The Skins window's atlas is
+  fetched when the window first needs it, but only when the file was missing:
+  an install holding an older `sa_skins.dds` loaded it as-is and drew the old
+  layout into the new grid, so skin icons showed the wrong images. The atlas
+  is now checked against the release's hash, and a stale one is downloaded
+  (and verified) before anything draws from it. If that download fails the
+  old file is still used rather than no icons at all.
+- **Older mods alongside this release load again.** A mod from before the
+  shared mimgui selector loads stock `mimgui` itself, and every shared UI
+  module then refused to load ("another ImGui binding is already loaded"), so
+  those mods never started. The shared runtime now uses that same stock 1.72
+  binding in such a script instead of failing.
+
 ## [1.8.32b61] - 2026-09-23 - clicks stay in the top window, shorter menu, startup guards
 
 ### Fixed

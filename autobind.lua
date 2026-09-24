@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b61")
+script_version("1.8.32b62")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -2868,16 +2868,26 @@ local textureLoader = textureLoaderM.new{
     ready = function(name) return safeToCreateTextures[name][0] end,
     path = function(name, exists)
         local dds = Files[name .. 'Dds']
-        if dds and exists(dds) then return dds end
+        -- a DDS the release replaced loses to the PNG: after a failed DDS
+        -- fetch, the PNG is the fallback that was fetched in its place
+        local stale = core.isAssetStale and core.isAssetStale(textureAssets[name])
+        if dds and exists(dds) and not (stale and exists(Files[name])) then return dds end
         return exists(Files[name]) and Files[name] or nil
     end,
     fetch = function(name, done)
         local assetPath = textureAssets[name]
         if not assetPath or not core.syncAssets then return false end
-        local started = core.syncAssets(assetPath, function()
-            done()
-            core.checkImageFiles()
-        end)
+        -- fetchLazyAsset re-checks the images itself, after marking the fetch
+        -- tried, so a stale asset whose download fails still becomes ready
+        local started
+        if core.fetchLazyAsset then
+            started = core.fetchLazyAsset(assetPath, done)
+        else
+            started = core.syncAssets(assetPath, function()
+                done()
+                core.checkImageFiles()
+            end)
+        end
         if started then print(("[assets] %s: fetching %s"):format(name, assetPath)) end
         return started
     end,

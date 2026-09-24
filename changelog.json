@@ -1,6 +1,14 @@
 {
     "entries": [
         {
+            "version": "1.8.32b62",
+            "date": "09/23/26",
+            "changes": [
+                "An out-of-date skin atlas is now downloaded again: installs with an older sa_skins.dds showed the wrong skin icons in the Skins window.",
+                "Older mods that load stock mimgui themselves start again next to this release instead of failing with \"another ImGui binding is already loaded\"."
+            ]
+        },
+        {
             "version": "1.8.32b61",
             "date": "09/23/26",
             "changes": [

@@ -14,7 +14,7 @@
     so consumers must not hold a stale binding).
 ]]
 
-local M = { _VERSION = '0.4.3' }
+local M = { _VERSION = '0.4.4' }
 
 -- entry-script context, injected once via M.setup
 local Paths, Files, Urls
@@ -404,24 +404,11 @@ end
 -- Only the skins atlas now: the map sets moved out with the `fastmap` mod,
 -- along with resource/autobind/sa_map*. Leaving them here would have autobind
 -- re-download 39 MB it no longer draws.
+-- `asset` is the DDS's manifest path, the same one autobind.lua's ASSETS and
+-- textureAssets name.
 local imageSets = {
-    { name = "Skins", flag = "skins", dds = "skinsDds", png = "skins" }
+    { name = "Skins", flag = "skins", dds = "skinsDds", png = "skins", asset = "autobind/sa_skins.dds" }
 }
-
-local function checkImageFiles()
-    local firstMissing = nil
-    for _, set in ipairs(imageSets) do
-        if (set.dds and doesFileExist(Files[set.dds])) or doesFileExist(Files[set.png]) then
-            safeToCreateTextures[set.flag][0] = true
-        elseif not firstMissing then
-            firstMissing = set.name
-        end
-    end
-    if firstMissing then
-        return false, firstMissing
-    end
-    return true
-end
 
 --[[
     THE INSTALLED RELEASE'S MANIFEST (lib/<mod>/manifest.lua), which is what
@@ -470,6 +457,62 @@ local function syncAssets(only, cb)
         if cb then cb(ok, message, count) end
     end)
     return true
+end
+
+--[[
+    A LAZY ASSET THAT IS PRESENT BUT OUT OF DATE. The texture loader fetches
+    only while a texture is not ready, and ready used to mean "the file
+    exists" - so an install holding an older atlas loaded it, drew the old
+    layout into the new Skins grid, and never fetched the republished one.
+
+    So an asset whose hash does not match the release is held back until one
+    fetch of it has been tried this session. That fetch either replaces it
+    (the download is verified against the same hash) or fails, and after a
+    failure the old file is still better than no texture at all. The check is
+    the manifest's own plan, so it hashes through deps' size+mtime cache: the
+    atlas is read whole only when it actually changed.
+]]
+local staleAssets, fetchTried = {}, {}
+
+local function assetIsStale(path)
+    local m = path and releaseManifest()
+    local okDeps, depsM = pcall(require, 'akacross.deps')
+    if not (m and okDeps and type(depsM) == 'table' and depsM.planAssets) then return false end
+    local row = depsM.planAssets(m, {workDir = workingDir, resourceDir = Paths.resource, only = path}).rows[1]
+    return row ~= nil and row.action == 'update'
+end
+
+--- Whether the installed copy of a manifest asset is known not to be the
+--- release's. The texture loader skips such a DDS when the PNG is there.
+local function isAssetStale(path) return staleAssets[path] == true end
+
+local function checkImageFiles()
+    local firstMissing = nil
+    for _, set in ipairs(imageSets) do
+        if set.asset then staleAssets[set.asset] = assetIsStale(set.asset) end
+        if set.asset and staleAssets[set.asset] and not fetchTried[set.asset] then
+            -- not ready: the loader's fetch replaces it before anything draws
+            safeToCreateTextures[set.flag][0] = false
+        elseif (set.dds and doesFileExist(Files[set.dds])) or doesFileExist(Files[set.png]) then
+            safeToCreateTextures[set.flag][0] = true
+        elseif not firstMissing then
+            firstMissing = set.name
+        end
+    end
+    if firstMissing then
+        return false, firstMissing
+    end
+    return true
+end
+
+--- The lazy fetch for one asset. Marked tried BEFORE checkImageFiles runs
+--- again, success or not, so a failed download cannot re-trigger every frame.
+local function fetchLazyAsset(path, cb)
+    return syncAssets(path, function(ok, message, count)
+        fetchTried[path] = true
+        checkImageFiles()
+        if cb then cb(ok, message, count) end
+    end)
 end
 
 local function downloadImageFiles()
@@ -965,6 +1008,8 @@ M.resetAllConfigs = resetAllConfigs
 M.fetchJsonDataDirectlyFromURL = fetchJsonDataDirectlyFromURL
 M.checkImageFiles = checkImageFiles
 M.syncAssets = syncAssets
+M.fetchLazyAsset = fetchLazyAsset
+M.isAssetStale = isAssetStale
 M.downloadImageFiles = downloadImageFiles
 M.checkAutoFetches = checkAutoFetches
 M.updateCheck = updateCheck
