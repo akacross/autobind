@@ -66,7 +66,7 @@
     a newer hud.lua has to work under an older autobind.lua.
 ]]
 
-local M = { _VERSION = '0.4.2' }
+local M = { _VERSION = '0.6.1' }
 
 local render = require('akacross.render')
 local overlayClient = require('akacross.overlay_client')
@@ -79,7 +79,8 @@ local overlay
     `badge.lua` and `hud`'s Badge row. All three drew, because none of them
     asked. They arbitrate through akacross.claims now.
 
-    autobind claims it at a NEGATIVE priority, and that number is doing real
+    autobind claims it at a NEGATIVE priority only while FactionBadge is
+    enabled, and that number is doing real
     work. claims breaks a priority tie on script NAME ASCENDING, so autobind at
     the default 0 would beat `badge` at the default 0 on the letter A - the
     legacy copy quietly outranking the dedicated mod. The order wanted is:
@@ -95,6 +96,9 @@ local overlay
 ]]
 local BADGE_CLAIM = 'badge.render'
 local BADGE_PRIORITY = -10
+local badgeClaimed = false
+local injected = {}
+local elementsConfig
 
 local claims
 do
@@ -118,21 +122,39 @@ end
 function M.setupClaims(scriptName)
     if not (claims and claims.setup) then return false end
     claims.setup{script = scriptName, priority = BADGE_PRIORITY}
-    claims.claim(BADGE_CLAIM)
     return true
 end
 
---- Re-read the registry, so a badge.lua or hud loaded mid-session is noticed.
---- Ownership is cached per claim until this runs.
+--- Claim or release only when the element's enabled state changes.
+function M.syncBadgeClaim()
+    if not claims then return false end
+    local cfg = elementsConfig()
+    local badge = type(cfg) == 'table' and cfg.FactionBadge
+    local enabled = badge and badge.enable and badge.enable[0]
+    local want = enabled and true or false
+    if want == badgeClaimed then return true end
+
+    if want then
+        if not claims.claim then return false end
+        claims.claim(BADGE_CLAIM)
+    else
+        if not claims.release then return false end
+        claims.release(BADGE_CLAIM)
+    end
+    badgeClaimed = want
+    return true
+end
+
+--- Re-read live participants, then reconcile our local enabled state.
 function M.refreshClaims()
-    if claims and claims.refresh then claims.refresh() end
+    if not claims then return false end
+    if claims.refresh then claims.refresh() end
+    return M.syncBadgeClaim()
 end
 
 -- ---------------------------------------------------------------------------
 -- Wiring
 -- ---------------------------------------------------------------------------
-local injected = {}
-
 --[[
     init{elements =, screenRes =, mousePos =, log =} - all optional.
 
@@ -145,10 +167,11 @@ function M.init(opts)
     injected.screenRes = opts.screenRes or injected.screenRes
     injected.mousePos = opts.mousePos or injected.mousePos
     injected.log = opts.log or injected.log
+    injected.editing = opts.editing or injected.editing
     return M
 end
 
-local function elementsConfig() return injected.elements or Elements end
+elementsConfig = function() return injected.elements or Elements end
 local function screenVec() return injected.screenRes or screenRes end
 local function mouseVec() return injected.mousePos or mousePos end
 
@@ -156,6 +179,8 @@ local function mouseVec() return injected.mousePos or mousePos end
 -- so every element shows placeholder text while it is open. Read ONCE per
 -- pass rather than the two or three times per element the old textFuncs did.
 local function previewMode()
+    -- the on-screen editor can be open without the settings window
+    if injected.editing and injected.editing() then return true end
     local m = menu
     if type(m) ~= 'table' then return false end
     local settings = m.Settings
@@ -289,17 +314,13 @@ defs.FactionBadge = {
         back. Everywhere else, not ours to draw means not drawn.
     ]]
     visible = function(cfg, preview)
-        -- I will revsist at a later date right now there it is not working.
-        --if not preview and not ownsBadge() then return false end
-        -- Badge visibility is controlled by the element toggle and the
-        -- ownership claim.  Mode is not a rendering condition: changing the
-        -- roleplay mode must not make the live badge disappear immediately
-        -- after the settings preview closes.
+        if not preview and not ownsBadge() then return false end
         return true
     end,
-    text = function()
+    text = function(cfg, preview)
         local okId, playerId = sampGetPlayerIdByCharHandle(ped)
-        if not okId then return "" end
+        -- the editor needs something to show where the badge goes
+        if not okId then return preview and "Badge" or "" end
 
         -- The LOCAL ped's colour, never another player's, so the validated
         -- id chokepoint is not needed here (docs/CRASH_ANALYSIS.md #6).
@@ -322,6 +343,7 @@ local function newSlot(key, cfg)
         key = key, def = defs[key], cfg = cfg,
         font = nil, fontKey = nil,
         text = nil, width = 0, height = 0, factor = 0,
+        drawnWidth = nil,  -- what the overlay host measured it at, when it draws it
         visible = false,
         stamp = -1,        -- last refresh, os.clock()
         errStamp = -1,     -- last logged failure
@@ -480,35 +502,62 @@ end
 -- ---------------------------------------------------------------------------
 -- Draw
 -- ---------------------------------------------------------------------------
+--[[
+    WHERE THE WIDTH COMES FROM.
+
+    `slot.width` is a native (GDI) measurement. When the overlay host draws
+    the elements it may draw them with ImGui - it does whenever another HUD in
+    the frame uses ImGui - and ImGui's glyphs are not GDI's: brackets, spaces
+    and underscores come out narrower. Right-aligned text then stopped short
+    of its anchor, and the drag box and the screen-edge clamp used a width
+    wider than the text, so an element could not be dragged flush to the right
+    edge of the screen (left, top and bottom were fine: they do not depend on
+    the width).
+
+    So with a host that supports it (overlay_host 0.4.0) the element sends its
+    ANCHOR and alignment and the host aligns it with its own measurement, and
+    while the editor is open the host's widths come back for hit testing and
+    clamping. Drawing locally, or with an older host, is the old path exactly.
+]]
+local STREAM = 'autobind:elements'
+
+local function hitWidth(slot)
+    return slot.drawnWidth or slot.width
+end
+
 local function drawElements()
     if not bindElements() then return end
     if not overlay and type(import) == 'function' then
-        overlay = overlayClient.new('autobind:elements', 200)
+        overlay = overlayClient.new(STREAM, 200)
     end
     local central = overlay and overlay:ready()
+    local hostAligns = central and overlay.supports and overlay:supports('widths')
     local commands, fallback = {}, {}
 
-    -- Resolved on the first element that actually has work, so a HUD with
-    -- everything switched off costs one array walk and no calls at all.
-    local now, preview
+    local preview = previewMode()
+    local now
 
     for i = 1, #order do
         local slot = order[i]
         local cfg = slot.cfg
-        if cfg.enable[0] then
+        -- While editing, a switched-off element is still measured (not drawn)
+        -- so the editor can show where it is and switch it back on.
+        if cfg.enable[0] or preview then
             local font = slot.font or syncFont(slot)
             if font ~= nil then
-                if not now then
-                    now = os.clock()
-                    preview = previewMode()
-                end
+                now = now or os.clock()
                 refresh(slot, now, preview)
-                if slot.visible then
+                if slot.visible and cfg.enable[0] then
                     local pos = cfg.pos
                     local x = pos.x - slot.width * slot.factor
                     if central then
-                        commands[#commands + 1] = {op = 'text',
-                            args = {render.describe(font), slot.text, x, pos.y, -1}}
+                        if hostAligns then
+                            commands[#commands + 1] = {op = 'text', align = slot.factor, tag = i,
+                                args = {render.describe(font), slot.text, pos.x, pos.y, -1}}
+                        else
+                            commands[#commands + 1] = {op = 'text',
+                                args = {render.describe(font), slot.text, x, pos.y, -1}}
+                        end
                         fallback[#fallback + 1] = {font, slot.text, x, pos.y, -1}
                     else
                         render.draw(font, slot.text, x, pos.y, -1)
@@ -517,8 +566,17 @@ local function drawElements()
             end
         end
     end
-    if central and not overlay:submit('native', commands) then
+    local submitted = central and overlay:submit('native', commands)
+    if central and not submitted then
         for _, args in ipairs(fallback) do render.draw(unpack(args)) end
+    end
+
+    -- the host's widths, only while someone can drag (cheap, but not free)
+    local widths = submitted and hostAligns and preview and overlay:widths(STREAM)
+    for i = 1, #order do
+        local slot = order[i]
+        local w = widths and widths[i]
+        slot.drawnWidth = (w and w > 0) and w or nil
     end
 end
 
@@ -544,7 +602,7 @@ end
 
 local function beginDrag(slot, mx, my)
     dragSlot = slot
-    dragOffsetX = mx - (slot.cfg.pos.x - slot.width * slot.factor)
+    dragOffsetX = mx - (slot.cfg.pos.x - hitWidth(slot) * slot.factor)
     dragOffsetY = my - slot.cfg.pos.y
 end
 
@@ -552,21 +610,30 @@ local function moveDrag(mx, my)
     local slot = dragSlot
     local cfg = slot.cfg
     local res = screenVec()
-    local left = clampInto(mx - dragOffsetX, math.max(0, res.x - slot.width - MARGIN_RIGHT))
+    local width = hitWidth(slot)
+    local left = clampInto(mx - dragOffsetX, math.max(0, res.x - width - MARGIN_RIGHT))
     local top = clampInto(my - dragOffsetY, math.max(0, res.y - slot.height - MARGIN_BOTTOM))
-    cfg.pos.x = left + slot.width * slot.factor
+    cfg.pos.x = left + width * slot.factor
     cfg.pos.y = top
 end
 
-local function hitTest(mx, my)
+-- A slot has a box once it has been measured. `anyState` counts switched-off
+-- elements too: the editor shows those so they can be switched back on.
+local function hasBox(slot, anyState)
+    return (anyState or slot.cfg.enable[0]) and slot.visible
+        and slot.font ~= nil and slot.width > 0
+end
+
+local function hitTest(mx, my, anyState)
     -- Reverse of the draw order: the element on top is the one you grab.
     for i = #order, 1, -1 do
         local slot = order[i]
         local cfg = slot.cfg
-        if cfg.enable[0] and slot.visible and slot.font ~= nil and slot.width > 0 then
-            local left = cfg.pos.x - slot.width * slot.factor
+        if hasBox(slot, anyState) then
+            local width = hitWidth(slot)
+            local left = cfg.pos.x - width * slot.factor
             local top = cfg.pos.y
-            if mx >= left and mx <= left + slot.width
+            if mx >= left and mx <= left + width
                and my >= top and my <= top + slot.height then
                 return slot
             end
@@ -605,6 +672,67 @@ local function dragElements()
 
     local slot = hitTest(mx, my)
     if slot then beginDrag(slot, mx, my) end
+end
+
+-- ---------------------------------------------------------------------------
+-- The editor's surface (autobind.ui.element_editor). It reads mouse state
+-- from its own ImGui frame, so a click on a menu never reaches an element
+-- underneath, and drives the same drag slot as dragElements.
+-- ---------------------------------------------------------------------------
+
+--- The element key at a screen point, switched-off ones included.
+function M.pick(mx, my)
+    bindElements()
+    local slot = hitTest(mx, my, true)
+    return slot and slot.key or nil
+end
+
+function M.beginDrag(key, mx, my)
+    local slot = slots[key]
+    if slot and hasBox(slot, true) then beginDrag(slot, mx, my); return true end
+    return false
+end
+
+function M.moveDrag(mx, my)
+    if dragSlot then moveDrag(mx, my) end
+end
+
+function M.endDrag() dragSlot = nil end
+
+function M.draggingKey() return dragSlot and dragSlot.key or nil end
+
+--[[
+    Every element's box, in draw order, into `out` (reused by the caller):
+    {key, text, left, top, w, h, enabled}. Only measured elements have one; while
+    the editor is open that includes switched-off ones.
+]]
+function M.boxes(out)
+    out = out or {}
+    local n = 0
+    if bindElements() then
+        for i = 1, #order do
+            local slot = order[i]
+            if hasBox(slot, true) then
+                n = n + 1
+                local b = out[n] or {}
+                out[n] = b
+                local width = hitWidth(slot)
+                b.key, b.w, b.h = slot.key, width, slot.height
+                b.text = slot.text
+                b.left, b.top = slot.cfg.pos.x - width * slot.factor, slot.cfg.pos.y
+                b.enabled = slot.cfg.enable[0] and true or false
+            end
+        end
+    end
+    for i = n + 1, #out do out[i] = nil end
+    return out
+end
+
+--- The element keys in draw order, and one element's config.
+function M.keys() return ORDER end
+function M.config(key)
+    local cfg = elementsConfig()
+    return type(cfg) == 'table' and cfg[key] or nil
 end
 
 -- ---------------------------------------------------------------------------

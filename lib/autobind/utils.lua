@@ -9,7 +9,7 @@
 ]]
 
 -- _COMPAT 0.2.3: writeTableStructure (an unused debug dumper) was removed.
-local M = { _VERSION = '0.2.3', _COMPAT = '0.2.3' }
+local M = { _VERSION = '0.2.4', _COMPAT = '0.2.3' }
 
 local logM = require('akacross.log')
 local logPlayer = logM.scope('player')
@@ -42,11 +42,9 @@ function safeGetPlayerColor(id, default)
 end
 
 -- injected from autobind.lua via M.init (values come from core.setup)
-local Paths      -- used by logToFile
 local scriptPath -- used by removeScriptPath
 
 function M.init(core)
-    Paths = core.Paths
     scriptPath = core.scriptPath
 end
 
@@ -150,22 +148,18 @@ function debugMessage(message)
     logM.get().debug(message)
 end
 
-function logToFile(message, filename)
-    local timestamp = os.date("%Y-%m-%d %H:%M:%S")
-    local fileDate = os.date("%Y-%m-%d")
-    --sampfuncsLog(string.format("[%s] {%06x}[%s] {FFFFFF}%s", timestamp, clr_GREY, shortName:upper(), message))
-
-    filename = Paths.logsDir .. (filename or "default.log")
-    filename = filename:gsub("%.log$", "") .. "-" .. fileDate .. ".log"
-
-    local file = io.open(filename, "a")
-    if not file then
-        logM.get().warn("cannot open log file %s", filename)
-        return
-    end
-
-    file:write(string.format("[%s] %s\n", timestamp, removeHexBrackets(message)))
-    file:close()
+--[[
+    logToFile(message, kind) - kept for its callers (the updater and the asset
+    sync in autobind.core). It used to write logs\autobind\<kind>-<date>.log
+    itself: a third place to look, next to moonloader.log and the error
+    reports, and a file per day that nothing rotated. It goes through the
+    logger now, under the "update" area, so it lands in logs\akacross.log
+    with everything else. `kind` "error" is an error; anything else is info.
+]]
+local logUpdate = logM.scope('update')
+function logToFile(message, kind)
+    local text = removeHexBrackets and removeHexBrackets(tostring(message)) or tostring(message)
+    if kind == 'error' then logUpdate.error('%s', text) else logUpdate.info('%s', text) end
 end
 
 radioStations = {

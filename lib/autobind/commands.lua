@@ -10,7 +10,7 @@
     by the /version command are injected via M.init(core).
 ]]
 
-local M = { _VERSION = '0.4.4' }
+local M = { _VERSION = '0.4.6' }
 
 local logM = require('akacross.log')
 
@@ -458,7 +458,7 @@ local clientCommands = {
         end
     },
     radio = {
-        cmd = "radio",
+        cmd = "gameradio",
         desc = "Radio settings (channel, toggle, favorite, list)",
         id = 24,
         func = function(cmd, params)
@@ -890,9 +890,12 @@ local autobindCommands = {
     end,
     ["detectmode"] = function()
         formattedAddChatMessage("Detecting mode...")
-        sampSendChat("/stats")
-        statsCmdSent[0] = true
-        CurrentPlayerInfo.welcomeMessage[0] = true
+        if require('akacross.login').sendStats(true) then
+            statsCmdSent[0] = true
+            CurrentPlayerInfo.welcomeMessage[0] = true
+        else
+            formattedAddChatMessage("You must wait to use /stats until data has been fetched.")
+        end
     end,
     ["getallcolors"] = function()
         for i = 0, sampGetMaxPlayerId(false) do
@@ -921,13 +924,38 @@ local autobindCommands = {
         menu.Settings.pageId = 7        -- topMenuButtons id 7 = Colors
         menu.Settings.window[0] = true
     end,
-    ["perf"] = function()
+    ["perf"] = function(newParams)
+        newParams = newParams or ''
+        local limit = newParams:match('^images%s+(%S+)$')
+        if limit then
+            local count = tonumber(limit)
+            if limit ~= 'all' and (not count or count < 0 or count % 1 ~= 0 or count > 312) then
+                formattedAddChatMessage('Usage: /ab perf images all|0..312')
+                return
+            end
+            perfStats.skinImageLimit = count
+            formattedAddChatMessage('Skin image limit: ' .. (count and tostring(count) or 'all') .. ' (active while /ab perf is enabled).')
+            return
+        elseif newParams == 'report' then
+            local p = perfStats
+            local function report(line) formattedAddChatMessage(line); print('[skinperf] ' .. line) end
+            report(('ImGui %s | %.1f FPS | %.3f ms/frame | UI %.3f ms | Skins %.3f ms'):format(
+                tostring(require('akacross.mimgui')._IMGUI_VERSION or '1.72'), p.fps, p.frameDtMs, p.frameMs, p.windows.Skins or 0))
+            report(('heap delta %+.3f KB/UI frame (GC drops %d) | images %d | commands %d | vtx %d/%d | idx %d/%d'):format(
+                p.allocKB, p.gcDrops, p.skinImages, p.drawCommands, p.vertices, p.vertexCapacity, p.indices, p.indexCapacity))
+            local a, b = p.texturesBefore, p.texturesAfter
+            report(('textures OK/create/update/destroy before Render: %d/%d/%d/%d; next frame: %d/%d/%d/%d'):format(
+                a[1], a[3], a[4], a[5], b[1], b[3], b[4], b[5]))
+            return
+        elseif newParams ~= '' then
+            formattedAddChatMessage('Usage: /ab perf [report|images all|0..312]')
+            return
+        end
         perfStats.enabled = not perfStats.enabled
         if perfStats.enabled then
             perfStats.windows = {}
             perfStats.frameMs, perfStats.allocKB, perfStats.fps = 0, 0, 0
-            perfStats.lastMem = collectgarbage("count")
-            perfStats.lastFrame = os.clock()
+            perfStats.frameDtMs, perfStats.gcDrops = 0, 0
         end
         formattedAddChatMessage(string.format("UI performance monitor %s.", perfStats.enabled and "enabled" or "disabled"))
     end,

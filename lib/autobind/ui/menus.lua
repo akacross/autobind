@@ -10,7 +10,7 @@
     autobind.lua.
 ]]
 
-local M = { _VERSION = '0.3.14' }
+local M = { _VERSION = '0.3.18' }
 
 -- render-path locals: every renderer in this file runs per frame while its
 -- window is open; resolving imgui/imgui_funcs as globals on each of the
@@ -57,6 +57,7 @@ local setDonorGuardTime = require('autobind.vest').setDonorGuardTime -- cached (
     alike. Before, this window wore two.
 ]]
 local sharedStyleM = require('akacross.style')
+local editorM = require('autobind.ui.element_editor') -- the text elements are edited on screen now
 local logM = require('akacross.log')
 
 -- Short-TTL caches for per-frame data-model rebuilds (UI plan Phase C):
@@ -124,6 +125,13 @@ local function drawSkinImage(id, tint)
     if imguiTextures.skins == nil then return end
     local u0, v0, u1, v1 = getTextureRect(SKINS_ATLAS, tonumber(id))
     if not (u0 and v0 and u1 and v1) then return end
+    if perfStats and perfStats.enabled then
+        if perfStats.skinImageLimit and perfStats.skinImages >= perfStats.skinImageLimit then
+            imgui.Dummy(skinImageSize) -- preserve cell bounds and selection layout
+            return
+        end
+        perfStats.skinImages = perfStats.skinImages + 1
+    end
     skinImageSizeVec.x, skinImageSizeVec.y = skinImageSize.x, skinImageSize.y
     skinUv0.x, skinUv0.y = u0, v0
     skinUv1.x, skinUv1.y = u1, v1
@@ -155,7 +163,8 @@ end
     than the level names, and a checkbox per area for following one part of
     the mod without drowning in the rest. Both go through the logger, which
     saves on every change, so there is no Apply and nothing to lose on a
-    crash. moonloader.log gets errors and warnings whatever is chosen here.
+    crash. moonloader.log gets errors and warnings whatever is chosen here,
+    and logs\akacross.log gets info and above as well (akacross.log 0.2.0).
 ]]
 local LOG_CHOICES = {
     [0] = 'Off',
@@ -184,7 +193,12 @@ local function renderLogging()
         imgui.EndCombo()
     end
     sharedStyleM.endLabelled()
-    imgui_funcs.CustomTooltip("What autobind prints in chat. Each choice includes the ones above it.\nErrors and warnings always go to moonloader.log, whatever is picked here.")
+    imgui_funcs.CustomTooltip("What autobind prints in chat. Each choice includes the ones above it.\nWhatever is picked here, errors and warnings go to moonloader.log, and\ninfo and above (or more, if chat shows more) is written to logs\\akacross.log.")
+    local logFile = logger.filePath
+    if logFile then
+        imgui.TextDisabled('Written to logs\\akacross.log')
+        imgui_funcs.CustomTooltip(logFile)
+    end
 
     imgui.Text("Also show")
     imgui_funcs.CustomTooltip("Turn on everything one part of autobind reports, debug included,\nwithout raising the level above for all the rest.")
@@ -227,18 +241,11 @@ local function renderAutoBind()
     imgui_funcs.CustomTooltip('Only frisk players that are injured.')
     imgui.Unindent()
 
-    sharedStyleM.section("Peds")
-    imgui.Indent()
-    createFontMenuElement("PedsCount", "Peds", Elements.PedsCount, false)
-    imgui.Unindent()
-
     sharedStyleM.section("Auto Find")
     imgui.Indent()
 
     imgui.Checkbox(string.format("Autofind %s", Automation.autoFind[0] and "Enabled" or "Disabled"), Automation.autoFind)
     imgui_funcs.CustomTooltip("When this is disabled all features related to auto finding will be disabled.")
-
-    createFontMenuElement("AutoFind", "Auto Find", Elements.AutoFind, false)
     imgui.Unindent()
 
     imgui.PopFont()
@@ -336,6 +343,18 @@ local function renderDisplay()
     imgui_funcs.CustomTooltip("On: a menu left open when you quit comes back open next launch.\nOff: autobind always starts with every menu closed.\nWhich windows were open is still recorded either way, so turning this\nback on restores what you had. Applies from the next launch.")
 
     renderLogging()
+
+    --[[
+        The text elements (Offered To/From, Peds, Auto Find, Last Backup,
+        Badge) are edited where they are drawn, not from rows here: while this
+        window is open each one is outlined and clicking it opens its own
+        panel beside it. "Edit screen text" does the same with this window out
+        of the way. See autobind.ui.element_editor.
+    ]]
+    sharedStyleM.section("Screen text")
+    imgui.TextWrapped("Click any text on screen while this window is open to edit it, or drag it to move it.")
+    if imgui.Button("Edit screen text") then editorM.open() end
+    imgui_funcs.CustomTooltip("Hides this window while you edit, so it cannot cover the text. Done or Esc brings it back.")
 
     imgui.PopFont()
 end
@@ -474,16 +493,6 @@ local function renderGuard()
 
     imgui.Unindent()
 
-    imgui.NewLine()
-
-    sharedStyleM.section("Offered To")
-    imgui.Indent()
-    createFontMenuElement("OfferedTo", "Vest To", Elements.OfferedTo, false)
-    imgui.Unindent()
-    sharedStyleM.section("Offered From")
-    imgui.Indent()
-    createFontMenuElement("OfferedFrom", "Vest From", Elements.OfferedFrom, false)
-    imgui.Unindent()
 
     imgui.PopFont()
 end
@@ -530,15 +539,6 @@ local function renderGroups(mode)
         imgui_funcs.CustomTooltip("Modify the radio chat to your liking.")
         imgui.Unindent()
 
-        sharedStyleM.section("Last Backup")
-        imgui.Indent()
-        createFontMenuElement("LastBackup", "Last Backup", Elements.LastBackup, false)
-        imgui.Unindent()
-
-        sharedStyleM.section("Badge")
-        imgui.Indent()
-        createFontMenuElement("FactionBadge", "Badge", Elements.FactionBadge, true)
-        imgui.Unindent()
     elseif mode == "Family" or mode == "Civilian" then
         sharedStyleM.section("Families")
         imgui.Indent()
@@ -1224,6 +1224,11 @@ local function confirmRows(content, hasRelease)
                 r.icon, r.color = getImGuiFontIcon('PEN'), imguiRGBA['YELLOW']
                 r.versions = tostring(row.installed) .. '  modified here'
                 r.tip = 'The version matches the release but the bytes do not: this copy was edited locally.\nAn update leaves it alone. Reinstall replaces it with the published copy.'
+            elseif row.action == 'newer' then
+                counts.keep = counts.keep + 1
+                r.icon, r.color = getImGuiFontIcon('CHECK'), imguiRGBA['YELLOW']
+                r.versions = tostring(row.installed) .. '  newer'
+                r.tip = 'Newer than the release asks for, and it says it dropped something older copies had.\nAn update keeps it rather than going backwards. Reinstall replaces it with the published copy.\n' .. constraintText(row)
             elseif row.action == 'conflict' then
                 counts.conflict = counts.conflict + 1
                 r.icon, r.color = getImGuiFontIcon('EXCLAMATION_TRIANGLE'), red

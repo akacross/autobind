@@ -22,9 +22,10 @@ local captureM = require('autobind.capture') -- cached (entry loads it earlier);
 local vestM = require('autobind.vest') -- cached (entry loads it earlier); setDonorGuardTime
 local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); getKeybindKeys
 local commandsM = require('autobind.commands') -- cached (entry requires it ~50 lines earlier); clientCommands
+local loginM = require('akacross.login')
 local rpM = require('akacross.rp') -- shared roleplay facts; observes the stream, never suppresses
 
-local M = { _VERSION = '0.4.5' }
+local M = { _VERSION = '0.4.6' }
 
 local logM = require('akacross.log')
 local logChat = logM.scope('chat')
@@ -99,15 +100,13 @@ local messageHandlersPRP = {
 
                 safeThread("thread:chat:2", function()
                     wait(0)
-                    -- The ASK is owned by exactly one live script (SPLIT_RP.md
-                    -- A3); the ANSWER is parsed by every state. statsCmdSent is
-                    -- therefore set either way - autobind still has to read the
-                    -- reply when another mod is the one that asked for it.
-                    if rpM.ownsStats() then
-                        sampSendChat("/stats")
-                        rpM.statsRequested()
-                    end
-                    statsCmdSent[0] = true
+                    --[[
+                        Welcome identifies the player; it does not mean the
+                        interior has streamed. loginM owns the pending request
+                        and waits for readiness, preventing the old collision
+                        with storage and wanted. Every state still parses and
+                        hides the automatic reply, whoever owns the request.
+                    ]]
 
                     wait(500)
                     CurrentPlayerInfo.welcomeMessage[0] = true
@@ -150,15 +149,13 @@ local messageHandlersHRP = {
 
                 safeThread("thread:chat:2", function()
                     wait(0)
-                    -- The ASK is owned by exactly one live script (SPLIT_RP.md
-                    -- A3); the ANSWER is parsed by every state. statsCmdSent is
-                    -- therefore set either way - autobind still has to read the
-                    -- reply when another mod is the one that asked for it.
-                    if rpM.ownsStats() then
-                        sampSendChat("/stats")
-                        rpM.statsRequested()
-                    end
-                    statsCmdSent[0] = true
+                    --[[
+                        Welcome identifies the player; it does not mean the
+                        interior has streamed. loginM owns the pending request
+                        and waits for readiness, preventing the old collision
+                        with storage and wanted. Every state still parses and
+                        hides the automatic reply, whoever owns the request.
+                    ]]
 
                     wait(500)
                     CurrentPlayerInfo.welcomeMessage[0] = true
@@ -1527,7 +1524,7 @@ function sampev.onServerMessage(color, text)
     -- for itself instead of reaching for the entry's globals. This only
     -- observes: it never returns and never suppresses, and it contains its own
     -- errors so a bad profile pattern cannot break the chat pipeline.
-    rpM.feed(color, text)
+    loginM.feedRp(rpM.feed(color, text))
 
     local bucket = handlersByColor[color]
     if not bucket then return end

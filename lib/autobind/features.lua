@@ -22,7 +22,8 @@ local captureM = require('autobind.capture') -- cached (entry loads it earlier);
 local vestM = require('autobind.vest') -- cached (entry loads it earlier); vest send/accept loop bodies
 local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); createKeybinds loop body
 
-local M = { _VERSION = '0.2.6' }
+local M = { _VERSION = '0.2.8' }
+local loginM = require('akacross.login')
 
 local logM = require('akacross.log')
 local logFeatures = logM.scope('features')
@@ -527,7 +528,7 @@ local function listenToFunctions()
             if not ok then
                 item.errorCount = (item.errorCount or 0) + 1
                 if item.errorCount >= 5 then
-                    logToFile(string.format("%s function disabled after repeated errors.", item.name), "error")
+                    logFeatures.error("%s disabled after repeated errors", item.name)
                     item.enabled = false
                 end
             else
@@ -577,27 +578,18 @@ function sampev.onSendCommand(command)
     logCommands.trace("sent %s", command)
     if checkTimer(timers.Muted) then
         logCommands.debug("muted, not sending %s", command)
+        loginM.blockStats()
         return false
     end
 
-    if isLoadingObjects[0] then
-        logCommands.debug("objects are loading, not sending %s", command)
-        if command == "/stats" then
-            safeThread("thread:features:5", function()
-                wait(50)
-                if statsCmdSent[0] then
-                    statsCmdSent[0] = false
-                    wait(2000)
-                    sampSendChat("/stats")
-                    statsCmdSent[0] = true
-                    logCommands.debug("/stats sent again after objects loaded")
-                end
-                return
-            end)
+    -- Only our automatic request belongs to the login schedule. A player
+    -- typing during an object load must not have their command swallowed.
+    if command == "/stats" then
+        if loginM.automaticStats() and loginM.loadingObjects() then
+            loginM.blockStats()
+            return false
         end
-        return false
-    else
-        if command == "/stats" and statsCmdSent[0] then
+        if not loginM.sendingStats() and loginM.statsInFlight() then
             formattedAddChatMessage("You must wait to use /stats until data has been fetched.")
             return false
         end
@@ -605,7 +597,12 @@ function sampev.onSendCommand(command)
 
     if isPlayerAFK[0] and not isPlayerSpectating[0] then
         logCommands.debug("AFK, not sending %s", command)
+        loginM.blockStats()
         return false
+    end
+
+    if command == "/stats" and not loginM.sendingStats() then
+        loginM.manualStatsSent()
     end
 
     if command == "/time" then

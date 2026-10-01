@@ -26,7 +26,7 @@ The default is `1.72`, the established and currently safer runtime. The 1.92.8 p
 
 `lib/akacross/mimgui/compat72.lua` preserves the names and call shapes used by the existing modules. It handles renamed cimgui symbols, old `_nonUDT2` return conventions, draw-list stroke argument order, legacy texture handles, and the deferred-rendering extensions used by the shared overlay host.
 
-The bridge is intentionally conservative: it does not overwrite a name already provided by the selected bundle. The compatibility test suite checks that each 1.72 symbol is present in the old binding, maps to a real 1.92.8 symbol where needed, and is not silently left as a nil call.
+Name aliases do not overwrite names already provided by the selected bundle. Stroke and image adapters intentionally replace wrappers to correct argument handling and avoid per-image texture-probe exceptions. The compatibility test suite checks the aliases and these adapters. See [the skin performance investigation](MIMGUI_SKIN_PERFORMANCE.md) for measurements and migration notes.
 
 Use the selector before loading any shared UI module:
 

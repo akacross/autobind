@@ -1,8 +1,137 @@
 # Changelog
 
-All notable changes to autobind are recorded here. Versions follow the
+Notable changes to autobind and the standalone Radio mod are recorded here.
+Autobind versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
+
+## [Radio 2.2.0] - 2026-09-27
+
+### Added
+- Audio output selection for initialized BASS devices, with refresh and a saved
+  device preference. Switching affects only Radio's channel.
+- Optional Background play keeps audio and automatic track advancement active
+  while unfocused, preserving manual pauses.
+- Album-based music browsing with title/artist/album search, sorted playback
+  selection and detailed library/queue rows. Background tag indexing reads local
+  metadata and durations without interrupting playback.
+- Radio-owned BASS channels with independent volume/mute, background station
+  connects, finite-stream seeking and automatic MoonLoader fallback. A bundled
+  GPL native helper safely retires stalled connects after Lua reload/unload.
+- Radio song and local-file metadata, title notifications, and a timestamped
+  20-track session history with clipboard actions.
+- Modern Now Playing controls and a rounded compact HUD with Font Awesome icons,
+  seek preview, ten-second skips, hover volume, repeat modes and shuffle order.
+- Optional playback/volume hotkeys, station editors, row double-click playback,
+  drag ordering, filtered Add all, Play next and confirmed queue clearing.
+- Now Playing shows local embedded/sidecar covers and explicitly configured
+  station artwork, using bounded background discovery and generation-safe textures.
+
+### Changed
+- Refined Radio in MoonDev: evenly spaced settings columns, wider volume controls,
+  right-aligned seek timing and a full-width search field aligned with rescan.
+  Added an isolated visual preview fixture with sample tracks and scale options.
+- Radio uses the shared Akacross theme, font atlas, scale, window/cursor registry,
+  notifications and keybind editor. Settings now include seven tabs.
+- Existing 2.1.0 configuration remains compatible; new fields receive validated
+  defaults. Legacy selected pages restore through optional shared tab flags.
+
+### Fixed
+- Embedded FLAC covers with unset picture-tag dimensions, including the Shpongle
+  collection, validate against the image header instead of being rejected.
+- Artwork now starts loading in-game, folder covers resolve to image files, and
+  failed lookups leave Loading. Album-named cover images are discovered too.
+- Artwork preview includes cache identities and images fit without scrollbars.
+- Playback settings no longer overlap; volume sliders match the original mute-button height
+  in Settings, Now Playing and the HUD, and sliders fit their available width.
+- Radio reroutes channels opened on BASS's no-sound device to an initialized
+  audible output, falling back to MoonLoader if unavailable. Playback logs now
+  identify the output device and volume levels for silence diagnostics.
+- Worker setup excludes MoonLoader native preload functions that cannot transfer
+  to lanes, fixing station-connection and library-indexing worker creation.
+- Startup playback and automatic track advancement now have separate toggles.
+  Disabling startup playback no longer prevents the next song from playing;
+  saved playback state no longer overrides the startup preference.
+- Queued files disappear from the Library and return immediately on removal;
+  normalized-path deduplication and cached searches prevent duplicate enqueues.
+- Active queue/station indices follow reordering, stale connections release their
+  handles, and script termination cancels pending connects and stops owned audio.
+- Local FLAC decoding uses the existing official BASSFLAC plugin; Wine paths are
+  normalized while station URLs remain unchanged.
+- Corrupt/missing settings can recover from the staged-write backup. Native ImGui
+  text arguments and clipper lifetime respect the installed binding's ABI.
+
+## [1.8.32b67] - 2026-09-29 - edit the screen text where it is
+
+### Changed
+- **The screen text is edited on screen.** Offered To, Offered From, Peds,
+  Auto Find, Last Backup and Badge used to be edited from a row of controls
+  repeated across three settings tabs. Now, with the settings window open,
+  every one of them is outlined; click one and its own small panel opens
+  beside it: shown, alignment, font, size, bold/italic/border/shadow/
+  underline/strikethrough, colours, exact X/Y, and Reset. Drag to move it as
+  before, Esc to let go. A hidden element shows as a labelled box so it can
+  be found and switched back on. The panel places itself beside the column of
+  text rather than on top of it.
+- **"Edit screen text"** (Settings > Display) edits with the settings window
+  out of the way, so it cannot cover the text; Done or Esc brings it back.
+- **`/radio` is now `/gameradio`.** The game radio command clashed with the
+  standalone Radio mod's `/radio`.
+
+- **Autobind now keeps a log file: `moonloader/logs/akacross.log`.** The
+  logger added in 1.8.32b64 only ever wrote to chat and to moonloader.log,
+  which starts over every game session, so there was no file to read back.
+  The file takes info and above (more when chat shows more), stamped with
+  the time, the script and the part of the mod, and starts each session
+  with a header line. It is moved to `akacross.old.log` once it passes 1 MB.
+  Errors caught by the error handler add a line there pointing at their
+  full traceback in `logs/autobind/errors-<date>.log`, and update and asset
+  messages that used to go to separate dated files go here too. Settings >
+  Display > Logging and `/ab log` say where it is.
+
+### Fixed
+- **Text can be dragged right up to the right edge of the screen.** With
+  hud on its ImGui renderer the text is drawn by ImGui, which draws it
+  narrower than it is measured, so the drag box was wider than the text and
+  it stopped short of the edge by the difference (the longer the text, the
+  bigger the gap), and right-aligned text did not line up with its position.
+  The width on screen is used now.
+- A click on a menu no longer grabs a text element under it.
+- Toasts raised while every autobind menu was closed could be lost once a
+  menu had been opened in that session.
+- **The font list no longer grows across the screen.** Opening a font picker
+  widened its drop-down a few pixels every frame until it reached the edge
+  of the screen. It stays the width of the box now (akacross.ui 0.3.2, so
+  hud's font picker is fixed too).
+- **The font list is no longer empty.** When the font picker was the first
+  thing to look at the Fonts folder - which in autobind it always is - the
+  list threw away its own contents while it was being built and came up
+  empty, with nothing in the log. (hud looks at the folder at startup, so its
+  list was fine.) Building it also reads far less now: each font's name
+  rather than the file up to it, 8.5 MB instead of 335 MB for one ordinary
+  Fonts folder. If the list ever cannot be built, the reason goes to the log
+  (akacross.fonts 0.1.3).
+
+## [1.8.32b66] - 2026-09-29 - the faction badge has one owner
+
+### Fixed
+- **The faction badge is drawn once.** autobind, `badge.lua` and hud's Badge
+  row arbitrate the badge through akacross.claims; autobind now claims it only
+  while its own Badge element is enabled and releases it as soon as that is
+  switched off, so the dedicated badge mod takes over straight away. The
+  shared registry is merged against disk on every change, so one script
+  shutting down no longer erases another's claim (akacross.claims,
+  autobind.hud 0.6.0).
+
+## [1.8.32b65] - 2026-09-27
+
+### Fixed
+- Login /stats waits for spawn and object streaming to settle, with one retry
+  only after an unanswered eight-second timeout. Removed the blind two-second
+  resend and the object-loading block on user commands. /ab detectmode shares
+  the bounded in-flight guard, and commands-scope debug logs explain each step.
+- Shared login timing spaces storage and Horizon wanted after the stats step;
+  standalone owners also send /stats through the same guarded request logic.
 
 ## [1.8.32b64] - 2026-09-24 - logging levels, and far less noise
 

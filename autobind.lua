@@ -1,5 +1,5 @@
 script_name("autobind")
-script_version("1.8.32b64")
+script_version("1.8.32b67")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind/")
 
@@ -395,6 +395,7 @@ local dependencies = {
     -- The shared roleplay facts (mute, identity, org, mode, lawyer). autobind
     -- feeds it and every mod split out of autobind derives the same facts from
     -- the same chat stream - see SPLIT_RP.md A3.
+    {required = true, name = "akacross.login", var = "loginM", localFile = "akacross/login.lua"},
     {required = true, name = "akacross.rp", var = "rpM", localFile = "akacross/rp.lua"}, -- 0.2.2: defaulted->known now fires onProfile (see hud 1.4.41); a pin left at 0.1.0 keeps old installs on a copy that never fires it
     -- MoonLoader's D3D font layer: the refcounted font cache, the measurement
     -- and the alignment convention that hud.lua, badge.lua, hud.lua (the mod)
@@ -919,6 +920,7 @@ end
 local saveLogSettings -- assigned once core and Settings exist
 logger = require('akacross.log').new{
     shared = true,
+    name = scriptName,   -- on each line of logs\akacross.log, which every mod shares
     chat = function(text)
         if chatMessageTemp then chatMessageTemp(text, clr_WHITE, clr_GREY) end
     end,
@@ -1033,6 +1035,7 @@ local apply_custom_style, editColor, undoColor = styleM.apply_custom_style, styl
 -- every window now (styleM still exports it for anything else that wants it).
 local customTitleBar, updateButtonColor = styleM.customTitleBar, styleM.updateButtonColor
 local menusM = require('autobind.ui.menus') -- de-globalized: use menusM.* (settings-tab and top-menu renderers)
+local editorM = require('autobind.ui.element_editor') -- the on-screen editor for the text elements
 menusM.init(core)
 local featuresM = require('autobind.features') -- de-globalized: use featuresM.*; owns sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText + the dialogIds registry
 local chatM = require('autobind.chat') -- owns sampev.onServerMessage (single slot; do not redefine here); de-globalized, use chatM.*
@@ -1125,6 +1128,22 @@ isPlayerSpectating = new.bool(false)
 autoReboot_Script = new.bool(false)
 PausedLength = new.int(0)
 statsCmdSent = new.bool(false)
+loginM.setup{
+    rp = rpM,
+    log = require('akacross.log').scope('commands'),
+    allowed = function()
+        return not checkTimer(timers.Muted)
+            and ((not isPlayerAFK[0] and isGameFocused[0]) or isPlayerSpectating[0])
+    end,
+    onStats = function(event)
+        if event == 'welcome' or event == 'sent' then
+            statsCmdSent[0] = true
+        elseif event == 'timeout' or event == 'reset' or event == 'manual' then
+            statsCmdSent[0] = false
+        end
+        -- The reply parser owns its delayed clear, including trailing lines.
+    end,
+}
 ATMObjectId = new.int(19324)
 
 screenRes = imgui.ImVec2(0, 0)
@@ -1195,7 +1214,7 @@ Settings = {
     restoreOpenWindows = new.bool(true)
 }
 
--- Radio and audio: /radio, /playerradio, /hzradio, /loginmusic.
+-- Radio and audio: /gameradio, /playerradio, /hzradio, /loginmusic.
 Radio = {
     noRadio = new.bool(false),
     favoriteRadio = new.int(6),
@@ -2133,8 +2152,30 @@ hudM.init{
     elements = Elements,
     screenRes = screenRes,
     mousePos = mousePos,
-    log = function(msg) logs.hud.warn(msg) end
+    log = function(msg) logs.hud.warn(msg) end,
+    -- the on-screen editor can run without the settings window open
+    editing = function() return editorM.editing() end
 }
+
+-- The text elements are edited on screen, next to the text, rather than from
+-- rows in the settings tabs. See autobind.ui.element_editor.
+editorM.init{
+    hud = hudM,
+    defaults = function() return DefaultElements end,
+    settingsOpen = function() return menu.Settings.window[0] end,
+    setSettingsOpen = function(open) menu.Settings.window[0] = open end,
+    accent = function() return Windows.colors.main end,
+    font = function() return fontData.medium and fontData.medium.ptr end,
+    log = function(msg) logs.hud.warn(msg) end,
+}
+-- Asked before the registry's own closers (later registrations go first), so
+-- Escape lets go of a selected element before it closes the settings window.
+windowM.addEscape(editorM.escapeArmed, editorM.escape)
+-- The editor draws into autobind's ImGui frame without being a registered
+-- window; without this the compositor drops that frame whenever no menu is open.
+if windowM.addContent then
+    windowM.addContent(function() return editorM.standalone() and windowM.LAYER_WINDOW or nil end)
+end
 
 -- Resolution-aware window sizing (see docs/RESPONSIVE_UI_PLAN.md): scale the
 -- fixed-pixel default sizes and title-bar heights by the UI factor, then clamp
@@ -2393,12 +2434,18 @@ startup.runMain = function()
     local lastClaimRefresh = -math.huge
 
     local function mainTick()
+        loginM.tick()
+        isLoadingObjects[0] = loginM.loadingObjects() and true or false
+        loginM.tickStats()
         local ok, result = safeCall("main:listenToFunctions", featuresM.listenToFunctions)
         if not ok then
             logs.features.error("feature tick failed: %s", removeScriptPath(result))
         end
 
         local now = os.clock()
+        -- The local toggle is cheap to inspect and should release/claim
+        -- immediately; only the shared registry read is throttled below.
+        if hudM.syncBadgeClaim then hudM.syncBadgeClaim() end
         if (now - lastClaimRefresh) >= CLAIM_REFRESH then
             lastClaimRefresh = now
             -- Guarded for the same reason as setupClaims: this tick starts
@@ -2511,10 +2558,12 @@ dialogM.register("locker.faction", {
 })
 
 function sampev.onShowDialog(id, style, title, button1, button2, text)
+    loginM.feedDialog()
     return dialogM.dispatch(id, style, title, button1, button2, text)
 end
 
 function sampev.onSendDialogResponse(dialogId, button, listboxId, input)
+    loginM.dialogClosed()
     if featuresM.handleLocalDialogResponse(dialogId, button, listboxId, input) then
         return false -- response to one of our shimmed local dialogs; keep it off the wire
     end
@@ -2552,6 +2601,7 @@ function sampev.onDisplayGameText(style, time, text)
 end
 
 function sampev.onSendClientJoin()
+    loginM.reset()
     vestM.resetAccepterAndBodyguard()
 
     CurrentPlayerInfo.welcomeMessage[0] = false
@@ -2639,6 +2689,7 @@ end
 
 for _, v in ipairs(connectionEvents) do
     sampev[v.listener] = function(reason)
+        loginM.reset()
         local title = v.title
         -- onConnectionRejected is the only one carrying a payload
         if v.key == 'rejected' and tonumber(reason) then
@@ -2695,14 +2746,8 @@ end
 ]]
 function sampev.onShowTextDraw(id, data)
     if type(data) ~= 'table' or type(data.text) ~= 'string' then return end
-    -- guarded: see the manifest note on akacross.textdraw
-    local plain = textdrawM and textdrawM.strip(data.text) or data.text
-
-    if plain:find('Objects loading', 1, true) then
-        isLoadingObjects[0] = true
-    elseif plain:find('Objects loaded', 1, true) then
-        isLoadingObjects[0] = false
-    end
+    loginM.feedTextDraw(data.text)
+    isLoadingObjects[0] = loginM.loadingObjects() and true or false
 end
 
 local bikeBindActive = false
@@ -2766,13 +2811,9 @@ local function d3dPresentTick()
         goto skipOnD3DPresent
     end
 
-    if menu.Settings.window[0] then
-        local ok, result = safeCall("d3d:dragElements", hudM.dragElements)
-        if not ok then
-            logs.hud.error("dragging the elements failed: %s", removeScriptPath(result))
-            goto skipOnD3DPresent
-        end
-    end
+    -- Dragging moved into the ImGui frame with the on-screen editor
+    -- (editorM.render), where a click on a menu is ImGui's and never grabs
+    -- the element underneath.
 
     ::skipOnD3DPresent::
 end
@@ -3396,8 +3437,8 @@ end
 menu.Confirm.onOpen = function() core.invalidateReleasePlan() end
 
 -- /ab perf: UI performance monitor (docs/UI_OPTIMIZATION_PLAN.md Phase A).
--- windows[name] = EMA render ms; allocKB = EMA of Lua heap growth per frame
--- (GC collections show up as drops and are ignored); everything is inert
+-- windows[name] = EMA render ms; allocKB = signed Lua heap delta during UI
+-- submission (not total allocations when GC runs); everything is inert
 -- behind one boolean when disabled.
 perfStats = {
     enabled = false,
@@ -3405,9 +3446,46 @@ perfStats = {
     frameMs = 0,
     allocKB = 0,
     fps = 0,
-    lastFrame = 0,
-    lastMem = 0
+    frameDtMs = 0,
+    gcDrops = 0,
+    skinImages = 0,
+    skinImageLimit = nil,
+    drawCommands = 0, vertices = 0, indices = 0,
+    vertexCapacity = 0, indexCapacity = 0,
+    texturesBefore = {0, 0, 0, 0, 0},
+    texturesAfter = {0, 0, 0, 0, 0},
+    texturesSubmitted = {0, 0, 0, 0, 0},
 }
+
+-- The before-frame hook sees the PREVIOUS completed frame, after presentation
+-- (including deferred presentation). GetDrawData during the draw callback
+-- would be invalid. These are context-wide counts, including the perf overlay.
+local function perfTextureStatus(counts)
+    for i = 1, 5 do counts[i] = 0 end
+    if imgui._IMGUI_VERSION ~= '1.92.8' then return end
+    local textures = imgui.GetPlatformIO().Textures
+    for i = 0, textures.Size - 1 do
+        local status = tonumber(textures.Data[i].Status) + 1
+        counts[status] = (counts[status] or 0) + 1
+    end
+end
+
+local function perfDrawData()
+    local data = imgui.GetDrawData()
+    if data == nil or not data.Valid then return end
+    local modern = imgui._IMGUI_VERSION == '1.92.8'
+    local commands, vertexCapacity, indexCapacity = 0, 0, 0
+    for i = 0, data.CmdListsCount - 1 do
+        local list = modern and data.CmdLists.Data[i] or data.CmdLists[i]
+        commands = commands + list.CmdBuffer.Size
+        vertexCapacity = vertexCapacity + list.VtxBuffer.Capacity
+        indexCapacity = indexCapacity + list.IdxBuffer.Capacity
+    end
+    perfStats.drawCommands, perfStats.vertices, perfStats.indices = commands, data.TotalVtxCount, data.TotalIdxCount
+    perfStats.vertexCapacity, perfStats.indexCapacity = vertexCapacity, indexCapacity
+    for i = 1, 5 do perfStats.texturesBefore[i] = perfStats.texturesSubmitted[i] end
+    perfTextureStatus(perfStats.texturesAfter)
+end
 
 local perfOverlayPos = imgui.ImVec2(10, 220)
 local perfOverlayFlags = imgui.WindowFlags.NoDecoration + imgui.WindowFlags.AlwaysAutoResize
@@ -3417,7 +3495,9 @@ local function renderPerfOverlay()
     imgui.SetNextWindowPos(perfOverlayPos, imgui.Cond.FirstUseEver)
     imgui.SetNextWindowBgAlpha(0.65)
     if imgui.Begin("##ab_perf", nil, perfOverlayFlags) then
-        imgui.Text(string.format("UI %.2f ms | alloc %.1f KB/f | %.0f fps", perfStats.frameMs, perfStats.allocKB, perfStats.fps))
+        imgui.Text(string.format("UI %.2f ms | heap delta %+.1f KB/f | %.0f fps", perfStats.frameMs, perfStats.allocKB, perfStats.fps))
+        imgui.Text(string.format("Images %d | commands %d | vtx %d | idx %d", perfStats.skinImages,
+            perfStats.drawCommands, perfStats.vertices, perfStats.indices))
         for name, ms in pairs(perfStats.windows) do
             imgui.Text(string.format("  %s: %.2f ms", name, ms))
         end
@@ -3425,8 +3505,16 @@ local function renderPerfOverlay()
     imgui.End()
 end
 
+-- The perf window draws outside windowRegistry. Keep its frame in the
+-- compositor even when every menu is closed, just like the standalone editor.
+local function perfContentLayer()
+    return perfStats.enabled and windowM.LAYER_OVERLAY or nil
+end
+if windowM.addContent then windowM.addContent(perfContentLayer) end
+
 local mainFrame = imgui.OnFrame(function() return not terminating end,
 function()
+    if perfStats.enabled then perfDrawData() end
     -- before-frame hook (runs on the render thread, BEFORE NewFrame): the only
     -- safe place to re-bake the font atlas. Slider Apply / resolution change set
     -- uiScaleDirty; the mimgui work is done here, never from a lua_thread.
@@ -3438,19 +3526,17 @@ end,
 function(self)
     if not isSampLoaded() or not isSampAvailable() or not isSampfuncsLoaded() then return end
 
-    local perfT0
+    local perfT0, perfMem0
     if perfStats.enabled then
         perfT0 = os.clock()
-        local mem = collectgarbage("count")
-        local memDelta = mem - perfStats.lastMem
-        if memDelta >= 0 then
-            perfStats.allocKB = perfStats.allocKB * 0.95 + memDelta * 0.05
-        end
-        local frameDt = perfT0 - perfStats.lastFrame
+        perfMem0 = collectgarbage("count")
+        perfStats.skinImages = 0
+        local frameDt = imgui.GetIO().DeltaTime -- backend wall clock, not process CPU time
         if frameDt > 0 and frameDt < 1 then
-            perfStats.fps = perfStats.fps * 0.95 + (1 / frameDt) * 0.05
+            perfStats.frameDtMs = perfStats.frameDtMs == 0 and frameDt * 1000
+                or perfStats.frameDtMs * 0.95 + frameDt * 1000 * 0.05
+            perfStats.fps = 1000 / perfStats.frameDtMs
         end
-        perfStats.lastFrame = perfT0
     end
 
     -- Cursor / input / player-lock is owned entirely by akacross.cursor (see
@@ -3504,17 +3590,23 @@ function(self)
     -- jump above a menu just because a fresh notification arrived.
     notification.RenderNotifications()
     local _, escapeClosed = windowRegistry:render()
+    -- after the menus, so their windows already own the mouse this frame
+    local okEditor, editorErr = pcall(editorM.render)
+    if not okEditor then logs.hud.error("element editor failed: %s", removeScriptPath(tostring(editorErr))) end
     -- Escape is resolved after ImGui refreshes which root window is focused.
     -- Refresh cursor ownership immediately so it drops on the closing frame.
     if escapeClosed then cursorM.update() end
     if perfStats.enabled and perfT0 then
         perfStats.frameMs = perfStats.frameMs * 0.9 + (os.clock() - perfT0) * 1000 * 0.1
-        perfStats.lastMem = collectgarbage("count")
+        local delta = collectgarbage("count") - perfMem0
+        perfStats.allocKB = perfStats.allocKB * 0.95 + delta * 0.05
+        if delta < 0 then perfStats.gcDrops = perfStats.gcDrops + 1 end
         renderPerfOverlay()
     end
     -- Modal content is intentionally submitted last. Unlike passive toasts it
     -- is an interactive window and should sit above every Autobind surface.
     notification.RenderModalNotifications()
+    if perfStats.enabled then perfTextureStatus(perfStats.texturesSubmitted) end
 end)
 
 -- ---------------------------------------------------------------------------
@@ -3561,6 +3653,13 @@ end)
 -- included) because handleWindowDragging drags them via imgui.IsMouseClicked,
 -- and no autobind window locks the player (no entry sets lockPlayer).
 windowRegistry:attachCursor(cursorM, "autobind")
+-- editing the screen text without the settings window needs a pointer too
+cursorM.register("autobind:elementEditor", {
+    condition = function() return editorM.standalone() end,
+    cursor = true,
+    input = true,
+    lock = false,
+})
 windowRegistry:attachLayers("autobind")
 
 -- The shared roleplay facts are derived independently in every Lua state

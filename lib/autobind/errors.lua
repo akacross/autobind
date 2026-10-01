@@ -25,7 +25,7 @@
     and so akacross.downloads keeps the first lanes.configure() call.
 ]]
 
-local M = { _VERSION = '0.1.1' }
+local M = { _VERSION = '0.1.2' }
 
 -- Distribution default: set your project's public DSN here (or per-install
 -- in config/autobind/errors.json). Example:
@@ -398,6 +398,18 @@ function captureError(err, context)
             return
         end
         seen[key] = 1
+
+        -- One line in logs\akacross.log the first time, pointing at the full
+        -- traceback. File only: most call sites report their own failure to
+        -- the player, and this must not say it twice.
+        local okLog, logM = pcall(require, 'akacross.log')
+        if okLog and logM.get then
+            local logger = logM.get()
+            if logger.record then
+                logger.record('error', 'errors', '%s: %s (traceback in logs\\autobind\\errors-%s.log)',
+                    component, message, os.date("%Y-%m-%d"))
+            end
+        end
 
         if not remoteReady() or (sentCount + #queue) >= cfg.maxPerSession then return end
         table.insert(queue, buildEvent(component, message, traceback, context.level))

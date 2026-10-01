@@ -340,3 +340,70 @@ title)` gates them on `Settings.autoReconnect` - when the setting is off the
 event is still reported in chat, it just does not dial back.
 
 Host tests: `luajit lib/akacross/test/reconnect_test.lua` (63 checks).
+
+## On-screen text editor (`require('akacross.element_editor')`, API v1)
+
+`new(options)` returns an independent editor. All selection, hover, drag,
+standalone-session, Settings-restore and panel state is transient. The module
+has `_VERSION`; it creates no frame subscription, cursor consumer, thread or
+saved configuration. AutoBind and HUD provide their own thin data adapters.
+
+Required callbacks:
+
+| Option | Contract |
+|---|---|
+| `items()` | Return a dense array of descriptors in renderer draw order each frame. Hit testing walks it backwards. Include disabled and empty text parts. |
+| `setField(key, fieldPath, value)` | Change exactly one supported field. Paths are `enabled`, `align`, `font`, `size`, `flags.<key>` and `colors.<key>`. Rebuild a font only when its family, size or supported flags actually change. |
+| `setPosition(key, screenX, screenY)` | Write the screen-space alignment point through the consumer's coordinate model (HUD subtracts the existing anchor, without changing it). |
+| `reset(key)` | Restore only this text item from shipped defaults; rebuild its font only if its font specification changed. |
+
+Each descriptor contains:
+
+```lua
+{
+    key = 'weapon.ammo', label = 'Weapon / Ammo', text = '12 / 48',
+    enabled = true,
+    bounds = {left = 800, top = 100, width = 70, height = 16}, -- or nil
+    position = {x = 870, y = 100}, -- alignment point, not glyph left edge
+    align = 'right', -- left, center, right
+    font = 'Arial', size = 10,
+    flags = {{key = 'bold', label = 'Bold', value = true}},
+    colors = {{key = 'text', label = 'Text', value = 0xFFFFFFFF}},
+}
+```
+
+Bounds must come from the active renderer's actual text measurements. The
+shared editor supplies discoverable ghost boxes for disabled/empty text;
+creating a ghost never changes configuration. `flags` and `colors` are dense
+arrays containing only fields that the item supports; either may be empty.
+Colors use the consumer's existing ARGB values and RGB edits preserve alpha.
+The panel uses `akacross.ui.fontCombo` and clamps font size to 4–72.
+
+Optional callbacks/options: `settingsOpen()`, `setSettingsOpen(bool)`,
+`editWhenSettingsOpen` (default false), `beforeOpen()`, `accent()` (ImVec4),
+`font()` (ImFont pointer), `scale(designPixels)`, `icon(portableName)` and
+`log(error)`. Missing icons fall back to text. `beforeOpen` runs before
+Settings is hidden; HUD uses it to cancel native part/anchor dragging.
+For compatibility with an existing geometry owner, an adapter can supply
+`beginDrag(key, mx, my)` (returns true if accepted), `moveDrag(mx, my)` and
+`endDrag()`. AutoBind uses these to retain its HUD module's drag clamping;
+input decisions and the drag session still belong to the shared editor.
+
+| Instance method | Behavior |
+|---|---|
+| `editor:open(optionalKey)` | Start standalone editing, optionally select an item, hide open Settings and remember to restore it. |
+| `editor:close()` | Release drag/selection, end the session and restore Settings if it was open at launch. |
+| `editor:editing()` | Standalone, or Settings open with `editWhenSettingsOpen=true`. |
+| `editor:standalone()` | Whether the explicit standalone session is active. |
+| `editor:selected()` | Selected stable key, or nil. |
+| `editor:escapeArmed()` | Whether the editor should take Escape. |
+| `editor:escape()` | First release/deselect; with no selection, close standalone editing. |
+| `editor:render()` | Draw outlines, ghosts, panel and Done bar; process ImGui mouse input. Render/adapter errors are contained and passed to `log`. |
+
+Consumers call `render()` after `windows:render()` and before modal
+notifications. They register standalone compositor content at
+`windowM.LAYER_WINDOW`, a cursor/input consumer (`lock=false`) after cursor
+setup, and an Escape closer after the Settings closer. The shared editor uses
+ImGui mouse state and `WantCaptureMouse`; the shared cross-mod gate remains
+responsible for excluding clicks owned by other scripts. HUD skips `hudMove`
+throughout standalone editing; normal Settings use retains its native editor.

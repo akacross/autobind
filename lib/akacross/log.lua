@@ -1,5 +1,6 @@
 --[[
-    akacross.log - leveled logging with a chat sink and a console sink.
+    akacross.log - leveled logging with a chat sink, a console sink and a
+    file sink (logs/akacross.log).
 
     WHY
 
@@ -21,6 +22,17 @@
     The console (print, which MoonLoader writes to moonloader.log) takes the
     same and never less than warn, so errors are always on record whatever the
     player chose for chat.
+
+    THE FILE (0.2.0). moonloader.log is every script's output, starts over
+    every game session, and is where warnings used to be the only thing kept.
+    A shared logger also writes moonloader/logs/akacross.log: the same lines
+    as the console plus info, each with the time, the script and the area, so
+    what a mod did can be read back after the game is closed. Every script
+    using this module appends to the one file; each line names its script.
+    It is opened when the saved levels load, rotated to akacross.old.log at
+    that moment when it has grown past ROTATE_AT, and flushed per line (the
+    Windows C runtime has no real line buffering, and a crash must not take
+    the last lines with it).
 
     An area is the part of the mod a message comes from ('capture', 'vest').
     Turning one on shows its debug lines without raising the level for
@@ -59,7 +71,7 @@
     PURE LUA. No natives: the sinks are injected, so tests drive it with fakes.
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.2.1' }
 
 -- ---------------------------------------------------------------------------
 -- Levels
@@ -129,6 +141,24 @@ function M.decodeAreas(s)
     return t
 end
 
+--[[
+    guess(text) -> level, for a line that arrives already written: a library's
+    `log = function(msg)` hook, which has one string and no level. Errors and
+    warnings must not drop to info, or they would leave moonloader.log; words
+    are all there is to go on.
+]]
+local ERROR_WORDS = {'error', 'failed', 'fail:', 'cannot', 'could not', 'unreadable', 'crash',
+                     'attempt to', 'stack traceback'}
+local WARN_WORDS = {'warn', 'missing', 'unavailable', 'not available', 'invalid', 'unknown',
+                    'skipp', 'refus', 'stale', 'unverified', 'timed out', 'retry',
+                    'not supported', 'did not', 'note:', 'disabled'}
+function M.guess(text)
+    local t = tostring(text):lower()
+    for _, w in ipairs(ERROR_WORDS) do if t:find(w, 1, true) then return M.ERROR end end
+    for _, w in ipairs(WARN_WORDS) do if t:find(w, 1, true) then return M.WARN end end
+    return M.INFO
+end
+
 local function stripTags(s)
     if not s:find('{', 1, true) then return s end
     return (s:gsub('{%x%x%x%x%x%x}', ''))
@@ -139,6 +169,40 @@ end
 -- ---------------------------------------------------------------------------
 local BUFFER_MAX = 200
 local REPEAT_KEYS_MAX = 256
+local ROTATE_AT = 1024 * 1024
+M.FILE_NAME = 'akacross.log'
+
+--[[
+    MoonLoader's natives, looked up as ordinary globals and not with
+    rawget(_G, ...): a host that hands scripts their API through the chunk's
+    environment (moondev does) has them there and not in _G, and a plain read
+    of an absent one is just nil.
+]]
+local function native(name)
+    if name == 'getWorkingDirectory' then return getWorkingDirectory end
+    if name == 'thisScript' then return thisScript end
+    if name == 'createDirectory' then return createDirectory end
+end
+
+--- Where the shared file goes in MoonLoader, or nil outside it.
+function M.defaultFilePath()
+    local wd = native('getWorkingDirectory')
+    if type(wd) ~= 'function' then return nil end
+    local ok, dir = pcall(wd)
+    if not ok or type(dir) ~= 'string' then return nil end
+    return dir .. '\\logs\\' .. M.FILE_NAME
+end
+
+-- Session headers already written by this Lua state, by path: the fallback
+-- logger and the shared one can both open the file in one script.
+local headed = {}
+
+local function scriptName()
+    local ts = native('thisScript')
+    if type(ts) ~= 'function' then return nil end
+    local ok, scr = pcall(ts)
+    return ok and type(scr) == 'table' and scr.name or nil
+end
 
 --[[
     new{...}
@@ -154,6 +218,12 @@ local REPEAT_KEYS_MAX = 256
       buffer              default true - hold messages until load()
       shared              make this THE logger of the script, the one
                           M.scope() and M.get() hand out
+      file                path of the log file; true for logs/akacross.log,
+                          false for none. Default: on for a shared logger
+                          inside MoonLoader, off otherwise
+      fileFloor           default M.INFO - the file always takes this much
+      name                script name on each file line; default thisScript()
+      openFile(path, mode) defaults to io.open; the tests inject one
 ]]
 local pendingAreas = {}   -- scopes made through M.scope before any logger
 
@@ -170,11 +240,68 @@ function M.new(opts)
     -- below, and the wrapper would drop the logger this is called with.
     local onChange = opts.onChange
     local chatSink = opts.chat
-    local consoleSink = opts.console or print
+    -- print looked up when used, not when made: a test (or anything else)
+    -- that replaces print later is still who hears it
+    local consoleSink = opts.console or function(s) print(s) end
     local now = opts.now or os.clock
     local window = opts.repeatWindow or 5
     local buffered = (opts.buffer ~= false) and {} or nil
     local repeats, repeatCount = {}, 0
+
+    local filePath = opts.file
+    if filePath == true or (filePath == nil and opts.shared) then filePath = M.defaultFilePath() end
+    if type(filePath) ~= 'string' then filePath = nil end
+    local fileFloor = M.level(opts.fileFloor) or M.INFO
+    local openFile = opts.openFile or io.open
+    local fileName = opts.name
+    local fileHandle          -- opened on the first line
+    self.filePath = filePath
+
+    -- Open, rotating first when the file has grown too big. Any failure turns
+    -- the file off for this logger and says so once on the console, rather
+    -- than trying again on every line.
+    local function openLog()
+        if fileHandle then return fileHandle end
+        if not filePath then return nil end
+        local dir = filePath:match('^(.*)[/\\]')
+        local mk = native('createDirectory')
+        if dir and type(mk) == 'function' then pcall(mk, dir) end
+        local existing = openFile(filePath, 'rb')
+        if existing then
+            local size = existing:seek('end') or 0
+            existing:close()
+            if size > ROTATE_AT then
+                local old = filePath:gsub('%.log$', '') .. '.old.log'
+                os.remove(old)
+                -- another script may hold it open; then it just keeps growing
+                os.rename(filePath, old)
+            end
+        end
+        local f, err = openFile(filePath, 'ab')
+        if not f then
+            filePath, self.filePath = nil, nil
+            pcall(consoleSink, '[WARN] log: cannot write ' .. tostring(M.FILE_NAME) .. ': ' .. tostring(err))
+            return nil
+        end
+        fileHandle = f
+        fileName = fileName or scriptName() or '?'
+        if not headed[filePath] then
+            headed[filePath] = true
+            f:write(('---- %s  %s started ----\r\n'):format(os.date('%Y-%m-%d %H:%M:%S'), fileName))
+            f:flush()
+        end
+        return f
+    end
+
+    local function fileWrite(line)
+        local f = openLog()
+        if not f then return end
+        local ok = pcall(function()
+            f:write(os.date('%Y-%m-%d %H:%M:%S'), '  ', fileName, '  ', line, '\r\n')
+            f:flush()
+        end)
+        if not ok then fileHandle = nil end
+    end
 
     -- Every function here works called either way, log.warn(...) or
     -- log:warn(...): a colon call hands the table in first, and is dropped.
@@ -186,21 +313,24 @@ function M.new(opts)
     end
 
     -- What each sink takes for one area: chat takes the level (an area can
-    -- only raise it), the console takes the same and never less than the floor.
+    -- only raise it), the console takes the same and never less than its
+    -- floor, and the file the same as the console and never less than its own.
     local function levels(cat)
         local chat = self.level
         local raised = cat and self.areas[cat]
         if raised and raised > chat then chat = raised end
         local console = chat > floor and chat or floor
+        local file = 0
+        if filePath then file = console > fileFloor and console or fileFloor end
         if not chatSink then chat = 0 end
-        return chat, console
+        return chat, console, file
     end
 
     -- Would a message at `level` in `cat` reach any sink right now?
     local function isEnabled(level, cat)
         if buffered then return true end
-        local chat, console = levels(cat)
-        return level <= chat or level <= console
+        local chat, console, file = levels(cat)
+        return level <= chat or level <= console or level <= file
     end
 
     local function format(fmt, ...)
@@ -239,13 +369,16 @@ function M.new(opts)
     end
 
     local function emit(level, cat, text)
-        local chat, console = levels(cat)
-        if level > chat and level > console then return end
+        local chat, console, file = levels(cat)
+        if level > chat and level > console and level > file then return end
         text = fold(level, cat, text)
         if not text then return end
         local head = cat and (cat .. ': ') or ''
         if level <= console then
             pcall(consoleSink, ('[%s] %s%s'):format(M.NAMES[level]:upper(), head, stripTags(text)))
+        end
+        if level <= file then
+            fileWrite(('%-5s %s%s'):format(M.NAMES[level]:upper(), head, stripTags(text)))
         end
         if level <= chat then
             pcall(chatSink, ('{%06x}%s{FFFFFF} %s%s'):format(M.COLORS[level], M.NAMES[level], head, text), level)
@@ -259,8 +392,8 @@ function M.new(opts)
             end
             return
         end
-        local chat, console = levels(cat)
-        if level > chat and level > console then return end
+        local chat, console, file = levels(cat)
+        if level > chat and level > console and level > file then return end
         emit(level, cat, format(fmt, ...))
     end
 
@@ -279,6 +412,15 @@ function M.new(opts)
         function L.log(level, fmt, ...)
             level = M.level(level)
             if level and level > 0 then return write(level, cat, fmt, ...) end
+        end
+        --- L.line(text): one finished line, level guessed from its words and
+        --- a leading "[TAG] " or "akacross.<lib>: " dropped. For `log = print`
+        --- style hooks.
+        function L.line(text)
+            text = tostring(text):gsub('^%[[%w_%-%. ]+%]%s*', '')
+            -- a library that names itself ("akacross.claims: ..."): the area says it
+            text = text:gsub('^akacross%.[%w_]+:%s*', '')
+            return write(M.guess(text), cat, '%s', text)
         end
         --- Would L.<level>(...) print anything right now? For guarding work
         --- that only exists to build a message.
@@ -315,7 +457,18 @@ function M.new(opts)
         if buffered then
             local pending = buffered
             buffered = nil
-            for _, m in ipairs(pending) do emit(m[1], m[2], m[3]) end
+            -- the session header goes in even when nothing else does, so the
+            -- file shows every start and the next line has a context
+            openLog()
+            for _, m in ipairs(pending) do
+                if m[4] then
+                    if filePath then
+                        fileWrite(('%-5s %s%s'):format(M.NAMES[m[1]]:upper(), m[2] and (m[2] .. ': ') or '', stripTags(m[3])))
+                    end
+                else
+                    emit(m[1], m[2], m[3])
+                end
+            end
         end
         return self
     end
@@ -362,6 +515,30 @@ function M.new(opts)
         return {level = self.level, areas = M.encodeAreas(self.areas)}
     end
 
+    --[[
+        record(level, area, fmt, ...) - the file only, never chat or the
+        console. For a line that belongs on record but whose caller already
+        told the player (an error handler whose call site logs its own
+        failure), so it is not shown twice.
+    ]]
+    function self.record(level, cat, fmt, ...)
+        level = M.level(level)
+        if not level or level == 0 or not filePath then return end
+        cat = cat and tostring(cat):lower() or nil
+        local text = format(fmt, ...)
+        if buffered then
+            if #buffered < BUFFER_MAX then buffered[#buffered + 1] = {level, cat, text, true} end
+            return
+        end
+        local head = cat and (cat .. ': ') or ''
+        fileWrite(('%-5s %s%s'):format(M.NAMES[level]:upper(), head, stripTags(text)))
+    end
+
+    --- Close the file; the next line written opens it again.
+    function self.close()
+        if fileHandle then pcall(fileHandle.close, fileHandle); fileHandle = nil end
+    end
+
     --- Sorted list of every area a scope was made for.
     function self.knownAreas()
         local list = {}
@@ -382,6 +559,24 @@ function M.new(opts)
             <area>         toggle one area's debug lines
             <area> <level> raise one area to a chosen level (or `off`)
     ]]
+    --[[
+        reply(args, usage, send) - run command() and show its lines: the one
+        call a mod's `log` subcommand needs. `send(line)` defaults to chat
+        with the script's name, or the console before SA-MP is up.
+    ]]
+    function self.reply(args, usage, send)
+        send = send or function(line)
+            local chat = rawget(_G, 'sampAddChatMessage') or sampAddChatMessage
+            local up = rawget(_G, 'isSampAvailable') or isSampAvailable
+            if type(chat) == 'function' and type(up) == 'function' and up() then
+                chat(('{9A9A9A}[%s]{FFFFFF} %s'):format(fileName or scriptName() or 'log', line), -1)
+            else
+                print(line)
+            end
+        end
+        for _, line in ipairs(self.command(args, usage)) do pcall(send, line) end
+    end
+
     function self.command(args, usage)
         usage = usage or 'log'
         local a, b = tostring(args or ''):lower():match('^%s*(%S*)%s*(%S*)')
@@ -395,9 +590,13 @@ function M.new(opts)
 
         if a == '' then
             if self.level == M.OFF then
-                add('Logging is off. Errors and warnings still go to moonloader.log.')
+                add('Nothing in chat. Errors and warnings still go to moonloader.log.')
             else
                 add(('Showing %s and above in chat.'):format(M.name(self.level)))
+            end
+            if filePath then
+                local _, _, fileLevel = levels(nil)
+                add(('Also written to logs\\%s (%s and above).'):format(M.FILE_NAME, M.name(fileLevel)))
             end
             local on = {}
             for _, area in ipairs(self.knownAreas()) do
@@ -459,11 +658,132 @@ end
 -- ---------------------------------------------------------------------------
 local fallback
 
---- The shared logger, or - when the script never made one - a plain console
---- logger at the defaults, so a module loaded on its own still works.
+--[[
+    setup{name =, chat =, level =, ...} -> the script's shared logger, made
+    the first time and handed back after that.
+
+    For a mod with no saved logging settings (every one but autobind, today):
+    unlike new{shared = true} there is no startup buffer, because there is no
+    config load to wait for - lines go out as they are written. Any option of
+    new() can be passed; `shared` is implied.
+]]
+--[[
+    SAVED LEVELS FOR MODS WITHOUT A CONFIG FOR THEM.
+
+    What `/<mod> log` sets has to survive a restart, and none of the mods
+    other than autobind has a config field for it. So setup() keeps them in
+    one small file, config\akacross\log.txt, a line per script:
+
+        <script>\t<level>\t<areas>
+
+    Read when the logger is made, rewritten (this script's line only) when the
+    player changes something. Several scripts share the file, so a write
+    re-reads it first rather than writing back what it read at startup.
+]]
+M.STATE_FILE = 'log.txt'
+
+function M.statePath()
+    local wd = native('getWorkingDirectory')
+    if type(wd) ~= 'function' then return nil end
+    local ok, dir = pcall(wd)
+    if not ok or type(dir) ~= 'string' then return nil end
+    return dir .. '\\config\\akacross\\' .. M.STATE_FILE
+end
+
+local function readStates(path, open)
+    local states, order = {}, {}
+    local f = path and open(path, 'rb')
+    if not f then return states, order end
+    for line in (f:read('*a') or ''):gmatch('[^\r\n]+') do
+        local name, level, areas = line:match('^([^\t]+)\t([^\t]*)\t?(.*)$')
+        if name then
+            if not states[name] then order[#order + 1] = name end
+            states[name] = {level = level, areas = areas}
+        end
+    end
+    f:close()
+    return states, order
+end
+
+local function writeState(path, open, name, state)
+    local states, order = readStates(path, open)
+    if not states[name] then order[#order + 1] = name end
+    states[name] = {level = M.name(state.level), areas = state.areas or ''}
+    local dir = path:match('^(.*)[/\\]')
+    local mk = native('createDirectory')
+    if dir and type(mk) == 'function' then pcall(mk, dir) end
+    local f, err = open(path, 'wb')
+    if not f then return false, err end
+    for _, n in ipairs(order) do
+        f:write(('%s\t%s\t%s\r\n'):format(n, states[n].level, states[n].areas))
+    end
+    f:close()
+    return true
+end
+
+--[[
+    setup{name =, chat =, level =, ...} -> the script's shared logger, made
+    the first time and handed back after that.
+
+    For a mod with no saved logging settings of its own (every one but
+    autobind): no startup buffer, because there is no config load to wait
+    for; chat defaults to SA-MP's chat under the script's name; and the level
+    and areas are loaded from, and saved to, config\akacross\log.txt
+    (`state = false` to opt out, or `state = path`). Any option of new() can
+    be passed; `shared` is implied.
+]]
+function M.setup(opts)
+    if M.shared then return M.shared end
+    local o = {}
+    for k, v in pairs(opts or {}) do o[k] = v end
+    o.shared = true
+    if o.buffer == nil then o.buffer = false end
+    local name = o.name or scriptName()
+    o.name = name
+    if o.chat == nil then
+        o.chat = function(text)
+            local chat = rawget(_G, 'sampAddChatMessage') or sampAddChatMessage
+            local up = rawget(_G, 'isSampAvailable') or isSampAvailable
+            if type(chat) == 'function' and type(up) == 'function' and up() then
+                chat(('{9A9A9A}[%s]{FFFFFF} %s'):format(name or 'log', text), -1)
+            end
+        end
+    end
+    local path = o.state
+    if path == nil or path == true then path = M.statePath() end
+    if path == false or not name then path = nil end
+    local open = o.openFile or io.open
+    if path then
+        local userChange = o.onChange
+        o.onChange = function(lg)
+            local ok, err = writeState(path, open, name, lg.state())
+            if userChange then userChange(lg) end
+            if not ok then error('cannot save ' .. tostring(path) .. ': ' .. tostring(err)) end
+        end
+    end
+    local lg = M.new(o)
+    if path then
+        local saved = readStates(path, open)[name]
+        if saved then lg.load{level = saved.level, areas = saved.areas} end
+    end
+    lg.statePath = path
+    return lg
+end
+
+--[[
+    The shared logger, or - when the script has not made one (yet) - a
+    logger at the defaults, so a module loaded on its own still works.
+
+    The libraries log through here during startup (akacross.deps repairing
+    files, the texture loader), before the entry gets to setup(), and a mod
+    that stops in its repair stage never gets there at all. So the fallback
+    writes the file too, inside MoonLoader: those lines are on record either
+    way, under the script's name, and nothing depends on a logger that may
+    never come.
+]]
 function M.get()
     if M.shared then return M.shared end
-    if not fallback then fallback = M.new{buffer = false} end
+    if not fallback then fallback = M.new{buffer = false, file = true} end
     return fallback
 end
 
@@ -486,7 +806,7 @@ function M.scope(cat)
         return bound
     end
     local L = {category = cat}
-    for _, name in ipairs({'error', 'warn', 'info', 'debug', 'trace', 'log', 'enabled'}) do
+    for _, name in ipairs({'error', 'warn', 'info', 'debug', 'trace', 'log', 'line', 'enabled'}) do
         L[name] = function(a, ...)
             if a == L then return target()[name](...) end
             return target()[name](a, ...)

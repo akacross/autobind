@@ -1,6 +1,51 @@
 {
     "entries": [
         {
+            "version": "2.2.0",
+            "date": "09/27/26",
+            "changes": [
+                "Embedded Shpongle FLAC artwork with zero-valued picture-tag dimensions now uses the actual image dimensions and retains priority over folder covers.",
+                "Fixed artwork readiness, folder-cover paths and missing-image completion; added album-named cover discovery and verified real artwork in Wine/MoonDev. Added saved Audio output selection for initialized BASS devices, affecting only Radio's channel.",
+                "MoonDev-verified interface refinements add evenly spaced settings columns, wider volume sliders with original-size icons, aligned seek timing and full-width library search. An isolated preview fixture supports visual checks without changing saved settings.",
+                "Fixed overlapping playback toggles and aligned mute buttons with volume sliders. Optional Background play keeps playback and automatic advancement active while unfocused without overriding manual pauses.",
+                "Radio checks for silent BASS device routing, moves its channel to an initialized audible output or falls back to MoonLoader, and logs output/volume diagnostics. Workers no longer try to copy MoonLoader native preload functions into lanes.",
+                "Radio separates Play on startup from Automatically play next. Startup defaults off and automatic queue advancement defaults on; saved playback flags no longer override startup preferences.",
+                "Music browsing now includes an album sidebar, title/artist/album search, sort options, Play selection and detailed library/queue rows. Background decode-only indexing reads local tags and durations without interrupting playback.",
+                "Radio now owns direct BASS channels with independent volume/mute, background station connections, seeking, ten-second skips and automatic MoonLoader fallback. The bundled native helper safely retires stalled connects after Lua unload.",
+                "Now Playing shows radio/local title and artist metadata, optional song notifications and a timestamped 20-title history with clipboard actions.",
+                "Now Playing displays bounded ID3v2/FLAC embedded covers, common sibling images or optional per-station local/HTTP(S) artwork, with asynchronous discovery and stale-texture cleanup.",
+                "Modern shared Akacross controls add icon transport, repeat/shuffle, a rounded marquee HUD, hover volume, editable station rows, drag ordering and optional playback hotkeys.",
+                "The Library hides queued files using cached normalized-path membership. Search, Add all, Play next, duplicate prevention and confirmed queue clearing keep library and queue synchronized.",
+                "Existing Radio 2.1.0 settings remain compatible, including legacy selected pages. Backup recovery, stale connection cleanup and native ImGui/FLAC compatibility are covered by expanded tests."
+            ]
+        },
+        {
+            "version": "1.8.32b67",
+            "date": "09/29/26",
+            "changes": [
+                "The screen text is edited on screen: with Settings open every text element is outlined; click one for its own panel (shown, alignment, font, size, style flags, colours, exact X/Y, Reset). Settings > Display > Edit screen text edits with the settings window out of the way.",
+                "Autobind keeps a log file, moonloader/logs/akacross.log (info and above, rotated at 1 MB). Settings > Display > Logging and /ab log say where it is.",
+                "Text can be dragged right up to the screen edge when hud draws through ImGui, and a click on a menu no longer grabs a text element under it.",
+                "The font list no longer widens across the screen and is no longer empty the first time it opens.",
+                "Autobind's game radio command is now /gameradio, so it no longer clashes with the Radio mod's /radio."
+            ]
+        },
+        {
+            "version": "1.8.32b66",
+            "date": "09/29/26",
+            "changes": [
+                "The faction badge is drawn once: autobind claims it only while its Badge element is enabled and releases it when switched off, so badge.lua takes over straight away."
+            ]
+        },
+        {
+            "version": "1.8.32b65",
+            "date": "09/27/26",
+            "changes": [
+                "Login /stats waits for spawn and object streaming, then retries only once if no reply arrives within eight seconds. User commands are no longer swallowed during object loading.",
+                "Shared login timing spaces the storage read and Horizon wanted refresh after stats. /ab detectmode uses the same bounded in-flight guard; /ab log debug explains the sequence."
+            ]
+        },
+        {
             "version": "1.8.32b64",
             "date": "09/24/26",
             "changes": [

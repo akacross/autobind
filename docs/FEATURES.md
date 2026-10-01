@@ -52,8 +52,17 @@ A rendered world map with zoom/drag, click-to-waypoint, gang zones, radar
 blips (atlas sprites), checkpoints, vehicles, nearby players, a compass, and
 a rotating-map mode that follows the camera (matrix math via a native
 `Find3rdPersonCamTargetVector` call). Runs as a fullscreen FastMap (default
-bind `M`, hold-to-view) and a persistent MiniMap overlay. HD map texture
-optional; icon scales per element type in the FastMap tab.
+bind `M`, hold-to-view) and a persistent MiniMap overlay. Two map images:
+the drawn map, or the satellite one with the HD toggle. Each is a 4096 px
+overview plus detail tiles streamed per cell as you zoom in (fastmap.tiles:
+512 px tiles for the drawn map, 512 and 1024 px for the satellite). The full
+map zooms to 4x; the satellite map stays sharp all the way, and the drawn map,
+whose source holds 512 px a cell, is magnified about 2x at the very top. Icon
+scales per element type in the FastMap tab. The Compass and Style tabs set each
+map's look separately: the compass (show, north only, colours, border,
+rounding, letter size and font, distance from the edge, opacity), marker
+outlines and colours, gang zone opacity, and the map image's brightness and
+opacity.
 
 FastMap and MiniMap visibility are independent. The MiniMap stays available
 while the fullscreen map is open and is layered above it; it can be moved only
@@ -139,6 +148,27 @@ Draggable screen text (edit mode from the settings window): Offered To,
 Offered From, Peds count, Auto Find target, Last Backup, and a faction badge
 colored by player color. Per-element fonts, sizes, flags (bold/border/
 shadow...), colors, and alignment via the font menu widgets.
+
+## HUD: Edit Text On Screen
+
+In HUD Settings > Elements, **Edit Text On Screen** opens the shared text
+editor and temporarily hides Settings. Select or drag any of HUD's 19 text
+parts, then edit visibility, alignment, font family, size, supported style
+flags, color or screen X/Y. Hidden and empty text has a labeled ghost box.
+Dragging preserves the selected anchor and changes its relative offsets.
+Reset restores only the selected text part, leaving sibling parts and anchors
+alone. Bars, icons and stars are not included in this text editor.
+
+**Done** restores Settings. Escape first deselects/releases the item; a second
+Escape closes editing and restores Settings. Opening Settings alone does not
+start this mode. Its existing mouse/anchor editor and the Elements menu font
+editor remain available, including alignment, style flags, installed-font
+picker, size buttons (4–72), anchor selection, offsets and text color.
+
+AutoBind uses the same shared editor while Settings is open and through its
+standalone **Edit screen text** action. Both workflows retain its six text
+items and their existing drag geometry. Editor sessions are never saved in
+either mod's configuration.
 
 ## Chat dispatch & rewriting (chat.lua)
 
