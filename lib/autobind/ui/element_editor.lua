@@ -1,5 +1,5 @@
 -- AutoBind's cdata/config adapter for the shared on-screen text editor.
-local M = { _VERSION = '0.2.0' }
+local M = { _VERSION = '0.2.2' }  -- 0.2.2: items are `shown` (autobind.hud draws switched-off text while editing); 0.2.1: edits in place while the layout is edited (opts.editWhen), not while the settings window is open
 local shared = require('akacross.element_editor')
 local scaleM = require('akacross.scale')
 local ffi = require('ffi')
@@ -44,7 +44,9 @@ function M.init(opts)
                     end
                     items[#items + 1] = {
                         key = key, label = TITLES[key] or key, text = b and b.text or '',
-                        enabled = c.enable[0], position = {x = c.pos.x, y = c.pos.y},
+                        -- shown: autobind.hud draws a switched-off element's
+                        -- text too while the editor is up (preview mode)
+                        enabled = c.enable[0], shown = true, position = {x = c.pos.x, y = c.pos.y},
                         bounds = b and {left = b.left, top = b.top, width = b.w, height = b.h},
                         align = str(c.align), font = str(c.font), size = c.size[0], flags = flags, colors = colors,
                     }
@@ -84,7 +86,9 @@ function M.init(opts)
         end,
         beginDrag = hud.beginDrag, moveDrag = hud.moveDrag, endDrag = hud.endDrag,
         settingsOpen = opts.settingsOpen, setSettingsOpen = opts.setSettingsOpen,
-        editWhenSettingsOpen = true, accent = opts.accent, font = opts.font,
+        -- in place while the layout is edited (akacross.window), not whenever
+        -- the settings window is open: a stray click must not shove an element
+        editWhen = opts.editWhen, accent = opts.accent, font = opts.font,
         scale = scaleM.f, icon = function(name) return fa['ICON_FA_' .. name] end, log = opts.log,
     }
     return M

@@ -1,5 +1,57 @@
 # Crash Analysis - HQ Dispatch Broadcast Null-Pointer
 
+> **Where crash triage lives now (2026-10-06).** Triage moved to its own repo,
+> **gitlab.com/akacross/crashtriage** (clone:
+> `/mnt/data/Projects/samp/crashtriage`): the raw dumps, the findings for each,
+> `tools/crashmatch.py` (names the faulting module from a SA-MP crash report
+> despite ASLR) and `docs/KNOWN-CRASHES.md` to check *before* working a new one.
+> Everything below this box is the July record, kept as it was written.
+>
+> | Family on this page | Report in crashtriage | Resolved to |
+> | --- | --- | --- |
+> | HQ dispatch (#1-#5) | `reports/2026-07-18-hq-dispatch/` | `lua51.dll+0x4C713` - `strlen` on a null C string |
+> | Crash #6, render-time | `reports/2026-07-19-samp-textdraw/` | `samp.dll+0xF6E3` - bogus `this`, called from modloader |
+> | Crashes #7-#9, D3DX render | `reports/2026-07-22-d3dx-render/` | `d3dx9_43.dll+0x1C77F1` - draw during device teardown |
+> | (later) open.mp spawn | `reports/2026-07-31-ompclient-spawn/` | `omp-client.dll+0xC463E` - `__fastfail` |
+> | (later) samp game text | `reports/2026-08-18-samp-gametext/` | `samp.dll+0xA0D03` |
+> | (later) modloader startup | `reports/2026-08-31-wolly-startup/` | `modloader.asi+0xA34E` - pause-menu injection |
+> | (later) render fault | `reports/2026-08-31-wolly-present/` | unidentified, not reproducing |
+> | (later) lanes abort, ~30 s in | `docs/KNOWN-CRASHES.md` #8 | `core.dll+0xFAC1` (lanes) - `CreateThread` out of address space; fixed in `akacross.textures` 0.3.1 |
+>
+> **Two conclusions below changed when the dumps were re-checked against the
+> binaries** - prefer the repo:
+>
+> - The HQ dispatch fault is a `strlen` loop reading through a **null C
+>   string** - `ffi.string(NULL)` from the unguarded player-pool scan. The
+>   competing colour-path theory does not fit the machine code.
+> - Crash #6's `0x03F20000` was never an unidentified module: it is the crash
+>   report's own **samp.dll base**, so the fault was inside SA-MP, called from
+>   `modloader.asi`.
+>
+> **The two conventions that came out of it, and that code comments cite as
+> "CRASH_ANALYSIS step 0":**
+>
+> - **Render callbacks are gated on terminate.** Every script that draws keeps
+>   a file-local `terminating` flag, set as the *first* statement of
+>   `onScriptTerminate` and checked in every OnFrame condition and present
+>   handler, so nothing draws while the D3D device is released on `/q`
+>   (autobind, autofps, autologin, badge, carbCrosshair, driving, fastmap,
+>   gamesettings, hitinformer, hud, keybinds, sensitivity, snipertoys,
+>   vstorage, wanted; radio's UI uses its own `alive`/`ready` gate;
+>   Script-Helper still has none). Verify the flag is a real upvalue:
+>   `luajit -bl <script> | grep 'G\(GET\|SET\).*"terminating"'` must print
+>   nothing.
+> - **Player ids go through one validated chokepoint** (`isValidPlayerId` /
+>   `safeGetPlayerColor` in autobind and fastmap, `akacross.player` for shared
+>   reads): `-1` is truthy in Lua and walks straight through
+>   `if playerId then` into a pool index of `[-1]`.
+>
+> **Sending a new crash for triage:** ask for the raw report text
+> **verbatim** - never a summary or a tidied copy, a dropped line loses a
+> stack slot - and a zip of every loose `.asi` and `.dll` in their GTA folder.
+> Byte matching cannot bridge a version difference, so their own binaries are
+> the whole game.
+
 Analysis of three SA-MP 0.3.7 client crash reports (`crash.txt`, `crash 2.txt`,
 `crash 3.txt`, from `/mnt/data/Downloads/`). All three are **the same crash**.
 

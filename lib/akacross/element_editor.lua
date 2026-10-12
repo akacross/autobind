@@ -5,12 +5,17 @@
     setField(key, path, value), setPosition(key, screenX, screenY), reset(key).
     A descriptor has key, label, text, enabled, bounds (nil or
     {left, top, width, height}), position={x,y} (alignment point), align,
-    font, size, flags={{key,label,value},...}, colors={{key,label,value},...}.
+    font, size, flags={{key,label,value},...}, colors={{key,label,value},...},
+    and optionally shown (true: the consumer draws this item's text even while
+    it is switched off - it is then boxed like any other, tagged "(hidden)",
+    instead of a ghost label written over that text).
     Color values are ARGB. Supported paths: enabled, align, font, size,
     flags.<key>, colors.<key>. Consumers validate fields and rebuild fonts
     only when the font specification changes; reset affects one item only.
 
     Optional: settingsOpen(), setSettingsOpen(bool), editWhenSettingsOpen,
+    editWhen() (edit in place while it is true - the layout edit; the wheel over
+    an element then steps its size),
     beforeOpen(), accent() -> ImVec4, font() -> ImFont*, scale(pixels),
     icon(portableName), log(error). Legacy geometry adapters may additionally
     supply beginDrag(key,mx,my) -> accepted, moveDrag(mx,my), endDrag(); the
@@ -21,7 +26,7 @@
     and before modals. The consumer owns OnFrame, compositor content, cursor
     registration and Escape routing. No state here is persisted.
 ]]
-local M = { _VERSION = '0.1.1' }
+local M = { _VERSION = '0.2.0' }  -- 0.2.0: descriptor `shown` (a switched-off item whose text is drawn: a box and a hidden tag, not a ghost label); 0.1.2: editWhen() edits in place (akacross.window layout edit); the wheel over an element steps its size
 local imgui = require('akacross.mimgui')
 local akui = require('akacross.ui')
 local imgui_funcs = require('akacross.imgui_funcs')
@@ -55,7 +60,9 @@ function M.new(deps)
         state.drag = nil
         call(deps.endDrag)
     end
-    function editor:editing() return state.standalone or (deps.editWhenSettingsOpen and settingsOpen()) or false end
+    function editor:editing()
+        return state.standalone or (deps.editWhen and call(deps.editWhen)) or (deps.editWhenSettingsOpen and settingsOpen()) or false
+    end
     function editor:standalone() return state.standalone end
     function editor:selected() return state.selected end
     function editor:open(key)
@@ -99,6 +106,10 @@ function M.new(deps)
                 r = r, g = g, b = b,
                 idle = u32(1, 1, 1, 0.18),
                 idleFill = u32(1, 1, 1, 0.03),
+                -- the layout edit's amber (akacross.window), so editing every
+                -- mod's elements at once reads as one tool
+                layoutIdle = u32(0.95, 0.72, 0.18, 0.95),
+                layoutIdleFill = u32(0.95, 0.72, 0.18, 0.09),
                 hover = u32(1, 1, 1, 0.55),
                 hoverFill = u32(1, 1, 1, 0.07),
                 sel = u32(r, g, b, 0.95),
@@ -373,7 +384,10 @@ function M.new(deps)
             boxes[i] = b
             b.item, b.key = item, item.key
             local bounds = item.bounds
-            b.ghost = not item.enabled or not bounds or item.text == ''
+            -- switched off but drawn by the consumer (item.shown): boxed like
+            -- a live one, with a "(hidden)" tag rather than a label over it
+            b.hiddenShown = not item.enabled and item.shown and bounds ~= nil and item.text ~= ''
+            b.ghost = (not item.enabled and not b.hiddenShown) or not bounds or item.text == ''
             local left, top = item.position.x, item.position.y
             local w, h = 0, imgui.GetFontSize()
             if bounds then left, top, w, h = bounds.left, bounds.top, bounds.width, bounds.height end
@@ -414,6 +428,13 @@ function M.new(deps)
             end
         end
         state.hovered = not overUi and pick() or nil
+        local inLayout = not state.standalone and deps.editWhen and call(deps.editWhen)
+        local idle, idleFill = inLayout and pal.layoutIdle or pal.idle, inLayout and pal.layoutIdleFill or pal.idleFill
+        -- The wheel over an element steps its size (the consumer clamps it).
+        local wheel = tonumber(io.MouseWheel) or 0
+        if wheel ~= 0 and state.hovered and not state.drag and type(state.hovered.item.size) == 'number' then
+            call(deps.setField, state.hovered.key, 'size', state.hovered.item.size + (wheel > 0 and 1 or -1))
+        end
         local selectedBox
         for i = 1, #boxes do
             local b = boxes[i]
@@ -425,9 +446,14 @@ function M.new(deps)
                     v1.x, v1.y = b.labelX, b.vy1 + pad
                     addText(dl, font, b.labelSize, v1, pal.ghostText, b.label, nil, 0)
                 end
+            elseif b.hiddenShown then
+                rect(dl, b.vx1, b.vy1, b.vx2, b.vy2, sel and pal.sel or (hover and pal.hover or pal.ghost),
+                    sel and pal.selFill or (hover and pal.hoverFill or nil))
+                b.hiddenTag = b.hiddenTag or (b.item.label .. ' (hidden)')
+                tag(dl, b.hiddenTag, b.vx1, b.vy1, pal, pal.ghostText)
             else
-                rect(dl, b.vx1, b.vy1, b.vx2, b.vy2, sel and pal.sel or (hover and pal.hover or pal.idle),
-                    sel and pal.selFill or (hover and pal.hoverFill or pal.idleFill))
+                rect(dl, b.vx1, b.vy1, b.vx2, b.vy2, sel and pal.sel or (hover and pal.hover or idle),
+                    sel and pal.selFill or (hover and pal.hoverFill or idleFill))
             end
             if b.item.enabled and (sel or hover) then tag(dl, b.item.label, b.vx1, b.vy1, pal) end
         end

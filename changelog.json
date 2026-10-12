@@ -1,6 +1,59 @@
 {
     "entries": [
         {
+            "version": "1.8.32b68",
+            "date": "10/11/26",
+            "changes": [
+                "Startup uses the same bootstrap as every other akacross mod: a missing library is repaired from this version's own release, never from the beta or main branch, so a repair can no longer install an update you did not ask for.",
+                "The icon and UI fonts are checked against the release at startup and fetched again when missing or changed; three shipped files the old repair list missed are covered.",
+                "Settings save themselves two seconds after you stop changing them and when the game closes, not only on Save or when a window closes; a wrongly typed value in a config file goes back to its default instead of breaking a menu. /ab log is unchanged.",
+                "Notifications use the menu font from the moment the game starts, not only after you first apply a UI scale. The UI scale slider is the same Interface tab every akacross mod has (still 0.5x to 5.0x).",
+                "Keybinds use the same editor as every akacross mod: click a bind, press the keys (or a mouse button). Your saved binds are kept. A new Open menu bind (unbound) opens this window, and a bind on ALT+V no longer also triggers one on V.",
+                "The update window is the one every akacross mod now shares: what an update or reinstall would download, the changelog, Beta, and going back to an older release when you allow it. /ab update installs. Checking at startup is off by default - turn it on in the Interface tab; your Beta choice is kept.",
+                "No Radio and Radio no longer both switch the game radio: with the Radio mod loaded it owns the switch, and autobind takes it back when Radio is unloaded.",
+                "/ab version shows the version, your channel and what changed in it.",
+                "The Faction Badge element shows your own faction's badge on Horizon, from the same table the badge mod uses - not only for factions you guard.",
+                "Paraiso is no longer supported. Unity Roleplay is recognised, but autobind reacts to none of its chat lines and sends no /stats there until they have been captured: Unity runs a different script, so Horizon's are not assumed.",
+                "Menus and on-screen elements redraw only when something changes or you use them, which leaves more frames for the game; an element that did not change is no longer sent again every frame. /perf shows what every akacross mod costs per frame, and /ab perf still shows autobind's own UI detail.",
+                "A key you have just bound no longer fires on the same press that bound it.",
+                "Closing the game no longer releases graphics objects into a device that is shutting down (a crash on exit).",
+                "Other mods see the login /stats reply again: autobind hides only the reply to its own request or /ab detectmode, so PE-MENU, vstorage and wanted no longer lose theirs.",
+                "Lines autobind hides or recolours reach every other mod as the server sent them; they are hidden or recoloured for you only.",
+                "logs\\akacross.log holds one game session; earlier sessions move to logs\\akacross\\ and the newest 30 are kept. Server text in the log is readable and the columns line up.",
+                "The on-screen text elements move only while you edit the layout (Interface > Edit layout for autobind, Edit all mods, or /layout): drag to move, scroll over one to resize.",
+                "While the settings window is open or you edit the layout, a switched-off text element shows its sample text too, so you can place it before switching it back on.",
+                "/perf report writes the whole run to logs\\perf.log, not only its last second.",
+                "A chat command left behind by a reloaded copy of autobind is taken over instead of failing to register.",
+                "Loading textures no longer runs out of memory and aborts the game.",
+                "After alt-tabbing back, no frame from before the screen reset is drawn again."
+            ]
+        },
+        {
+            "version": "2.2.1",
+            "date": "10/11/26",
+            "changes": [
+                "A missing or damaged file is repaired from this version's own copy, never a newer one. A missing library used to stop it with an error.",
+                "Hotkeys move to keybinds.json (yours are carried over) and work with mouse buttons.",
+                "/radio log chooses what reaches chat.",
+                "No Radio and autobind's No Radio no longer undo each other.",
+                "A Menu key you can bind to open this window (unbound by default).",
+                "Updates are offered, never installed on their own: Interface tab > Updates shows what an update would download, and /radio update installs it. Checking at startup is off by default.",
+                "Cover art appears without a hitch: it is decoded in the background instead of pausing the game for a moment on every new cover.",
+                "Every enabled audio output can be chosen in Settings > Audio output, not only Default; Default follows your system output.",
+                "SA-MP's audio library can be updated from the 2010 version it ships: /radio bass shows it, /radio bass update installs the current one for your next start, /radio bass restore undoes it. Nothing changes unless you ask.",
+                "The settings window costs less to keep open: library and queue rows are no longer rebuilt every frame.",
+                "Menus and on-screen panels redraw only when something changes or you use them, which leaves more frames for the game; /perf shows what every akacross mod costs per frame.",
+                "A key you have just bound no longer fires on the same press that bound it.",
+                "Closing the game no longer releases graphics objects into a device that is shutting down (a crash on exit).",
+                "The on-screen player moves and resizes only while you edit the layout (Interface tab > Edit layout for this mod, Edit all mods for every mod at once, or /layout): drag to move, scroll over it to resize, Escape or Done to finish.",
+                "While the settings window is open or you edit the layout, the player shows even with Show controls off, with sample lines when nothing is loaded.",
+                "Interface > Player > Match refresh rate (off by default): the player and the open menu redraw at your monitor's refresh rate instead of 30 times a second, so the scrolling title moves smoothly on a faster screen.",
+                "The player has its own size: Interface tab > Player scale, apart from the window's UI scale.",
+                "Its play and volume controls can sit above the title (Interface tab > Player > Controls); the player then grows upward, for one near the bottom of the screen.",
+                "/radio version shows this list."
+            ]
+        },
+        {
             "version": "2.2.0",
             "date": "09/27/26",
             "changes": [

@@ -25,7 +25,7 @@
     and so akacross.downloads keeps the first lanes.configure() call.
 ]]
 
-local M = { _VERSION = '0.1.2' }
+local M = { _VERSION = '0.1.3' }  -- 0.1.3: the server-name read is tagged display-only (CO-4)
 
 -- Distribution default: set your project's public DSN here (or per-install
 -- in config/autobind/errors.json). Example:
@@ -263,7 +263,7 @@ local function gameContext()
     if okAvail and avail then
         local okVer, ver = pcall(getSampVersion)
         if okVer then tags.samp = tostring(ver) end
-        local okName, server = pcall(sampGetCurrentServerName)
+        local okName, server = pcall(sampGetCurrentServerName)   -- shown: a tag on the error report
         if okName and server then tags.server = server end
     end
     return tags

@@ -22,7 +22,7 @@ local captureM = require('autobind.capture') -- cached (entry loads it earlier);
 local vestM = require('autobind.vest') -- cached (entry loads it earlier); vest send/accept loop bodies
 local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); createKeybinds loop body
 
-local M = { _VERSION = '0.2.8' }
+local M = { _VERSION = '0.2.10' }  -- 0.2.10: NoRadio through core.setNoRadio (the game.radio claim)
 local loginM = require('akacross.login')
 
 local logM = require('akacross.log')
@@ -241,7 +241,7 @@ local dialogConfigs = {
                 safeThread("thread:features:3", function()
                     if not Radio.noRadio[0] then
                         Radio.noRadio[0] = true
-                        toggleRadio(true)
+                        require('autobind.core').setNoRadio(true)
                         wait(500)
                     end
 
@@ -259,7 +259,7 @@ local dialogConfigs = {
                         Radio.noRadio[0] = false
                         setRadioChannel(list)
                         wait(500)
-                        toggleRadio(false)
+                        require('autobind.core').setNoRadio(false)
                     end
                     return
                 end)
@@ -389,7 +389,7 @@ local functionsToRun = {
     {
         id = 4,
         name = "Keybinds",
-        func = keybindsM.createKeybinds,
+        func = keybindsM.poll,
         interval = 0,
         lastRun = 0,
         enabled = true,

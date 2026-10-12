@@ -69,12 +69,30 @@ persist across sessions; delivery results are logged as `[delivery]` lines.
 
 Owns global `clrRGBA` and `sampev.onServerMessage` (color-bucketed dispatch;
 a handler returning a table rewrites the message, `false` hides it, error
-logs and stops).
+logs and stops). Hides and rewrites go through the chat gate, so scripts
+loaded after autobind still read the line as the server sent it; without the
+gate the handler's result is returned as before.
 
 | Function | Description |
 |---|---|
 | `M.init(core)` | Injects `shortName`. |
 | `setMessageHandlers()` | Picks the handler set by server name and builds the color index. |
+| `M.onLoginStats(event)` | `akacross.login` hook: hides only replies to autobind's own `/stats`, reads mode from any reply after the welcome. |
+| `M.pumpGate()` | Connects the chat gate; called from the entry's main tick. |
+
+## akacross.chat_gate_client (`require('akacross.chat_gate_client')`)
+
+Hides or rewrites an incoming chat line for the client only; every other
+script still sees the original. Full guide, rules and behaviour:
+[lib/akacross/CHAT_GATE.md](../lib/akacross/CHAT_GATE.md).
+
+| Method | Behavior |
+|---|---|
+| `M.new()` | A client for this script. |
+| `gate:pump()` | Connect or reconnect. Main loop only. |
+| `gate:hide(color, text)` | Hide for the client. False: hide it yourself (`return false`). |
+| `gate:replace(color, text, newColor, newText)` | Rewrite for the client. False: return `{newColor, newText}` yourself. |
+| `gate:route(color, text, result)` | Turns a handler result (`nil`, `false`, `{color, text}`) into what to return. |
 
 ## commands (`require('autobind.commands')`)
 

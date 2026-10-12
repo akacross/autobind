@@ -2,31 +2,40 @@
 
 How autobind gets from "MoonLoader loads the script" to "fully running",
 and how it heals a broken install along the way. Current entry version:
-1.8.32b60.
+1.8.32b68.
+
+Since b68 autobind starts the way every other akacross mod does: through the
+shared bootstrap block (`lib/akacross/test/boot_block.lua`), carried byte for
+byte in each entry and checked by `lib/akacross/test/entry_check.lua`. The
+bespoke downloader it had until b67 (dependency scan, native progress window,
+in-place init, its own require loop) is gone; its history is in
+[SHARED_RUNTIME.md](SHARED_RUNTIME.md) and the b32-b67 entries of
+[CHANGELOG.md](../CHANGELOG.md).
 
 ## Design goals
 
-- **Deterministic**: every stage waits on explicit readiness, not timing.
-- **SAMP-free dependency phase (b32)**: the whole scan/download/validate
-  phase runs at game load with **zero SAMP dependency** - no chat, no
-  waiting on SAMP. The SAMP gate lives only in `runMain`. Progress shows in
-  a native-rendered window, not chat.
+- **One bootstrap for every mod**: the same bytes in autobind, hud, keybinds,
+  radio ... only `MOD_ID`, `REPO_URL`, `RELEASE_REF`, `DEPENDENCIES` and
+  `OWN_FILES` differ, and they sit above the block.
+- **Repairs are pinned to the running version**: files come from this
+  release's tag (`RELEASE_REF = scriptVersion` - autobind's tags carry no
+  `v`), never from the beta or main branch. A repair can never install newer
+  code than the version that is running; that would be an update.
 - **SAMP-API layer (b33)**: RakLua + SF.lua load at the **top of the
   script**, but only when `SAMPFUNCS.asi` is NOT loaded - if SAMPFUNCS
   (+ CLEO) is present it provides the SAMP API and the trio is skipped.
   These libs (RakLua/SF.lua/sampapi) are an **end-user base-install
   prerequisite**, NOT downloaded by autobind; a missing one prints a clear
   message and stops. Loading them at the top only *defines* the SAMP API -
-  it makes no SAMP call - so the download phase stays SAMP-free.
-- **Self-healing without reloads**: missing/corrupt *downloadable*
-  dependencies (mimgui, samp.events, akacross libs, autobind modules) are
-  downloaded, validated, and initialization continues in the same launch.
-  `thisScript():reload()` exists only as a last-resort fallback.
+  it makes no SAMP call - so the bootstrap stays SAMP-free. The block is
+  `lib/akacross/test/samp_layer.lua`, carried verbatim by autobind,
+  autologin and scriptHelper (entry_check BOOT-6). It is a fallback only:
+  SAMPFUNCS.asi + CLEO.asi are required, and main() stops without them
+  (decided 2026-10-08 - RakLua/SF.lua/sampapi is buggy and unmaintained).
 - **Validate before trust**: no downloaded file is used until it is
-  non-empty, not an HTML error page, and (for `.lua`) actually parses. When
-  the release supplies a manifest hash, the SHA-256 must also match.
-- **Fully logged**: every phase prints a timestamped `[startup]` line, and
-  a native progress window mirrors it on screen while downloading.
+  non-empty, not an HTML error page, and (for `.lua`) actually parses
+  (`deps.validate`). When the release manifest supplies a hash, the SHA-256
+  must also match.
 
 ## Startup flow
 
@@ -34,60 +43,51 @@ and how it heals a broken install along the way. Current entry version:
 MoonLoader loads autobind.lua (top level runs)
 |
 +- SAMP-API layer (b33): if NOT isSampfuncsLoaded() -> require RakLua +
-|  SF.lua (end-user base install; only DEFINES samp*, makes no SAMP call);
-|  else skip (SAMPFUNCS/CLEO provide it)
-+- paths/files/urls built, branch file read
-+- dependency manifest (`dependencies` table) declared (moonloader.lua +
-|  sampfuncs.lua always kept; RakLua/SF.lua/sampapi are NOT here)
-+- validators defined: validateDownloadedFile, installStagedFile,
-|  fileMissingOrEmpty; `startup` barrier + `startup.progress` created;
-|  bootstrap onD3DPresent (native window) defined
+|  SF.lua; else skip (SAMPFUNCS/CLEO provide it)
++- identity (MOD_ID, REPO_URL, RELEASE_REF), paths/files/urls, branch file
++- ASSETS (skin atlas, lazy; the two fonts) - read by the manifest generator
++- DEPENDENCIES (what the entry requires, in order) + OWN_FILES (what it heals)
 |
-+- checkAndDownloadDependencies(initCallback)          [top level, pcall]
-|   +- scan every dependency file: MISSING = absent OR zero-byte OR unreadable
-|   |
-|   +- nothing missing ----------> initCallback() runs SYNCHRONOUSLY:
-|   |                              +------------------------------------+
-|   |                              | require all autobind modules       |
-|   |                              | core.setup(ctx); module .init(core)|
-|   |                              | dependency require loop (+ logs)   |
-|   |                              | version pins checked (see below)   |
-|   |                              | configs, state, UI, sampev, OnFrame|
-|   |                              | startup.runMain = <real main loop> |
-|   |                              | errors.wrapSampEvents()            |
-|   |                              | startup.ready = true               |
-|   |                              +------------------------------------+
-|   |
-|   \- files missing ------------> startup.initCallback = initCallback
-|                                  downloadFiles(missing, -> startup.downloadResult)
-|                                  (async; validation happens in a thread
-|                                   AFTER the whole batch completes)
++- BOOTSTRAP BLOCK (shared, natives only until deps.lua loads)
+|   +- stage zero: lib/akacross/deps.lua missing or without deps.prepare?
+|   |     fetch it from the tag, loadfile-validate, install, reload   -> park
+|   +- deps.prepare:
+|   |   +- deps.sync: lib/autobind/manifest.lua for THIS version?
+|   |   |     no  -> fetch it once from the tag, reload               -> park
+|   |   |            (unreachable: fall back to selfHeal over OWN_FILES)
+|   |   |     yes -> plan against every installed mod's manifest; fetch
+|   |   |            what is missing/stale/incompatible, reload        -> park
+|   |   \- deps.load(DEPENDENCIES): require each, report missing/failed
+|   \- depReport.ok false -> deps.load already printed why and installed a
+|                            main() that repeats it in chat; return
 |
-\- MoonLoader invokes main()  ---- the BOOTSTRAP main (barrier loop; SAMP-FREE):
-    (no isSampLoaded/isSampAvailable here - download phase needs no SAMP)
-    while not startup.ready:
-        - startup.failed?          -> progress window "failed", park (no loop)
-        - startup.downloadResult?  ok -> pcall(startup.initCallback) HERE,
-        |                          in the main coroutine (in-place init;
-        |                          reload only if that pcall fails)
-        |                          not ok -> per-file report, startup.failed
-        - 30 s heartbeat if downloads are still running
-    startup.runMain()  ----------> the real main loop: SAMP gate
-                                    (isSampLoaded / wait isSampAvailable),
-                                    game init, mainTick
++- every DEPENDENCIES var published as a global (the body reads them so)
+|
++- pcall(init)                                        [top level, synchronous]
+|   +- logger, autobind modules (core.setup(ctx); module .init(core))
+|   +- script_dependencies(depReport.loaded)
+|   +- configs, state, UI, sampev, OnFrame, startup.runMain = <real main>
+|   +- errors.wrapSampEvents(); startup.ready = true
+|   \- on throw: handlers stripped, message printed (and in chat), unload
+|
+\- MoonLoader invokes main(): asserts the Trebuchet font, then
+   startup.runMain() - the SAMP gate (isSampLoaded / wait isSampAvailable),
+   game init, mainTick
 ```
 
-## Native progress window (b32)
+"Park" means `function main() wait(-1) end return`: the download is under way
+and the script reloads itself when it lands. Each fetch is attempted once per
+version (`config/autobind/.depsboot`, `config/akacross/sync.lua`,
+`config/autobind/.selfheal`), so a tag that cannot serve a file never loops.
 
-While dependencies download, a bootstrap `onD3DPresent` draws a small
-centred panel using MoonLoader's core `render*` API only - no chat, no
-mimgui (which may itself be downloading), no SAMP. It reads
-`startup.progress` (`status`, `current` file, `done`/`total`, `message`),
-lazy-creates one `DxFont`, and every draw is pcall-wrapped so a render
-hiccup can never break the bootstrap. The **real** `onD3DPresent` (defined
-in the init callback) overwrites the global once init completes, so the
-window disappears on its own; it never draws on a clean boot (status stays
-`checking`) or after `startup.ready`.
+## Assets
+
+The release manifest's `assets` section (generated from `ASSETS`) carries a
+hash per file, so a republished asset reaches installs that already hold the
+old one. `core.downloadImageFiles`, run from the init functions at startup,
+syncs every non-lazy asset (the fa-solid-900 and SamsungSans fonts since b68);
+the 19 MB skin atlas is lazy and fetched when the Skins window first needs it.
+A working copy has no manifest, so nothing is synced there.
 
 ## Download validation (the flush race)
 
@@ -96,113 +96,42 @@ the downloader may **still hold the file handle** - the bytes may not be
 flushed yet. Two historical bugs came from acting inside that callback:
 renaming a staged lib failed (b26), and validating a fresh download read
 0 bytes, reported "file is empty", and the deletion silently failed on
-the open handle (b28; a manual reload then "fixed" it because the flush
-had completed by then).
+the open handle (b28).
 
 **Rule: never validate, rename, or delete a file inside a download
-callback.** All paths now defer:
+callback.** The bootstrap block waits 750 ms in a thread before it validates
+the staged `deps.lua`; `deps.applyPlan` and the updater settle the same way,
+and `deps.installFile` falls back to a byte copy when the rename fails.
 
-| Path | Mechanism |
-|---|---|
-| Bootstrap `downloadFiles` | callbacks only count completions; a thread validates the WHOLE batch after a 250 ms settle, retrying empty/unreadable reads up to 8x (250 ms apart) before declaring a file invalid. Definitive failures (error page, parse error) skip retries. Deletions are checked - an undeletable file is logged as possibly mid-write. |
-| Version-pin sync (entry) | same deferral; staged `.new` install via `installStagedFile` (rename -> byte-copy fallback) |
-| `updateScript` (core) | downloads staged, `wait(1000)`, validate ALL, install libs first, entry swap last (commit point) |
+## Libraries by tier
 
-`validateDownloadedFile(path)` - the single validation authority:
-non-empty -> not an HTML/`404` error body -> `.lua` must `loadfile` parse.
-
-## Dependency graph
-
-```
-bootstrap (entry, pre-module)         needs: MoonLoader API only
-  \- downloads missing files from Urls.libraries/resource (branch-aware)
-initCallback
-  +- core.lua          (first: everything init()s from it)
-  +- utils.lua         (before dep loop: compareVersions/removeScriptPath)
-  +- errors.lua        (safeCall/safeThread for everything after)
-  +- fastmap, wanted, keybinds, commands, capture, vest, lockers,
-  |  hud, ui.widgets -> ui.style (order constraint), ui.menus,
-  |  features, chat   (self-sufficient at load; require their own libs)
-  \- dependency require loop (`dependencies` table)
-       +- third-party libs (mimgui, sampev, lanes, sockets, ...)
-       +- akacross libs - version-PINNED (see below)
-       \- autobind.modules - listed for fresh-install download only
-```
-
-## Version pins (the depends contract)
-
-- akacross libs carry `version` fields in the `dependencies` table; the
-  dep loop compares `mod._VERSION` and stages a redownload when stale.
-- autobind's own modules are NOT version-gated by the dep loop (they are
-  listed for fresh-install download only), so the ones the entry relies on
-  are pinned separately in the module-pin block: `core.lua`, `fastmap.lua`,
-  `utils.lua`, `ui/style.lua`, `commands.lua`. That is what heals installs
-  upgraded by an old single-file updater.
-- `config/autobind/depsync.json` records the last attempted pin per file:
-  set on install success or validation failure, **never** on install
-  failure (so those retry next launch); cleared once the pin is satisfied.
-  This makes a repo that still serves old files loop-proof.
-- **When you change an akacross lib or a pinned module: bump its
-  `_VERSION` AND the pin in the entry.**
-
-## `[startup]` log reference
-
-Every line: `[startup] <seconds since load> <message>`.
-
-| Stage | Meaning |
-|---|---|
-| `dependency scan: N file(s) missing or empty` | scan result (zero-byte counts as missing) |
-| `downloading <url>` | bootstrap fetch started |
-| `still waiting on <path> (attempt N: <reason>)` | flush-race retry in progress |
-| `validated <path>` | download passed validation |
-| `discarded invalid download <path> (<reason>)` | failed after retries, deleted |
-| `... could not be deleted - possibly still mid-write` | delete failed; re-checked next launch |
-| `downloads validated - initializing in place (no reload)` | deferred init starting |
-| `in-place init failed ... reloading script as fallback` | the safety net fired |
-| `still waiting on dependency downloads...` | 30 s heartbeat |
-| `dependencies present - initializing` | init callback entered |
-| `autobind modules required` | module require block done |
-| `dependency loop done` | third-party/akacross requires done |
-| `dependency <name>: <file> ...` | require-failure post-mortem (missing / empty / parse) |
-| `version pins checked` | pin sync evaluated |
-| `initialization complete - ready` | barrier open; real main starts |
-
-## Vendored / SAMP-API libs
-
-Tiers of lib management:
-- **Managed** (versioned + pinned + in the update `files` manifest):
-  autobind modules, the akacross libs. Change -> bump version -> reaches
-  everyone via updateScript.
-- **Download-if-missing** (in `dependencies`, no version): third-party
-  vendored libs (mimgui, samp.events, lanes, moonloader.lua, sampfuncs.lua,
-  ...). Auto-downloaded when missing/zero-byte; not re-fetched on update. A
-  patched vendored file only reaches existing installs if it is *also*
-  added to the update `files` manifest - **rule: any vendored lib autobind
-  patches gets a manifest entry** (done for notifications.lua and the two
-  patched SF.lua files).
-- **Base-install prerequisite** (NOT in `dependencies`, not downloaded):
-  the SAMP-API compat trio **RakLua / SF.lua / sampapi** (b33). The end
-  user installs these; autobind requires them at the top of the script only
-  when SAMPFUNCS isn't loaded, and a missing one stops the script with a
-  clear message. (b32 briefly made them download-if-missing - reverted:
-  fewer libs to pull, and 186 sampapi files aren't autobind's to manage.)
+- **Managed** (in the release manifest, version-pinned and hashed): autobind
+  modules, the akacross libs and every third-party file the release ships.
+  The manifest is generated per release by `lib/akacross/test/manifest.lua`.
+- **Self-heal list** (`OWN_FILES`): the fallback when no manifest for the
+  running version is installed - the files autobind has always served when
+  missing, third-party ones included (lanes, socket, ssl, samp.events, ...).
+  `entry_check.lua` fails the entry if it misses an owned file of the closure.
+- **Base-install prerequisite** (never downloaded): the SAMP-API compat trio
+  **RakLua / SF.lua / sampapi** (b33), and MoonLoader 27's external
+  `memory.lua`.
 
 ## Failure modes & recovery
 
 | Failure | Behavior |
 |---|---|
-| File missing / zero-byte | re-downloaded, validated, init continues in place |
-| Download races the flush | retried reads recover it; logged as attempts |
-| Repo serves a 404 page | fails fast, deleted, startup.failed announced - no reload loop, no poisoned install |
-| Network down | initial chat message + 30 s heartbeats; retried next launch |
-| In-place init throws | one fallback `reload()` (the old behavior) |
-| Pinned lib stale but repo behind | one attempt per pin, then skip (depsync marker) |
-| `require` fails at load | per-file post-mortem in the log naming the exact reason |
+| `deps.lua` missing or too old | stage zero fetches it from the tag and reloads |
+| A lib file missing / stale | sync (manifest) or selfHeal (OWN_FILES) fetches it, reloads |
+| Tag cannot serve a file | one attempt per version, then logged and left alone |
+| Required module still fails to load | `cannot start - missing required module(s)` in the log and in chat |
+| Init throws | handlers stripped, message printed and shown in chat, script unloads |
+| A lib modified locally | reported (`modified locally`), left alone; Reinstall replaces it |
 
 ## Update flow (runtime, for completeness)
 
 `updateCheck` (channel-aware, main/beta manifests) -> `updateScript`
 downloads the entry + the release manifest's `files` list (fallback: the
-entry's own module+akacross set) -> staged, validated, installed
-atomically, entry last -> user reloads via `/ab reload`. See
-ARCHITECTURE.md and the b25/b26 CHANGELOG entries.
+entry's own module+akacross set, now derived from `OWN_FILES`) -> staged,
+validated (`deps.validate`), installed (`deps.installFile`), entry last ->
+user reloads via `/ab reload`. See ARCHITECTURE.md and the b25/b26
+CHANGELOG entries.

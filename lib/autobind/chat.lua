@@ -2,7 +2,7 @@
     autobind.chat - server-message dispatch split out of autobind.lua.
     Loaded with require() into the same Lua state as the main script.
 
-    Owns the per-server pattern/action tables (messageHandlersHRP/LRP), the
+    Owns the per-server pattern/action tables (messageHandlersHRP/URP/LRP), the
     setMessageHandlers selector, and the sampev.onServerMessage handler.
     samp.events allows ONE handler per event per Lua state - this module is
     now the single owner of onServerMessage; the entry must not define it.
@@ -25,7 +25,7 @@ local commandsM = require('autobind.commands') -- cached (entry requires it ~50 
 local loginM = require('akacross.login')
 local rpM = require('akacross.rp') -- shared roleplay facts; observes the stream, never suppresses
 
-local M = { _VERSION = '0.4.6' }
+local M = { _VERSION = '0.4.11' }  -- 0.4.11: Unity Roleplay's (empty) table replaces Paraiso's; 0.4.10: chat gate from the entry's row; handlers follow rpM.onProfile
 
 local logM = require('akacross.log')
 local logChat = logM.scope('chat')
@@ -36,6 +36,37 @@ local shortName
 
 function M.init(core)
     shortName = core.shortName
+end
+
+--[[
+    Login /stats: which replies autobind HIDES, and which it only READS.
+
+    A line one script returns false for never reaches the scripts loaded after
+    it, and autobind loads before PE-MENU, vstorage and wanted. Hiding from the
+    welcome line onward therefore swallowed whichever reply came first - PE-MENU
+    asks the moment the player spawns, before the login schedule sends - and
+    starved those scripts of the org line they authorise and identify from.
+
+    So statsCmdSent (hide) is armed only by a request autobind itself sent:
+    its own automatic send here, or /ab detectmode. The welcome only arms a
+    read, so mode is still detected from the first reply after login, whoever
+    asked for it, and that reply is left in chat for the scripts after us.
+    With the chat gate running, even our own reply reaches them: the hide is
+    applied for the client only (gate:route, below).
+]]
+local statsAwaitingMode = false
+
+function M.onLoginStats(event)
+    if event == 'sent' then
+        statsCmdSent[0] = true
+    elseif event == 'welcome' then
+        statsAwaitingMode = true
+    elseif event == 'reset' then
+        statsCmdSent[0], statsAwaitingMode = false, false
+    elseif event == 'timeout' or event == 'manual' then
+        statsCmdSent[0] = false
+    end
+    -- The reply parser owns its delayed clear, including trailing lines.
 end
 
 -- Chat-message color table. Module-local: only the handler tables below
@@ -69,55 +100,6 @@ for name, color in pairs(colors.list()) do
 
     clrRGBA[name] = colors.joinARGB(clrs.r, clrs.g, clrs.b, clrs.a, false)
 end
-
-local messageHandlersPRP = {
-    {
-        name = "Time Change",
-        pattern = "^The time is now (%d+):(%d+)%.$",
-        color = clrRGBA["WHITE"],
-        action = function(hour, minute)
-            safeThread("thread:chat:1", function()
-                wait(0)
-                captureM.handleCapture(_str(Settings.mode))
-                return
-            end)
-
-            if hour and minute then
-                return {clrRGBA["WHITE"], string.format("The time is now %s:%s.", hour, minute)}
-            end
-        end
-    },
-    {
-        name = "Welcome Message",
-        pattern = "^Welcome to Paraiso Gaming, (.-)%.$",
-        color = clrRGBA["NEWS"],
-        action = function(name)
-            if name then
-                local playerName, playerId = updateCurrentPlayer(true)
-                if not playerName or not playerId then
-                    return
-                end
-
-                safeThread("thread:chat:2", function()
-                    wait(0)
-                    --[[
-                        Welcome identifies the player; it does not mean the
-                        interior has streamed. loginM owns the pending request
-                        and waits for readiness, preventing the old collision
-                        with storage and wanted. Every state still parses and
-                        hides the automatic reply, whoever owns the request.
-                    ]]
-
-                    wait(500)
-                    CurrentPlayerInfo.welcomeMessage[0] = true
-                    return
-                end)
-
-                return {clrRGBA["NEWS"], string.format("Welcome to Paraiso Gaming, {%06x}%s.", clr_GREY, name)}
-            end
-        end
-    },
-}
 
 local messageHandlersHRP = {
     {
@@ -153,8 +135,8 @@ local messageHandlersHRP = {
                         Welcome identifies the player; it does not mean the
                         interior has streamed. loginM owns the pending request
                         and waits for readiness, preventing the old collision
-                        with storage and wanted. Every state still parses and
-                        hides the automatic reply, whoever owns the request.
+                        with storage and wanted. Every state parses the reply
+                        whoever asked; autobind hides only its own (onLoginStats).
                     ]]
 
                     wait(500)
@@ -216,7 +198,8 @@ local messageHandlersHRP = {
         pattern = "^%((.-)%)%s*-%s*%(Rank%:%s*(.-)%)%s*-%s*%((.-)%)%s*-%s*%(Job%:%s*(.-)%)%s*-%s*%(Job%s*2:%s*(.-)%)?$",
         color = clrRGBA["FORSTATS"],
         action = function(type, rank, division, job, job2)
-            if statsCmdSent[0] then
+            if statsCmdSent[0] or statsAwaitingMode then
+                statsAwaitingMode = false
                 local typeName = type:gsub("Faction: ", ""):gsub("Family: ", "")
                 if type:match("^Faction%:%s*None$") then
                     setBuffer(Settings.mode, "Civilian")
@@ -253,6 +236,9 @@ local messageHandlersHRP = {
 
                 Settings()
                 CurrentPlayerInfo()
+
+                -- Someone else's reply: read, never hidden (see onLoginStats).
+                if not statsCmdSent[0] then return end
 
                 safeThread("thread:chat:3", function()
                     wait(500)
@@ -1444,6 +1430,17 @@ local messageHandlersHRP = {
     }
 }
 
+--[[
+    Unity Roleplay: EMPTY, deliberately - a mock until its lines are captured.
+    Unity runs NGG's script, not Horizon Gaming's, so not one of Horizon's
+    patterns above is assumed to hold there (Horizon's own script started from
+    NGG, which is exactly what makes a borrowed pattern look plausible). Each
+    handler goes in when its line has been seen on the live server.
+]]
+local messageHandlersURP = {
+
+}
+
 local messageHandlersLRP = {
 
 }
@@ -1489,24 +1486,12 @@ end
 ]]
 local HANDLERS_BY_PROFILE = {
     hrp = function() return messageHandlersHRP end,
-    prp = function() return messageHandlersPRP end,
+    urp = function() return messageHandlersURP end,
     lrp = function() return messageHandlersLRP end,
 }
 
-local function setMessageHandlers()
-    local servername = _str(CurrentPlayerInfo.currentServerName)
-
-    local profile
-    if rpM.detect then
-        profile = rpM.detect(servername)
-    else
-        -- an older lib/akacross/rp.lua: fall back to the match this replaced,
-        -- because a shared file being behind must not stop autobind working
-        for id, name in pairs({hrp = "Horizon", prp = "Paraiso", lrp = "Lawless"}) do
-            if servername:find(name) then profile = {id = id, name = name} break end
-        end
-    end
-
+--- Called from rpM.onProfile: the handlers for the server akacross.rp attached.
+local function setMessageHandlers(profile)
     local pick = profile and HANDLERS_BY_PROFILE[profile.id]
     -- Unknown server: leave whatever is loaded alone, exactly as before. There
     -- is no sensible default - running one server's 109 patterns against
@@ -1517,6 +1502,19 @@ local function setMessageHandlers()
     indexMessageHandlers()
     logChat.debug("message handlers set for %s", profile.name)
 end
+
+--[[
+    Hiding a line (false) or rewriting it (a table) from here would also hide
+    or rewrite it for every script loaded after autobind - PE-MENU, vstorage,
+    wanted - since MoonLoader stops at the first false and later scripts read
+    the rewritten text. The chat gate applies it last instead, so they see the
+    line as the server sent it. When the gate cannot take a line, the handler's
+    own result is returned exactly as before. See akacross.chat_gate_core.
+]]
+-- The entry's optional DEPENDENCIES row (akacross.chat_gate_client), the same
+-- two lines as every mod's: no gate, the old return.
+local chatGateM = package.loaded['akacross.chat_gate_client']
+local chatGate = chatGateM and chatGateM.new() or nil
 
 function sampev.onServerMessage(color, text)
     -- Shared roleplay facts (SPLIT_RP.md A3). Every Lua state sees this same
@@ -1540,6 +1538,7 @@ function sampev.onServerMessage(color, text)
             end
 
             if result ~= nil then
+                if chatGate then return chatGate:route(color, text, result) end
                 return result
             end
         end
@@ -1548,5 +1547,10 @@ end
 
 -- Entry-facing wiring points; the handler tables stay module-private.
 M.setMessageHandlers = setMessageHandlers
+
+--- From the entry's main tick: connects the chat gate, never from an event.
+function M.pumpGate()
+    if chatGate then chatGate:pump() end
+end
 
 return M

@@ -4,15 +4,16 @@
 
     De-globalized: clientCommands and the registrars are module-local and
     exported on M - the settings UI (ui/menus) binds M.clientCommands for
-    its "/<cmd>" labels and the entry uses commandsM.* (registrars,
-    onScriptTerminate unregister loop). autobindCommands stays
+    its "/<cmd>" labels and the entry uses commandsM.* (the
+    registrars; akacross.commands hands them back on terminate). autobindCommands stays
     module-private (only the registrar uses it). Entry-script locals used
     by the /version command are injected via M.init(core).
 ]]
 
-local M = { _VERSION = '0.4.6' }
+local M = { _VERSION = '0.4.9' }  -- 0.4.9: registered through akacross.commands (only ours are handed back)
 
 local logM = require('akacross.log')
+local cmdM = require('akacross.commands')   -- cached: the entry's DEPENDENCIES row loads it first
 
 
 -- autobind.vest loads after this module in the entry sequence, so it can't
@@ -494,7 +495,7 @@ local clientCommands = {
                         wait(500)
                     end
     
-                    toggleRadio(Radio.noRadio[0])
+                    coreM.setNoRadio(Radio.noRadio[0])
 
                     if Radio.noRadio[0] then
                         wait(500)
@@ -539,7 +540,7 @@ local clientCommands = {
                     safeThread("thread:commands:2", function()
                         if not Radio.noRadio[0] then
                             Radio.noRadio[0] = true
-                            toggleRadio(true)
+                            coreM.setNoRadio(true)
                             wait(500)
                         end
 
@@ -637,30 +638,26 @@ local clientCommands = {
 local function registerClientCommands()
     for _, command in pairs(clientCommands) do
         -- A command belonging to a claim another script owns is not ours to
-        -- register. sampRegisterChatCommand does not arbitrate - and this
-        -- registrar UNREGISTERS first - so registering it anyway would steal
-        -- the command back from the mod that owns the feature behind it.
+        -- register. sampRegisterChatCommand does not arbitrate - a second
+        -- registration shadows the first - so registering it anyway would take
+        -- the command from the mod that owns the feature behind it.
         if command.claim and not coreM.owns(command.claim) then
             goto nextCommand
         end
 
-        if sampIsChatCommandDefined(command.cmd) then
-            sampUnregisterChatCommand(command.cmd)
-        end
+        cmdM.unregister(command.cmd)   -- ours from an earlier pass; another script's stays
 
         if command.alt then
             for _, alt in ipairs(command.alt) do
-                if sampIsChatCommandDefined(alt) then
-                    sampUnregisterChatCommand(alt)
-                end
+                cmdM.unregister(alt)   -- ours from an earlier pass; another script's stays
 
-                sampRegisterChatCommand(alt, function(params)
+                cmdM.register(alt, function(params)
                     safeCall("cmd:/" .. alt, command.func, alt, params)
                 end)
             end
         end
 
-        sampRegisterChatCommand(command.cmd, function(params)
+        cmdM.register(command.cmd, function(params)
             safeCall("cmd:/" .. command.cmd, command.func, command.cmd, params)
         end)
 
@@ -717,14 +714,7 @@ local autobindCommands = {
             formattedAddChatMessage(string.format("USAGE: '/%s %s desc' for more information.", alias, cmd))
         end
     end,
-    ["version"] = function(newParams, cmd, alias)
-        formattedAddChatMessage(string.format("%s{%06x} v%s", scriptName:upperFirst(), clr_YELLOW, scriptVersion), clr_WHITE)
-        formattedAddChatMessage(string.format("Beta: %s (Repository: %s)", Settings.fetchBeta[0] and "Yes" or "No", getBranchFile()), clr_WHITE)
-        local versionTable = parseVersionString(scriptVersion)
-        if versionTable.prereleaseType and versionTable.prereleaseNumber and versionTable.prerelease then
-            formattedAddChatMessage(string.format("Prerelease: %s%s%s", versionTable.prereleaseType, versionTable.prereleaseNumber and " " .. versionTable.prereleaseNumber or "", versionTable.prerelease and " (" .. versionTable.prerelease .. ")" or ""), clr_WHITE)
-        end
-    end,
+    -- "version" is the shared release's (/ab version: version, channel, changes)
     ["cmds"] = function(newParams, cmd, alias)
         if #newParams < 1 then
             formattedAddChatMessage(string.format("%s | Type '/%s %s [desc|alts]' to display the description of all commands.", cmd:upperFirst(), alias, cmd), clr_GREY)
@@ -869,14 +859,9 @@ local autobindCommands = {
             return
         end)
     end,
-    -- What is printed, and where. akacross.log owns the parsing, so the
-    -- grammar is the same in every mod that mounts it.
-    ["log"] = function(newParams, cmd, alias)
-        local logger = logM.get()
-        for _, line in ipairs(logger.command(newParams, ("/%s %s"):format(alias, cmd))) do
-            formattedAddChatMessage(line)
-        end
-    end,
+    -- What is printed, and where: answered in handleChatCommand before this
+    -- table is consulted (the two lines every mod carries); listed for `help`.
+    ["log"] = function() end,
     -- The old on/off switch, kept as a shortcut onto the levels.
     ["debug"] = function(newParams, cmd, alias)
         local logger = logM.get()
@@ -938,7 +923,7 @@ local autobindCommands = {
             return
         elseif newParams == 'report' then
             local p = perfStats
-            local function report(line) formattedAddChatMessage(line); print('[skinperf] ' .. line) end
+            local function report(line) formattedAddChatMessage(line); print('[skinperf] ' .. line) end  -- print: /ab skinperf's report, kept in moonloader.log
             report(('ImGui %s | %.1f FPS | %.3f ms/frame | UI %.3f ms | Skins %.3f ms'):format(
                 tostring(require('akacross.mimgui')._IMGUI_VERSION or '1.72'), p.fps, p.frameDtMs, p.frameMs, p.windows.Skins or 0))
             report(('heap delta %+.3f KB/UI frame (GC drops %d) | images %d | commands %d | vtx %d/%d | idx %d/%d'):format(
@@ -1057,6 +1042,10 @@ local autobindCommands = {
 
 local function registerAutobindCommands()
     local function handleChatCommand(alias, params)
+        local log = logM.get()
+        local logArgs = params:match('^%s*[Ll][Oo][Gg]%f[%A]%s*(.-)%s*$')
+        if logArgs then log.reply(logArgs, ('/%s log'):format(alias)) return end
+        if coreM.release:command(params) then return end   -- /ab update
         local command, newParams = params:match("^(%S*)%s*(.*)")
         if autobindCommands[command] then
             local ok, result = safeCall("cmd:/" .. alias .. " " .. command, autobindCommands[command], newParams, command, alias)
@@ -1069,11 +1058,9 @@ local function registerAutobindCommands()
     end
 
     for _, command in pairs({scriptName, shortName}) do
-        if sampIsChatCommandDefined(command) then
-            sampUnregisterChatCommand(command)
-        end
+        cmdM.unregister(command)   -- ours from an earlier pass; another script's stays
 
-        sampRegisterChatCommand(command, function(params)
+        cmdM.register(command, function(params)
             handleChatCommand(command, params)
         end)
     end

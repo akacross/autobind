@@ -1,21 +1,97 @@
 # Shared Runtime: dependency manager + cross-mod coordination
 
-Design for two things the split makes urgent:
+**Status (2026-10-06): implemented and in use by every mod in the folder that
+has more than a couple of dependencies.** This page began (2026-08) as the
+design for two things the autobind split made urgent:
 
 1. **Slimming the dependency-manager footprint** so each extracted mod does not
    carry a copy of autobind's bootstrap.
 2. **Letting the mods communicate** so that N independent MoonLoader scripts do
    not fight over the files, keybinds, textures and game state they share.
 
-Companion to [MANIFEST.md](MANIFEST.md). Design only - nothing here is
-implemented yet.
+Section 0 is the runtime as it stands. Sections 1-7 are the original design,
+kept because the reasoning is still why the code looks the way it does; each
+one now carries its outcome, and where the outcome differs from the plan the
+note says so.
+
+- **Which mod has which feature, and what is missing:**
+  [runtime-master.prompt.json](runtime-master.prompt.json) (the master prompt
+  used to bring a mod up to date) and [MODS.md](MODS.md) (the readable
+  inventory).
+- **Module reference:** [RUNTIME_API.md](RUNTIME_API.md), and the header of each
+  `lib/akacross/*.lua`, which is the authoritative WHY and USAGE.
+- Companions: [MANIFEST.md](MANIFEST.md) (the file-ownership snapshot the
+  split was planned against - dated on purpose), the release-manifest format in
+  `lib/akacross/deps.lua` (TIER 2) and [RELEASE.md](../RELEASE.md),
+  [STARTUP.md](STARTUP.md) (autobind's bootstrap), [EXTRACTION.md](EXTRACTION.md)
+  (how a feature leaves autobind), `lib/akacross/OVERLAYS.md`,
+  `lib/akacross/CHAT_GATE.md`, [LOGIN_SEQUENCING.md](LOGIN_SEQUENCING.md).
+
+---
+
+## 0. The runtime today
+
+`lib/akacross/` holds the shared modules; every MoonLoader script `require`s
+its own copy into its own Lua state, and three of them run as host scripts loaded
+with `import()`. Versions are each file's `_VERSION` on 2026-10-10.
+
+| Family | Modules | What it settled |
+|---|---|---|
+| Install and update | `deps` 0.9.7, `hash` 0.1.1, `updater` 0.3.1, `update_ui` 0.1.0, `commands` 0.2.0, `downloads` 1.1.2 | Self-heal of a partial install; release manifests resolved against every installed mod (no downgrades, no conflicting library plans); SHA-256 checked, staged installs with the entry last; one offer-only release flow for every mod (channels, Reinstall, opt-in downgrade, the plan shown first, integrity, changelog) with one update window. `downloads` (lanes) is autobind's only. |
+| Config and logs | `config` 0.5.0, `carbJsonConfig` 0.1.2, `log` 0.3.0, `chat` 0.2.0, `functions` 0.2.2, `colors` 0.1.5 | One registry per mod over the cjc fork (cross-build ImVec tags, refuses to save after a failed load, staged writes), dirty autosave; one levelled logger writing `logs\akacross.log` for every script; one chat tag/helper set. |
+| UI | `mimgui` selector (`loader` 0.1.3, `compat72` 0.3.0, `gate` 0.1.1, `guard` 0.1.0), `window` 0.9.1, `cursor` 0.2.9, `style` 0.10.2, `scale` 0.1.2, `interface` 0.1.2, `font_atlas` 0.2.1, `app` 0.3.2, `fonts` 0.1.3, `ui` 0.3.2, `imgui_funcs` 0.2.5, `notifications` 2.1.0, `element_editor` 0.1.1 | One family look (each mod passes only an accent pair), one window registry (placement, drag, Escape, title bar), one owner of the cursor, resolution/DPI scaling with an Interface tab, versioned mimgui (1.72 default, wrapper 1.7.7; 1.92.8 selectable, 1.92.8.5). Frames only when something changed: no frame with nothing on screen, mimgui HOLD for passive windows (`refresh`) and idle menus (`idle`, 15 Hz), the host repainting the last frame ([PERF.md](PERF.md)). |
+| Input | `hotkeys` 0.2.2, `keybinds` 0.4.1, `controls` 0.1.0, `controls_ui` 0.3.1, `settings` 0.3.0, `pad` 0.4.1 | Data-only chord binds through one bind set (poll, gate, repair, capture, editor, Menu key); the game's own bindings and options; edge-correct CPad input. |
+| Coordination | `claims` 0.3.0, `dialog` 0.1.1, `rp` 0.3.0, `login` 0.1.4, `source` 0.1.2, `badges` 0.2.0, `textdraw` 0.2.2, `player` 0.2.0, `profiles` 0.1.0, `gangzones` 0.1.2 | One owner per contested resource and per server dialog; server/mute/identity facts derived per state; one `/stats` sender and login sequencing; per-server acquisition sources; one badge table. |
+| Drawing | `render` 0.4.1, `draw` 0.5.0, `draw_imgui` 0.3.5, `textures` 0.3.1 | Refcounted D3D fonts, a swappable native/ImGui drawing surface with a per-pass record rate (`attach{refresh}`), async texture streaming through one reader lane per loader with background WIC decoding. |
+| Diagnostics | `perf` 0.2.2 (+ `perf_host` 0.3.1, a host script) | `/perf`: every instrumented script profiled at once - per-script and per-loop/handler/window time, worst call, allocation, heap ([PERF.md](PERF.md)). `perf_host` also archives every MoonLoader error, with the lines before it, to `logs\errors.log`, which survives restarts. |
+| Hosts (`import()`) | `overlay_host` 0.5.1 (+ `overlay_client` 0.1.7, `overlay_queue` 0.3.1, `overlay_painter` 0.3.1, `overlay_windows` 0.1.2, `overlay_toasts` 0.1.0); `chat_gate` 0.2.1 (+ `chat_gate_client` 0.2.0, `chat_gate_core` 0.1.1, `chat_hook` 0.1.0) | Cross-mod draw order, window layering/compositing and click arbitration, one toast stack (`OVERLAYS.md`); hiding or rewriting a chat line for the client only, after every script saw it (`CHAT_GATE.md`). |
+
+### What the section 4 conflicts became
+
+| Conflict | Closed by |
+|---|---|
+| Version skew between mods sharing a library | Release manifests and `deps.plan` (tier 2, below; format in `lib/akacross/deps.lua` and [RELEASE.md](../RELEASE.md)). Never backwards since deps 0.9.0. |
+| Torn/duplicated downloads, reload storms | Not with lock files or a reload token: every download is staged and validated, the entry installs last, and `config/akacross/sync.lua` records the URL last attempted per file so a repair is tried once, not in a loop. |
+| Duplicate commands, keybinds, double-drawn overlays, two writers of one game pointer | `akacross.claims` (section 5): `map.render`, `gearbox.control`, `speedo.render`, `wanted.refresh`/`render`, `vstorage.commands`, `badge.render`, `game.radio`, `rp.stats`. |
+| Two mods answering one server dialog | `akacross.dialog`: one owner per logical dialog, allocated local dialog ids. |
+| Cursor, input and player lock | `akacross.cursor` (unchanged plan). |
+| Escape opening the pause menu behind a menu | `akacross.window` (section 5a). |
+| Windows from different mods overlapping, clicks passing through | The overlay host: window layers, last-clicked-on-top, `mimgui.gate` asks the host `coveredAt` before a click reaches a context. |
+| Toasts from different mods drawn over each other | One toast stack kept by the host (`overlay_toasts`). |
+| A mod hiding a chat line starves the mods after it | The chat gate (samp.dll `CChat::AddClientMessage` hook: 0.3.7-R1, R3-1, R5 and 0.3.DL-R1). Dispatch order is NOT load order, so nothing order-based works. |
+| Several mods sending `/stats` at login | `rp.stats` claim + `akacross.login` sequencing. |
+| The same 20 MB atlas loaded twice | Still open; measured as acceptable so far. |
+| Every mod building an ImGui frame every frame, visible or not (3.4 ms of a 7.8 ms frame, 2026-10-09) | `akacross.app` (no frame without content), mimgui HOLD with `akacross.window` `refresh`/`idle`, the overlay host keeping unchanged frames and drawing every window in one call: 6.5 -> 2.25 ms ([PERF.md](PERF.md)). |
+| A command a dead instance left registered blocking the next one | `akacross.commands` 0.2.0: holder recorded per command, taken over from a dead or older instance of the same mod. |
+
+### Shared state on disk
+
+`config/akacross/` is machine state, not user settings (open question 2):
+`claims.json` (the claims registry), `sync.lua` (deps loop guards),
+`hashes.lua` (deps hash cache), `log.txt` (per-script log levels, written only
+once a level is changed), `overlay_layers.json` (`/overlaylayer` overrides).
+
+### Adopting it
+
+A mod is brought to the full runtime with the master prompt
+([runtime-master.prompt.json](runtime-master.prompt.json)): its feature list,
+the per-mod status table and the procedure. `keybinds.lua` (0.2.1) is the
+reference implementation. The rules that came out of this page still decide
+how far a mod goes: `deps` from about three dependencies up (section 6, step
+2), soft requires for autologin and scriptHelper, and cjc's inability to read a
+file it did not write (section 6, step 2, "config").
 
 ---
 
 **Every script in the folder, with what it is and where its doc lives:
 [MODS.md](MODS.md).**
 
-## 1. Measured footprint today
+## 1. Measured footprint before the runtime (2026-08)
+
+*Historical - the numbers that motivated `deps`. Today autobind still carries
+its own bootstrap (section 3.3a, option 1) but repairs libraries through
+`deps.sync`; every other tier-2 mod carries a natives-only stage zero of
+about 50 lines plus one `deps.prepare` call.*
 
 ### 1.1 autobind's dependency manager
 
@@ -73,13 +149,30 @@ tables.
 | Files under `config/` | Durable, arbitrary payload, survives reload. | needs a read trigger |
 | ffi + Windows named file-mapping / mutex | True shared memory, works under Proton. | heavy; only if a fast path is ever needed |
 
-**Not available:** there is no `exports` field on `LuaScript` and no
-value-passing API. `script.find` returns a handle you can inspect and terminate,
-not one you can read Lua values out of.
+**Not available:** a value-passing API on `LuaScript`. `script.find` returns a
+handle you can inspect and terminate, not one you can read Lua values out of.
+
+**Correction (2026-09): `import()` is the value channel.** `import(path)` loads
+a script once (or finds it loaded) and returns a proxy to its `EXPORTS` table;
+calling an export runs the function in the *host's* Lua state. Only numbers,
+strings and JSON-able data cross, which is exactly how the overlay host
+(`overlay_host.lua`) and the chat gate (`chat_gate.lua`) work: producers call
+`submit`/`declare`/`hide` with strings and numbers, the host owns the state.
+A reload keeps the script id, so hosts publish an epoch (a SAMPFUNCS global for
+the chat gate) and clients reconnect when it changes.
+
+**Also learned (2026-10-05): event dispatch is not load order.** Incoming RPCs
+reach scripts in an order MoonLoader does not tie to load order, and a script
+returning `false` hides the event from every script dispatched after it. Any
+"run after everyone else" design must hook below MoonLoader (the chat gate
+patches samp.dll) or not depend on order at all.
 
 **The design consequence:** discovery is synchronous and cheap; payload transfer
-is not. So the protocol below puts *state in files* and uses *`onScriptMessage`
-purely as a wakeup*, which removes polling without inventing an RPC layer.
+is not. So the protocol below puts *state in files* (claims) and, where a live
+owner is needed, *one host script behind `import()`* (overlays, chat gate) -
+no RPC layer of its own. `onScriptMessage` was never needed as a wakeup:
+claims re-read the registry on `refresh()` (callers do it about every two
+seconds and from `onScriptLoad`).
 
 ### 2.1 The pattern that already works
 
@@ -102,14 +195,65 @@ file-plus-wakeup protocol.
 
 ---
 
-## 3. Proposed: `akacross.deps`
+## 3. `akacross.deps`  [IMPLEMENTED - 0.9.1]
 
 One shared module replacing all three loaders. Tiered, so a 88-line script like
 `sprint.lua` pays almost nothing and `autobind` still gets self-heal.
 
+Where each mod stands (2026-10-06, after the fleet change): every mod except
+sprint and camera starts through ONE bootstrap block - stage zero, then
+`deps.prepare` - carried byte for byte (`lib/akacross/test/boot_block.lua`,
+enforced by `entry_check.lua` in every `check.sh`). Before that day the same
+job was done five ways: `deps.prepare` with main-first URLs (driving, fastmap,
+hud, vstorage, wanted), keybinds' tag-pinned copy, `deps.sync` behind
+autobind's own downloader, `deps.load` with an inline fallback (autofps,
+badge), `REQUIRED` lists (gamesettings, hitinformer, sensitivity, snipertoys)
+and soft or bare requires (autologin, scriptHelper, radio). sprint and camera
+keep their bare requires by the user's decision.
+
+The next day (2026-10-07) the same went for logging and config: one
+`local log = logM.setup{name = scriptName}` and two-line `log` subcommand per
+mod, one `cfg = configM.open(...)` set with autosave/poll/flush, and one schema
+pass - keybinds' engine, moved into `akacross.config` 0.4.0 - instead of a
+sanitize function or a version gate per mod. `entry_check.lua` (was
+`boot_check.lua`) holds all three. See [MOD_CHANGELOGS.md](MOD_CHANGELOGS.md).
+
+The same day the UI half went the same way: `akacross.app` 0.1.0 owns the
+font atlas, the `OnInitialize`/re-bake order, the registry with the shared
+title bar, the frame and the cursor/layer wiring, and each entry passes only
+its accent, windows, faces and hooks (UI-1..11, also in `entry_check.lua`).
+Then the binds: every mod's go through one `akacross.hotkeys` set (KEY-1..3) -
+the shipped-chord snapshot, the repair, one poll gate, capture routing ahead of
+Escape, the shared row editor (autobind's own card editor included) and a
+bindable Menu key in every mod with a menu. And the updates: one
+`akacross.updater` release per mod (UPD-1..3) - what autobind's own update
+system was, promoted so every mod gets channels, Reinstall, the opt-in
+downgrade, the plan shown before anything runs, integrity and the changelog,
+through one `akacross.update_ui` window. Offer only; the startup check is off
+by default. Then coordination (CO-1..4): one claim set per entry
+(`claimsM.join`, also giving every claimant its `onScriptLoad`), radio and
+autobind arbitrating the game-radio patch they both wrote, one dialog and
+chat-gate shape, and server detection that is `akacross.rp`'s alone
+(`rpM.tick()`; badge's hostname table and hitinformer's own name poll gone).
+Every check.sh now also compares the release manifest with the clone's newest
+tag, refuses a tagged version whose shipped bytes changed (`release_check.py`,
+REL-1) and, with `SMOKE=1`, runs the entry in moondev (`smoke.sh`).
+Last, the edges of an entry (META-1..4, LOG-3, LIFE-1/2/4, BOOT-6): the same
+six-line header with a GPL-3.0-or-later SPDX line (radio and scriptHelper
+renamed to their mod ids), a changelog table for the running version behind
+`/<cmd> version`, one `ready` line, one SA-MP gate, and chat commands that
+go through `akacross.commands` so a script hands back exactly its own. Every
+mod requires SAMPFUNCS.asi + CLEO.asi, the SA-MP API (decided 2026-10-08;
+RakLua/SF.lua/sampapi is an unmaintained stand-in), and logs it when missing.
+The last rows: every mod's `ASSETS` synced by hash through `deps.syncAssets`
+(BOOT-5), every badge drawer on `akacross.badges` (CO-8), badge's text through
+the overlay host (CO-7), and a host suite for each mod that had none - its
+pure logic moved into `lib/<mod>/` (TEST-2) - with a docs page each (REL-2).
+
 ### 3.1 Tier 0 - resolve only  [IMPLEMENTED]
 
-[lib/akacross/deps.lua](../lib/akacross/deps.lua) `_VERSION 0.1.0`, 666 lines.
+[lib/akacross/deps.lua](../lib/akacross/deps.lua) - `_VERSION 0.1.0` and 666
+lines when this was written; 0.9.1 and ~1,850 lines with tiers 1 and 2.
 
 ```lua
 local deps = require('akacross.deps')
@@ -160,6 +304,16 @@ This supersedes open question 1: no bootstrap stub, no hard prerequisite, and no
 self-redownload either - a user who deletes `deps.lua` has decided something, and
 healing it behind their back would be fighting them.
 
+> **Superseded (deps 0.8.0, 2026-09).** In practice `deps.lua` went missing
+> through partial extractions, not decisions, and the mods that adopted tier 2
+> could not start without it. They now carry a natives-only **stage zero**
+> (`bootstrapDeps()` in driving, fastmap, hud, keybinds, vstorage and wanted):
+> when `lib/akacross/deps.lua` is missing or older than `deps.prepare`, it is
+> fetched once per script version (marker `config/<mod>/.depsboot`), validated
+> with `loadfile` and the script reloads. keybinds 0.2.1 pinned that fetch to
+> the running version's tag; since 2026-10-06 every mod but sprint and camera
+> carries the same block, and no fallback loop survives.
+
 ### 3.2 Tier 1 - fetch, validate, install, version-heal  [IMPLEMENTED]
 
 Free functions plus an injectable installer. No mod-specific knowledge, no
@@ -208,11 +362,31 @@ Everything the caller must decide stays with the caller: `versionsToFetch`
 returns the state table but does not write it, because that write has to happen
 once, after the caller has committed to acting.
 
-### 3.3 Tier 2 - bootstrap UI
+`deps.selfHeal(cfg)` (one implementation instead of the five near-identical
+copies hud, driving, wanted, vstorage and fastmap carried) restores missing
+files from a list and reloads once, with a loop guard in
+`config/<mod>/.selfheal`; `deps.sync` falls back to it when no manifest is
+reachable.
 
-`drawBootstrapWindow` stays autobind-private for now. It is the least shared and
-most opinionated part, and no other mod currently blocks on downloads at
-startup.
+### 3.3 Tier 2 - release manifests  [IMPLEMENTED - 0.5.0 to 0.9.1]
+
+Not the bootstrap UI this heading first named: `drawBootstrapWindow` stays
+autobind-private, because no other mod blocks on downloads at startup. Tier 2
+became the release manifest and the resolver, specified in the TIER 2
+comments of `lib/akacross/deps.lua`, generated by `lib/akacross/test/manifest.lua`
+and published as described in [RELEASE.md](../RELEASE.md):
+
+| deps | Added |
+|---|---|
+| 0.5.0 | Manifests (`lib/<mod>/manifest.lua`, `update.json` `modules`), `plan()` across every installed mod, `sync()` before the first require. |
+| 0.6.0 | SHA-256 per file: a download must match; a locally edited file is reported, not overwritten. |
+| 0.7.0 | Assets (`resource/` files) with hashes and `lazy`; `planAssets` / `ensureAssets`. |
+| 0.8.0 | `prepare()` - the shared sync-then-load startup every tier-2 entry calls. |
+| 0.9.0 | Other mods' own files are theirs (`lib/<mod>/`); never install a copy older than the one present. |
+
+`updater` delegates to `deps.installRelease` when the release has a manifest,
+so an update installs the entry and every library the new release needs as one
+staged set, entry last.
 
 ### 3.3a What tier 1 can and cannot take from autobind
 
@@ -255,6 +429,13 @@ Option 1 is the default until decided otherwise. Note that option 2's cost only
 bites in the combination *deps deleted* **and** *a library missing* - a working
 install that deletes `deps.lua` keeps working either way.
 
+> **Outcome:** option 1, plus tier 2. autobind kept its SAMP-free bootstrap and
+> native progress window ([STARTUP.md](STARTUP.md)) and its own `dependencies`
+> table, and since b57 it calls `deps.sync` inside the init callback, before
+> any module is required, so its libraries are resolved against every other
+> installed mod's manifest like everyone else's. It also refreshes `deps.lua`
+> once per version when the installed copy predates `deps.sync`.
+
 ### 3.3b Admin mods are out of scope, permanently
 
 `admintools` and `adminchatcolour` do not route through `deps` and are not to be
@@ -271,19 +452,21 @@ one real improvement to make while moving it.
 
 ### 3.5 Expected footprint change
 
-| | Now | After | Status |
+| | Then | Planned | Outcome (2026-10-06) |
 |---|---:|---:|---|
-| autofps.lua inline | 44 | 21 | **done**, -23 |
-| reports.lua inline | ~100 | 30 | **done** (0.2.0) |
-| autobind.lua inline | ~647 | ~90 (manifest + pins only) | tier 1 |
-| fastmap (projected) | ~647 | ~20 | after tier 1 |
-| `lib/akacross/deps.lua` | 0 | 171 (tier 0) | **done** |
+| autofps.lua inline | 44 | 21 | **done**, -23 (still tier 0) |
+| reports.lua inline | ~100 | 30 | **done** (0.2.0); reports has since left this folder |
+| autobind.lua inline | ~647 | ~90 (manifest + pins only) | **not taken** - option 1 above; `deps.sync` added instead |
+| fastmap | ~647 | ~20 | **done**: a stage zero of about 50 lines + one `deps.prepare` call (driving, hud, vstorage, wanted and keybinds the same) |
+| `lib/akacross/deps.lua` | 0 | 171 (tier 0) | **~1,850 lines, tiers 0-2** |
 
 The small scripts (`sprint`, `badge`, `dialogrestore`, `adminchatcolour`,
 `admintools`) are deliberately not in this table - see migration step 2.
+(`badge` has since crossed the threshold and loads through tier 0.)
 
-Net once tier 1 lands: roughly 700 lines out of the entry scripts, one
-implementation instead of three-going-on-four.
+Net: one implementation instead of three-going-on-four; the per-mod copy of the
+self-heal is gone (`deps.selfHeal`), and what each entry keeps is its own data
+(the dependency list, its file list, its URLs).
 
 ---
 
@@ -307,6 +490,25 @@ mechanism that closes it.
 
 Note that 4, 5, 6 and 8 are all the same shape: *exactly one live script should
 own resource X*. That is one mechanism, not four.
+
+**Outcome per row (2026-10-06):**
+
+| # | Outcome |
+|---|---|
+| 1 | No lock files. Every fetch is staged as `.new`, validated (non-empty, not an HTML page, parses, SHA-256 when the manifest has one) and installed with a rename/byte-copy fallback; two mods repairing the same file both install a valid copy. |
+| 2 | Release manifests instead of a live registry: each installed mod's `lib/<mod>/manifest.lua` states what it needs, `deps.plan` keeps the installed copy when it satisfies every mod and refuses an install that would break one (`deps.lua` TIER 2, [RELEASE.md](../RELEASE.md)). |
+| 3 | No reload token. `config/akacross/sync.lua` records the URL last tried per file, so each mod repairs at most once per problem and reloads once. |
+| 4-6 | `akacross.claims` (section 5) - commands (`vstorage.commands`), the map, the speedometer, the gearbox, the wanted refresh and overlay, the badge. |
+| 7, 7a | As planned (`cursor`, `window`). |
+| 8 | Open; not measured as a problem yet. |
+| 9 | Still `lib/signature_scanner`'s own file (used by fixes.lua). |
+
+Conflicts the split surfaced later, and what closed them: two mods answering
+one server dialog (`akacross.dialog`), windows from different mods drawn and
+clicked in load order (overlay host window layers + the mimgui gate), toasts
+from different mods on top of each other (the host's toast stack), a hidden
+chat line starving the mods dispatched after it (the chat gate), several mods
+sending `/stats` (`rp.stats` claim + `akacross.login`).
 
 ---
 
@@ -336,16 +538,26 @@ something other than close). Exactly one window in the tree uses the latter: the
 reports queue overlay, which is interactive only while armed and where Escape
 should leave the mode rather than hide the queue.
 
-Two mods keep their own implementation, deliberately: **autofps** and
-**autologin**. Neither uses the registry, both work, and autofps's dependency
-list is hard-fail - adding `akacross.window` to it would make an autofps-only
-install newly dependent on a file it never needed.
+Two mods kept their own implementation at first, deliberately: **autofps** and
+**autologin**. Neither used the registry, both worked, and autofps's dependency
+list is hard-fail - adding `akacross.window` to it would have made an
+autofps-only install newly dependent on a file it never needed.
+
+> **Outcome:** both moved onto the registry (autofps 0.5.0, autologin 0.3.0),
+> and the rule is now "the focused interactive window takes Escape" (window
+> 0.7.0: ImGui's focus from the last frame picks the target, `role = 'overlay'`
+> never takes it, `escape`/`onEscape` override). carbCrosshair, which keeps its
+> own window, joins through `windowM.addEscape` + `escapeTick`. badge's
+> `/bsettings`, the last menu that ignored Escape, takes it since 2026-10-07.
 
 ---
 
-## 5. `akacross.claims`
+## 5. `akacross.claims`  [IMPLEMENTED - 0.3.0]
 
 A claim is a named, singleton, cross-script resource with a deterministic owner.
+
+*The sketch below is the original design; the API that shipped is the block
+after it.*
 
 ```lua
 local claims = require('akacross.claims')
@@ -358,18 +570,40 @@ claims.claim('keybind.VK_M', { priority = 100 })
 if claims.owns('map.render') then drawMap() end
 ```
 
+As implemented (`lib/akacross/claims.lua`, used by autobind, badge, driving,
+fastmap, hud, radio, vstorage and wanted), each entry holds one claim set
+(0.3.0; before it, eight copies of the same setup/owns/refresh/shutdown code):
+
+```lua
+local claimSet = claimsM.join{script = scriptName, supersedes = {'autobind'},  -- or priority = n
+    claims = {'gearbox.control', 'speedo.render'}, log = log}
+if claimSet:owns('gearbox.control') then gearboxM.enforce() end
+claimSet:want('badge.render', Badge.Enable[0])      -- a claim that follows a setting
+-- main loop:            claimSet:tick()             (re-reads every two seconds)
+function onScriptLoad() claimSet:loaded() end
+-- onScriptTerminate:    claimSet:shutdown()
+```
+
+`supersedes` answered open question 4: the extracted mods name autobind rather
+than out-bidding it with a magic number. Priorities remain for ordering peers
+(badge.render: hud 10 > badge 0 > autobind -10).
+
 **Resolution without a bus.** Ownership is derived, not negotiated:
 
 1. Every participating script publishes its claims to
-   `config/akacross/registry.json` on load and clears them on
-   `onScriptTerminate`.
-2. Owner of a claim = the live claimant with the highest priority; ties broken
-   by script name, so every state computes the *same* answer independently.
-3. Liveness comes from `script.find(name)` - synchronous, free, and always
-   current. A crashed script's stale registry entry is ignored the moment
-   `script.find` returns nil, so there is no lease to expire.
-4. `onScriptLoad` / `onScriptTerminate` invalidate the cache. `onScriptMessage`
-   is the wakeup for mid-session claim changes.
+   `config/akacross/claims.json` (the plan said `registry.json`) and drops
+   them in `shutdown()` on terminate.
+2. Owner of a claim = drop any claimant a live claimant supersedes, then the
+   highest priority, ties broken by script name ascending, so every state
+   computes the *same* answer independently.
+3. Liveness comes from `script.find(name)` - synchronous and free. A crashed
+   script's stale entry is ignored after the next `refresh()`; the caller
+   chooses that bound (two seconds in practice) instead of paying a disk read
+   per query.
+4. `onScriptLoad` triggers a `refresh()` in the mods that claim. No
+   `onScriptMessage` wakeup was needed.
+5. If the registry is unreadable, every local claim resolves to owned: a mod
+   that cannot coordinate still works alone.
 
 No script asks another script for permission, and there is no leader election.
 Each state re-derives the same total order from data every state can see. Same
@@ -547,26 +781,57 @@ Each step verifiable in-game before the next, per the working rules.
    not lead it.
 3. Lift autobind's download/stage/validate/self-heal into `deps` tier 1. Point
    autobind at it. Biggest single diff; behaviour must not change.
+   **Done as tier 1, not pointed at:** autobind kept its bootstrap (3.3a,
+   option 1) and adopted `deps.sync` (tier 2) instead.
 4. `lib/akacross/claims.lua` + the registry. Port the cursor conflict? **No** -
    cursor already works, leave it. Start with chat commands and keybinds, where
-   the failure today is silent shadowing.
+   the failure today is silent shadowing. **Done** (claims 0.1.0, 0.2.0).
 5. Extract FastMap (MANIFEST section 10) on top of both, with `deps` tier 1 and
-   a `map.render` claim from day one.
+   a `map.render` claim from day one. **Done** (autobind 1.8.32b53, "the split
+   lands", 2026-08-28; see [EXTRACTION.md](EXTRACTION.md)). driving, wanted,
+   vstorage and camera followed; their copies were later deleted from
+   autobind.
 
 Steps 1-2 are independently useful even if the FastMap split never happens.
 
+After step 5 the runtime grew by need rather than by plan: the overlay host
+(cross-mod HUD order, then window layering, click arbitration and the toast
+stack), `rp`/`login`/`source` for the RP split ([SPLIT_RP.md](SPLIT_RP.md)),
+`dialog`, `badges`, the versioned mimgui selector, `log`, `updater` with
+release manifests, `config` dirty-save, and the chat gate. The master prompt
+tracks which mod has each of them.
+
 ---
 
-## 7. Open questions
+## 7. Open questions - answered
 
 1. `deps` becomes a dependency of every mod, and it is the thing that downloads
    dependencies. Bootstrap ordering: does each mod ship a ~20-line inline stub
    that can fetch `deps` itself, or is `deps` a hard install prerequisite?
+   **The stub:** the natives-only stage zero (`bootstrapDeps`), once per
+   version, pinned to the running version's tag in keybinds 0.2.1.
 2. Is `config/akacross/` the right home for cross-mod state, given `config/` is
    git-ignored and user-owned? A registry is machine state, not user config.
+   **Yes** - `claims.json`, `sync.lua`, `hashes.lua`, `log.txt` and
+   `overlay_layers.json` live there; none is something a player edits.
 3. `onScriptMessage` as wakeup writes to `moonloader.log`. Acceptable noise, or
    use a `--` prefixed convention that a log filter can drop?
+   **Not needed:** claims refresh on a timer and on `onScriptLoad`; live
+   owners are `import()` hosts.
 4. Priority numbers in claims are a magic constant. Better: explicit
    `supersedes = {'autobind'}` on the claiming mod?
+   **Both:** `supersedes` for extracted mods, priorities for peers.
 5. Does `reports.lua`'s self-updater (it downloads its own script and reloads)
    belong in `deps` too, or stay separate from dependency healing?
+   **Separate module, shared:** `akacross.updater` owns the version check, the
+   prompt hooks and replacing the running script; it delegates validation and
+   (with a manifest) the whole install to `deps`. Policy since keybinds 0.2.1:
+   a check only offers, the player installs.
+
+Decided 2026-10-08: every mod requires SAMPFUNCS.asi + CLEO.asi (the SA-MP
+Lua API; RakLua/SF.lua/sampapi is an unmaintained stand-in), and every entry
+carries `SPDX-License-Identifier: GPL-3.0-or-later`.
+Decided 2026-10-06: the "must load without lib" mods (autologin,
+scriptHelper) and the "deliberately plain" snipertoys carry the stage zero and
+`deps.prepare` like every mod, their akacross rows `required = false` where the
+core job must survive without them; sprint and camera stay plain.

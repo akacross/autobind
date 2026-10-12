@@ -66,9 +66,11 @@
     a newer hud.lua has to work under an older autobind.lua.
 ]]
 
-local M = { _VERSION = '0.6.1' }
+local M = { _VERSION = '0.7.3', _COMPAT = '0.7.0' }  -- 0.7.3: switched-off elements draw their text while editing; 0.7.2: elements go through overlay_client send(); 0.7.1: the badge label from akacross.badges, per server (CO-8)
 
 local render = require('akacross.render')
+local badgesM = require('akacross.badges')   -- the colour -> badge map every badge drawer shares
+local rpM = require('akacross.rp')           -- which server's map (cached: the entry set it up)
 local overlayClient = require('akacross.overlay_client')
 local overlay
 
@@ -95,61 +97,29 @@ local overlay
     script running.
 ]]
 local BADGE_CLAIM = 'badge.render'
-local BADGE_PRIORITY = -10
-local badgeClaimed = false
 local injected = {}
 local elementsConfig
 
-local claims
-do
-    local ok, mod = pcall(require, 'akacross.claims')
-    claims = (ok and type(mod) == 'table' and mod.owns) and mod or nil
-end
+-- The entry's claim set (akacross.claims, priority -10 for the whole script).
+local claimSet
 
---- Do we own the badge? True when claims is absent, or when it is present but
---- was never set up by the entry.
+--- Do we own the badge? True until the set exists, and when claims cannot be read.
 local function ownsBadge()
-    if not claims then return true end
-    return claims.owns(BADGE_CLAIM)
+    if not claimSet then return true end
+    return claimSet:owns(BADGE_CLAIM)
 end
 
---[[
-    Called by the entry once it knows its script name. Kept here rather than in
-    autobind.lua because the claim exists for THIS element and nothing else in
-    autobind claims anything - putting the setup next to the only thing that
-    reads it is what stops the two drifting apart.
-]]
-function M.setupClaims(scriptName)
-    if not (claims and claims.setup) then return false end
-    claims.setup{script = scriptName, priority = BADGE_PRIORITY}
-    return true
-end
+--- The entry hands its claim set over once it is made.
+function M.useClaims(set) claimSet = set end
 
---- Claim or release only when the element's enabled state changes.
+--- Claim badge.render while the FactionBadge element is on, release it while
+--- it is off. Cheap: the set only writes the registry when this changes.
 function M.syncBadgeClaim()
-    if not claims then return false end
+    if not claimSet then return false end
     local cfg = elementsConfig()
     local badge = type(cfg) == 'table' and cfg.FactionBadge
-    local enabled = badge and badge.enable and badge.enable[0]
-    local want = enabled and true or false
-    if want == badgeClaimed then return true end
-
-    if want then
-        if not claims.claim then return false end
-        claims.claim(BADGE_CLAIM)
-    else
-        if not claims.release then return false end
-        claims.release(BADGE_CLAIM)
-    end
-    badgeClaimed = want
+    claimSet:want(BADGE_CLAIM, badge and badge.enable and badge.enable[0])
     return true
-end
-
---- Re-read live participants, then reconcile our local enabled state.
-function M.refreshClaims()
-    if not claims then return false end
-    if claims.refresh then claims.refresh() end
-    return M.syncBadgeClaim()
 end
 
 -- ---------------------------------------------------------------------------
@@ -324,10 +294,13 @@ defs.FactionBadge = {
 
         -- The LOCAL ped's colour, never another player's, so the validated
         -- id chokepoint is not needed here (docs/CRASH_ANALYSIS.md #6).
+        -- The server's own map (CO-8), the one badge and hud draw from: every
+        -- faction of THIS server, not only the ones autobind guards, and
+        -- nothing on a server rp does not know.
         local playerColor = colors.stripAlpha(sampGetPlayerColor(playerId))
-        local badges = factions.badges[playerColor] or extraBadges[playerColor]
-        if not badges then return "No Badge" end
-        return string.format("{%06x}%s", playerColor, badges)
+        local label = badgesM.lookup(rpM.profileId(), playerColor)
+        if not label then return "No Badge" end
+        return string.format("{%06x}%s", playerColor, label)
     end
 }
 
@@ -540,14 +513,15 @@ local function drawElements()
     for i = 1, #order do
         local slot = order[i]
         local cfg = slot.cfg
-        -- While editing, a switched-off element is still measured (not drawn)
-        -- so the editor can show where it is and switch it back on.
+        -- While editing (preview), a switched-off element is drawn too, its
+        -- sample text where it will be, so it can be placed before it is
+        -- switched back on; the editor boxes it and tags it "(hidden)".
         if cfg.enable[0] or preview then
             local font = slot.font or syncFont(slot)
             if font ~= nil then
                 now = now or os.clock()
                 refresh(slot, now, preview)
-                if slot.visible and cfg.enable[0] then
+                if slot.visible then
                     local pos = cfg.pos
                     local x = pos.x - slot.width * slot.factor
                     if central then
@@ -566,7 +540,10 @@ local function drawElements()
             end
         end
     end
-    local submitted = central and overlay:submit('native', commands)
+    -- send(): unchanged elements are kept, not re-submitted every frame (an
+    -- older overlay_client has no send(): plain submit)
+    local submitted = central and (overlay.send and overlay:send('native', commands)
+        or (not overlay.send and overlay:submit('native', commands)))
     if central and not submitted then
         for _, args in ipairs(fallback) do render.draw(unpack(args)) end
     end
