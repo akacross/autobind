@@ -12,7 +12,10 @@
     Note: updateLockersPrices currently has no callers (dead, preserved).
 ]]
 
-local M = { _VERSION = '0.4.0' }
+local M = { _VERSION = '0.4.2' }  -- 0.4.2: the kit bind is a row of the shared editor
+
+local logM = require('akacross.log')
+local logLockers = logM.scope('lockers')
 
 local scaleM = require('autobind.ui.scale') -- leaf module: safe to top-require regardless of entry load order
 
@@ -28,12 +31,12 @@ end
 -- ui/widgets + ui/style also load after this module; likewise keybinds
 -- top-requires THIS module (so we must not top-require it back - Lua 5.1
 -- has no require cycle detection). All bound on first render, a cache hit.
-local getImGuiFontIcon, imguiRGBA, keyEditor
+local getImGuiFontIcon, imguiRGBA, renderKit
 local function bindUiLibs()
     if not getImGuiFontIcon then
         getImGuiFontIcon = require('autobind.ui.widgets').getImGuiFontIcon
         imguiRGBA = require('autobind.ui.style').imguiRGBA
-        keyEditor = require('autobind.keybinds').keyEditor
+        renderKit = require('autobind.keybinds').renderKit
     end
 end
 
@@ -149,7 +152,7 @@ end
 
 local function handleLocker(kitNumber, name, label)
     if not Lockers[name] then
-        debugMessage("Invalid locker name.", true, true)
+        logLockers.warn("no locker named %s", tostring(name))
         return false
     end
 
@@ -717,10 +720,8 @@ function createLockerMenu(name) -- assigns the forward-declared local above
     end
     imgui_funcs.CustomTooltip(string.format("Add another kit {%06x}(up to %d total).", clr_GREY, maxLockerKits))
 
-    -- Kit keybind as a wide horizontal bar that fills the toolbar width.
-    keyEditor("Kit Keybind", name .. pageId,
-        "Bind a key to instantly buy this kit while standing at the locker.",
-        {horizontal = true, width = imgui.GetContentRegionAvail().x - lockerEdgePad})
+    -- The kit's bind, as one row of the shared editor.
+    renderKit(name .. pageId)
 
     imgui.Separator()
 

@@ -15,7 +15,7 @@
     sideMenuButtons) still live in autobind.lua.
 ]]
 
-local M = { _VERSION = '0.3.4' }
+local M = { _VERSION = '0.3.5' }  -- 0.3.5: the update button lights while the shared update window is open
 
 local imgui = require('akacross.mimgui')
 local imgui_funcs = require('akacross.imgui_funcs') -- render path: avoid per-call global lookups
@@ -220,7 +220,9 @@ local function customTitleBar(label, title)
 end
 
 local function updateButtonColor()
-    return menu.Confirm.update[0] and Windows.colors.active or Windows.colors.mainAlt
+    local release = require('autobind.core').release
+    local open = release and release.ui and release.ui.open[0]
+    return open and Windows.colors.active or Windows.colors.mainAlt
 end
 
 M.imguiRGBA = imguiRGBA

@@ -39,7 +39,7 @@
     what the command and the JSON config write to.
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.1.2' }  -- 0.1.2: touch(owner, frame) renews a held script's declarations
 
 local MOD = 4294967296
 -- A producer that stops declaring - closed window, paused script, a frame that
@@ -105,6 +105,19 @@ function M.new()
         return self.priorities[entry.stream] or entry.layer
     end
 
+    --[[
+        touch(owner, frame): a held script (mimgui HOLD) rendered no frame and
+        so declared nothing, but the host painted its last frame again - its
+        windows are still on screen. Their declarations are renewed with the
+        paint, or after STALE_FRAMES they stopped counting for clicks and
+        cover while still drawn (a 15 Hz panel at 280 fps holds ~18 frames).
+    ]]
+    function w:touch(owner, frame)
+        for _, e in pairs(self.entries) do
+            if e.owner == owner then e.frame = frame end
+        end
+    end
+
     --- Drop everything a script owns. Called when it unloads.
     function w:remove(owner)
         for key, e in pairs(self.entries) do
@@ -127,7 +140,7 @@ function M.new()
     end
 
     --[[
-        pointOwner(frame, live, x, y, order) -> owner, stream
+        pointOwner(frame, live, x, y, order, scriptLayer) -> owner, stream
 
         Which window is on top at a screen point. This exists because FOCUS IS
         PER-CONTEXT: every script has its own ImGui, so when two mods' menus
@@ -138,19 +151,30 @@ function M.new()
         `order(owner)` supplies the script's current sequence number, the same
         tiebreak the compositor paints with, so this answers by what is really
         on screen rather than by layer alone.
+
+        `scriptLayer(owner)`, when given, is the layer the compositor painted
+        that script's WHOLE frame at. A script is painted as one piece, at the
+        highest layer any of its visible windows claims, so fastmap's minimap
+        is over another mod's menu while the full map is open even though the
+        minimap itself claims less. Ranking scripts by that, and windows within
+        one script by their own layer, answers with what is actually visible.
     ]]
-    function w:pointOwner(frame, live, x, y, order)
+    function w:pointOwner(frame, live, x, y, order, scriptLayer)
         local best
         for _, e in ipairs(self:active(frame, live)) do
             if e.visible and e.rect
                and x >= e.rect.x and x < e.rect.x + e.rect.w
                and y >= e.rect.y and y < e.rect.y + e.rect.h then
                 local layer = self:layerOf(e)
+                local rank = scriptLayer and scriptLayer(e.owner) or layer
                 local seq = order and order(e.owner) or 0
-                if not best or layer > best.layer
-                   or (layer == best.layer and seq > best.seq)
-                   or (layer == best.layer and seq == best.seq and e.owner > best.owner) then
-                    best = {owner = e.owner, stream = e.stream, layer = layer, seq = seq}
+                if not best or rank > best.rank
+                   or (rank == best.rank and seq > best.seq)
+                   or (rank == best.rank and seq == best.seq and layer > best.layer)
+                   or (rank == best.rank and seq == best.seq and layer == best.layer
+                       and e.owner > best.owner) then
+                    best = {owner = e.owner, stream = e.stream, rank = rank,
+                            layer = layer, seq = seq}
                 end
             end
         end

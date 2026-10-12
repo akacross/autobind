@@ -22,7 +22,12 @@ local captureM = require('autobind.capture') -- cached (entry loads it earlier);
 local vestM = require('autobind.vest') -- cached (entry loads it earlier); vest send/accept loop bodies
 local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); createKeybinds loop body
 
-local M = { _VERSION = '0.2.4' }
+local M = { _VERSION = '0.2.10' }  -- 0.2.10: NoRadio through core.setNoRadio (the game.radio claim)
+local loginM = require('akacross.login')
+
+local logM = require('akacross.log')
+local logFeatures = logM.scope('features')
+local logCommands = logM.scope('commands')
 
 local dialogIds = {
     abCommand = {
@@ -236,7 +241,7 @@ local dialogConfigs = {
                 safeThread("thread:features:3", function()
                     if not Radio.noRadio[0] then
                         Radio.noRadio[0] = true
-                        toggleRadio(true)
+                        require('autobind.core').setNoRadio(true)
                         wait(500)
                     end
 
@@ -254,7 +259,7 @@ local dialogConfigs = {
                         Radio.noRadio[0] = false
                         setRadioChannel(list)
                         wait(500)
-                        toggleRadio(false)
+                        require('autobind.core').setNoRadio(false)
                     end
                     return
                 end)
@@ -337,10 +342,14 @@ local functionsToRun = {
         id = 1,
         name = "DownloadManager",
         func = function()
-            if downloads then
-                if downloads.isDownloading then
-                    downloads:updateDownloads()
-                end
+            if not downloads then return end
+            -- A downloads object without the pump methods (a mismatched
+            -- akacross.downloads) threw from here every 100ms. Pump what is
+            -- there; core.lua reports the missing half once, where it is used.
+            if downloads.isDownloading and type(downloads.updateDownloads) == 'function' then
+                downloads:updateDownloads()
+            end
+            if type(downloads.updateFetches) == 'function' then
                 downloads:updateFetches()
             end
         end,
@@ -380,7 +389,7 @@ local functionsToRun = {
     {
         id = 4,
         name = "Keybinds",
-        func = keybindsM.createKeybinds,
+        func = keybindsM.poll,
         interval = 0,
         lastRun = 0,
         enabled = true,
@@ -519,7 +528,7 @@ local function listenToFunctions()
             if not ok then
                 item.errorCount = (item.errorCount or 0) + 1
                 if item.errorCount >= 5 then
-                    logToFile(string.format("%s function disabled after repeated errors.", item.name), "error")
+                    logFeatures.error("%s disabled after repeated errors", item.name)
                     item.enabled = false
                 end
             else
@@ -528,7 +537,7 @@ local function listenToFunctions()
 
             if not item.didFirstRun then
                 item.didFirstRun = true
-                debugMessage("'" .. item.name .. "' function started.", true, true)
+                logFeatures.trace("%s started", item.name)
             end
             item.lastRun = currentTime
         end
@@ -566,39 +575,34 @@ end
 end]]
 
 function sampev.onSendCommand(command)
-    debugMessage("onSendCommand: " .. command, false, true)
+    logCommands.trace("sent %s", command)
     if checkTimer(timers.Muted) then
-        debugMessage(string.format("Muted, skipping command: %s", command), true, true)
+        logCommands.debug("muted, not sending %s", command)
+        loginM.blockStats()
         return false
     end
 
-    if isLoadingObjects[0] then
-        debugMessage(string.format("Objects are loading, skipping command: %s", command), true, true)
-        if command == "/stats" then
-            safeThread("thread:features:5", function()
-                wait(50)
-                if statsCmdSent[0] then
-                    statsCmdSent[0] = false
-                    debugMessage("statsCmdSent false", true, true)
-                    wait(2000)
-                    sampSendChat("/stats")
-                    statsCmdSent[0] = true
-                    debugMessage("statsCmdSent sent", true, true)
-                end
-                return
-            end)
+    -- Only our automatic request belongs to the login schedule. A player
+    -- typing during an object load must not have their command swallowed.
+    if command == "/stats" then
+        if loginM.automaticStats() and loginM.loadingObjects() then
+            loginM.blockStats()
+            return false
         end
-        return false
-    else
-        if command == "/stats" and statsCmdSent[0] then
+        if not loginM.sendingStats() and loginM.statsInFlight() then
             formattedAddChatMessage("You must wait to use /stats until data has been fetched.")
             return false
         end
     end
 
     if isPlayerAFK[0] and not isPlayerSpectating[0] then
-        debugMessage(string.format("Skipping '%s' due to player being AFK", command), true, true)
+        logCommands.debug("AFK, not sending %s", command)
+        loginM.blockStats()
         return false
+    end
+
+    if command == "/stats" and not loginM.sendingStats() then
+        loginM.manualStatsSent()
     end
 
     if command == "/time" then

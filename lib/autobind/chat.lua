@@ -2,7 +2,7 @@
     autobind.chat - server-message dispatch split out of autobind.lua.
     Loaded with require() into the same Lua state as the main script.
 
-    Owns the per-server pattern/action tables (messageHandlersHRP/LRP), the
+    Owns the per-server pattern/action tables (messageHandlersHRP/URP/LRP), the
     setMessageHandlers selector, and the sampev.onServerMessage handler.
     samp.events allows ONE handler per event per Lua state - this module is
     now the single owner of onServerMessage; the entry must not define it.
@@ -22,15 +22,51 @@ local captureM = require('autobind.capture') -- cached (entry loads it earlier);
 local vestM = require('autobind.vest') -- cached (entry loads it earlier); setDonorGuardTime
 local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); getKeybindKeys
 local commandsM = require('autobind.commands') -- cached (entry requires it ~50 lines earlier); clientCommands
+local loginM = require('akacross.login')
 local rpM = require('akacross.rp') -- shared roleplay facts; observes the stream, never suppresses
 
-local M = { _VERSION = '0.4.4' }
+local M = { _VERSION = '0.4.11' }  -- 0.4.11: Unity Roleplay's (empty) table replaces Paraiso's; 0.4.10: chat gate from the entry's row; handlers follow rpM.onProfile
+
+local logM = require('akacross.log')
+local logChat = logM.scope('chat')
+local logCapture = logM.scope('capture')
 
 -- injected from autobind.lua via M.init (values come from core.setup)
 local shortName
 
 function M.init(core)
     shortName = core.shortName
+end
+
+--[[
+    Login /stats: which replies autobind HIDES, and which it only READS.
+
+    A line one script returns false for never reaches the scripts loaded after
+    it, and autobind loads before PE-MENU, vstorage and wanted. Hiding from the
+    welcome line onward therefore swallowed whichever reply came first - PE-MENU
+    asks the moment the player spawns, before the login schedule sends - and
+    starved those scripts of the org line they authorise and identify from.
+
+    So statsCmdSent (hide) is armed only by a request autobind itself sent:
+    its own automatic send here, or /ab detectmode. The welcome only arms a
+    read, so mode is still detected from the first reply after login, whoever
+    asked for it, and that reply is left in chat for the scripts after us.
+    With the chat gate running, even our own reply reaches them: the hide is
+    applied for the client only (gate:route, below).
+]]
+local statsAwaitingMode = false
+
+function M.onLoginStats(event)
+    if event == 'sent' then
+        statsCmdSent[0] = true
+    elseif event == 'welcome' then
+        statsAwaitingMode = true
+    elseif event == 'reset' then
+        statsCmdSent[0], statsAwaitingMode = false, false
+    elseif event == 'timeout' or event == 'manual' then
+        statsCmdSent[0] = false
+    end
+    -- The reply parser owns its delayed clear, including trailing lines.
 end
 
 -- Chat-message color table. Module-local: only the handler tables below
@@ -65,59 +101,6 @@ for name, color in pairs(colors.list()) do
     clrRGBA[name] = colors.joinARGB(clrs.r, clrs.g, clrs.b, clrs.a, false)
 end
 
-local messageHandlersPRP = {
-    {
-        name = "Time Change",
-        pattern = "^The time is now (%d+):(%d+)%.$",
-        color = clrRGBA["WHITE"],
-        action = function(hour, minute)
-            safeThread("thread:chat:1", function()
-                wait(0)
-                captureM.handleCapture(_str(Settings.mode))
-                return
-            end)
-
-            if hour and minute then
-                return {clrRGBA["WHITE"], string.format("The time is now %s:%s.", hour, minute)}
-            end
-        end
-    },
-    {
-        name = "Welcome Message",
-        pattern = "^Welcome to Paraiso Gaming, (.-)%.$",
-        color = clrRGBA["NEWS"],
-        action = function(name)
-            if name then
-                local playerName, playerId = updateCurrentPlayer(true)
-                if not playerName or not playerId then
-                    return
-                end
-
-                safeThread("thread:chat:2", function()
-                    wait(0)
-                    -- The ASK is owned by exactly one live script (SPLIT_RP.md
-                    -- A3); the ANSWER is parsed by every state. statsCmdSent is
-                    -- therefore set either way - autobind still has to read the
-                    -- reply when another mod is the one that asked for it.
-                    if rpM.ownsStats() then
-                        sampSendChat("/stats")
-                        rpM.statsRequested()
-                    end
-                    statsCmdSent[0] = true
-                    debugMessage("statsCmdSent set to true", true, true)
-
-                    wait(500)
-                    CurrentPlayerInfo.welcomeMessage[0] = true
-                    debugMessage("welcomeMessage set to true", true, true)
-                    return
-                end)
-
-                return {clrRGBA["NEWS"], string.format("Welcome to Paraiso Gaming, {%06x}%s.", clr_GREY, name)}
-            end
-        end
-    },
-}
-
 local messageHandlersHRP = {
     {
         name = "Time Change",
@@ -148,20 +131,16 @@ local messageHandlersHRP = {
 
                 safeThread("thread:chat:2", function()
                     wait(0)
-                    -- The ASK is owned by exactly one live script (SPLIT_RP.md
-                    -- A3); the ANSWER is parsed by every state. statsCmdSent is
-                    -- therefore set either way - autobind still has to read the
-                    -- reply when another mod is the one that asked for it.
-                    if rpM.ownsStats() then
-                        sampSendChat("/stats")
-                        rpM.statsRequested()
-                    end
-                    statsCmdSent[0] = true
-                    debugMessage("statsCmdSent set to true", true, true)
+                    --[[
+                        Welcome identifies the player; it does not mean the
+                        interior has streamed. loginM owns the pending request
+                        and waits for readiness, preventing the old collision
+                        with storage and wanted. Every state parses the reply
+                        whoever asked; autobind hides only its own (onLoginStats).
+                    ]]
 
                     wait(500)
                     CurrentPlayerInfo.welcomeMessage[0] = true
-                    debugMessage("welcomeMessage set to true", true, true)
                     return
                 end)
 
@@ -181,8 +160,6 @@ local messageHandlersHRP = {
         pattern = "^([Family||LSFMD].+) MOTD: (.+)",
         color = clrRGBA["YELLOW"],
         action = function(type, motdMsg)
-            debugMessage(string.format("%s %s", type, motdMsg), false, true)
-
             return {clrRGBA["DEPTRADIO"], string.format("%s MOTD: %s", type, motdMsg)}
         end
     },
@@ -221,7 +198,8 @@ local messageHandlersHRP = {
         pattern = "^%((.-)%)%s*-%s*%(Rank%:%s*(.-)%)%s*-%s*%((.-)%)%s*-%s*%(Job%:%s*(.-)%)%s*-%s*%(Job%s*2:%s*(.-)%)?$",
         color = clrRGBA["FORSTATS"],
         action = function(type, rank, division, job, job2)
-            if statsCmdSent[0] then
+            if statsCmdSent[0] or statsAwaitingMode then
+                statsAwaitingMode = false
                 local typeName = type:gsub("Faction: ", ""):gsub("Family: ", "")
                 if type:match("^Faction%:%s*None$") then
                     setBuffer(Settings.mode, "Civilian")
@@ -253,12 +231,14 @@ local messageHandlersHRP = {
 
                     Family()
                 else
-                    print("Other type:", typeName)
+                    logChat.debug("unrecognised /stats type %s", tostring(typeName))
                 end
 
                 Settings()
                 CurrentPlayerInfo()
-                debugMessage("Saved configs", true, true)
+
+                -- Someone else's reply: read, never hidden (see onLoginStats).
+                if not statsCmdSent[0] then return end
 
                 safeThread("thread:chat:3", function()
                     wait(500)
@@ -1162,14 +1142,6 @@ local messageHandlersHRP = {
         end
     },
     {
-        name = "Vehicle Sold",
-        pattern = "^%* You sold your (.+) to (.+) for %$([%d,]+)%.$",
-        color = clrRGBA["WHITE"],
-        action = function(vehicle, buyer, price)
-            debugMessage(string.format("You sold your %s to %s for $%s.", vehicle, buyer, price), false, true)
-        end
-    },
-    {
         name = "Donator Purchase",
         pattern = "^DIAMOND DONATOR: You have purchased an? (.-) for %$([%d,]+)%.$",
         color = clrRGBA["BLUE"],
@@ -1370,41 +1342,6 @@ local messageHandlersHRP = {
         end
     },
     {
-        name = "Turf or Point Available",
-        pattern = "^(.-)%s*has become available for capture%.$",
-        color = clrRGBA["YELLOW"],
-        action = function(location)
-            local locationType = locationTypes[location]
-            if locationType then
-                if locationType == "turf" then
-                    debugMessage(string.format("A turf has become available for capture. [%s]", location), true, true)
-                elseif locationType == "point" then
-                    debugMessage(string.format("A point has become available for capture. [%s]", location), true, true)
-                end
-            end
-        end
-    },
-    {
-        name = "Point Start",
-        pattern = "^(.-)%s*is attempting to take over of the%s*(.-)%s*for%s*(.-)%, they'll own it in 10 minutes%.$",
-        color = clrRGBA["YELLOW"],
-        action = function(name, location, captureBy)
-            debugMessage("Point Started", true, true)
-        end
-    },
-    {
-        name = "Turf Start",
-        pattern = "^(.-)%s*is attempting to take control of%s*(.-)%s*for%s*(.-)%s*%(15 minutes remaining%)%.$",
-        color = clrRGBA["YELLOW"],
-        action = function(name, location, captureBy)
-            if captureBy:match("^Law Enforcement$") then
-                debugMessage("Turf Started by LEO", true, true)
-            else
-                debugMessage("Turf Started by " .. captureBy, true, true)
-            end
-        end
-    },
-    {
         name = "Turf or Point Ended",
         pattern = "^(.-)%s*has taken control of%s*(.-)%s*for%s*(.-)%.$",
         color = clrRGBA["YELLOW"],
@@ -1413,20 +1350,12 @@ local messageHandlersHRP = {
             local locationType = locationTypes[location]
             if locationType then
                 if locationType == "turf" then
-                    if capturedBy:match("^Law Enforcement$") then
-                        debugMessage("Turf Ended by LEO", true, true)
-                    else
-                        debugMessage("Turf Ended by " .. capturedBy, true, true)
-                    end
-                    
                     if autoCapture[0] and _str(Settings.mode) == "Family" and 
                     Family.turf[0] and Family.disableAfterCapturing[0] then
                         autoCapture[0] = false
                         formattedAddChatMessage("Auto-capture has been disabled after failed turf capture.")
                     end
                 elseif locationType == "point" then
-                    debugMessage("Point Ended", true, true)
-                    
                     if autoCapture[0] and _str(Settings.mode) == "Family" and 
                     Family.point[0] and Family.disableAfterCapturing[0] then
                         autoCapture[0] = false
@@ -1434,62 +1363,10 @@ local messageHandlersHRP = {
                     end
                 end
             else
-                debugMessage("Unknown location type: " .. location, true, true)
+                -- a location the table does not know is one to add to it
+                logCapture.debug("unknown capture location %q", location)
                 return
             end
-        end
-    },
-    {
-        name = "Turf or Point Info",
-        pattern = "^%*%s*(.-)%s*%|%s*Capper:%s*(.-)%s*%|%s*([By:|Family:].-)%s*%|%s*Time left:%s*([Less than%s*].-)%s*minutes?$",
-        color = clrRGBA["WHITE"],
-        action = function(location, capper, capturedBy, time)
-            capturedBy = capturedBy:gsub("By: ", ""):gsub("Family: ", "")
-            time = time:gsub("Less than ", "")
-
-            local locationType = locationTypes[location]
-            if locationType then
-                if locationType == "turf" then
-                    if capturedBy:match("^Law Enforcement$") then
-                        debugMessage("Turf is being captured by LEO", true, true)
-                        debugMessage("Time left: " .. time .. " minutes", true, true)
-                    else
-                        debugMessage("Turf is being captured by " .. capturedBy, true, true)
-                        debugMessage("Time left: " .. time .. " minutes", true, true)
-                    end
-                elseif locationType == "point" then
-                    debugMessage("Point is being captured by " .. capturedBy, true, true)
-                    debugMessage("Time left: " .. time .. " minutes", true, true)
-                end
-            end
-        end
-    },
-    {
-        name = "Turf Info",
-        pattern = "^([Turf|Point].-) Info:%s*",
-        color = clrRGBA["NEWS"],
-        action = function(type)
-            if type == "Turf" then
-                debugMessage("Turf Info", true, true)
-            elseif type == "Point" then
-                debugMessage("Point Info", true, true)
-            end
-        end
-    },
-    {
-        name = "No Turf Info",
-        pattern = "^Nobody is attempting to capture any turfs or no turfs are available for capture yet%.$",
-        color = clrRGBA["GRAD2"],
-        action = function()
-            debugMessage("No turf info available", true, true)
-        end
-    },
-    {
-        name = "No Point Info",
-        pattern = "^No family has capped the point or the point is not ready to be capped%.$",
-        color = clrRGBA["GRAD2"],
-        action = function()
-            debugMessage("No point info available", true, true)
         end
     },
     {
@@ -1501,30 +1378,6 @@ local messageHandlersHRP = {
                 return false
             end
         end
-    },
-    {
-        name = "/families or /gangs (Family)",
-        pattern = "^%*%s*(.-)%.%s*%{(.-)%}(.-){%x+}%s*|%s*Leader:%s*{%x+}(.-){%x+}%s*|%s*Members:%s*{%x+}(.-){%x+}%s*|%s*Online:%s*{%x+}(.-)$",
-        color = clrRGBA["LIGHTGREY2"],
-        action = function(id, color, family, leader, members, online)
-            debugMessage(string.format("%s %s %s %s %s %s", id, color, family, leader, members, online), false, true)
-        end 
-    },
-    {
-        name = "Members Online",
-        pattern = "^Members%s*Online%:$",
-        color = clrRGBA["NEWS"],
-        action = function()
-            debugMessage("Members Online:", false, true)
-        end
-    },
-    {
-        name = "/members (Faction/Family)",
-        pattern = "^%*%s*(.-)%s*{%x+}(.-){%x+}%s*%((.-)%)%s*%(?(.-)%)?%s*{%x+}A?F?K?$",
-        color = clrRGBA["WHITE"],
-        action = function(begin, name, rank, crew)
-            debugMessage(string.format("%s %s %s %s", begin, name, rank, crew), false, true)
-        end 
     },
     {
         name = "You used 2 grams of pot",
@@ -1577,6 +1430,17 @@ local messageHandlersHRP = {
     }
 }
 
+--[[
+    Unity Roleplay: EMPTY, deliberately - a mock until its lines are captured.
+    Unity runs NGG's script, not Horizon Gaming's, so not one of Horizon's
+    patterns above is assumed to hold there (Horizon's own script started from
+    NGG, which is exactly what makes a borrowed pattern look plausible). Each
+    handler goes in when its line has been seen on the live server.
+]]
+local messageHandlersURP = {
+
+}
+
 local messageHandlersLRP = {
 
 }
@@ -1622,24 +1486,12 @@ end
 ]]
 local HANDLERS_BY_PROFILE = {
     hrp = function() return messageHandlersHRP end,
-    prp = function() return messageHandlersPRP end,
+    urp = function() return messageHandlersURP end,
     lrp = function() return messageHandlersLRP end,
 }
 
-local function setMessageHandlers()
-    local servername = _str(CurrentPlayerInfo.currentServerName)
-
-    local profile
-    if rpM.detect then
-        profile = rpM.detect(servername)
-    else
-        -- an older lib/akacross/rp.lua: fall back to the match this replaced,
-        -- because a shared file being behind must not stop autobind working
-        for id, name in pairs({hrp = "Horizon", prp = "Paraiso", lrp = "Lawless"}) do
-            if servername:find(name) then profile = {id = id, name = name} break end
-        end
-    end
-
+--- Called from rpM.onProfile: the handlers for the server akacross.rp attached.
+local function setMessageHandlers(profile)
     local pick = profile and HANDLERS_BY_PROFILE[profile.id]
     -- Unknown server: leave whatever is loaded alone, exactly as before. There
     -- is no sensible default - running one server's 109 patterns against
@@ -1648,8 +1500,21 @@ local function setMessageHandlers()
 
     messageHandlers = deepCopy(pick())
     indexMessageHandlers()
-    print("Set message handlers for " .. profile.name)
+    logChat.debug("message handlers set for %s", profile.name)
 end
+
+--[[
+    Hiding a line (false) or rewriting it (a table) from here would also hide
+    or rewrite it for every script loaded after autobind - PE-MENU, vstorage,
+    wanted - since MoonLoader stops at the first false and later scripts read
+    the rewritten text. The chat gate applies it last instead, so they see the
+    line as the server sent it. When the gate cannot take a line, the handler's
+    own result is returned exactly as before. See akacross.chat_gate_core.
+]]
+-- The entry's optional DEPENDENCIES row (akacross.chat_gate_client), the same
+-- two lines as every mod's: no gate, the old return.
+local chatGateM = package.loaded['akacross.chat_gate_client']
+local chatGate = chatGateM and chatGateM.new() or nil
 
 function sampev.onServerMessage(color, text)
     -- Shared roleplay facts (SPLIT_RP.md A3). Every Lua state sees this same
@@ -1657,7 +1522,7 @@ function sampev.onServerMessage(color, text)
     -- for itself instead of reaching for the entry's globals. This only
     -- observes: it never returns and never suppresses, and it contains its own
     -- errors so a bad profile pattern cannot break the chat pipeline.
-    rpM.feed(color, text)
+    loginM.feedRp(rpM.feed(color, text))
 
     local bucket = handlersByColor[color]
     if not bucket then return end
@@ -1668,11 +1533,12 @@ function sampev.onServerMessage(color, text)
             local ok, result = safeCall(handler.label, handler.action, table.unpack(captures))
             if not ok then
                 -- matches the old behavior: a failing handler ends processing
-                debugMessage(string.format("onServerMessage handler error for pattern '%s': %s", handler.name, removeScriptPath(result)), true, true)
+                logChat.error("handler %s failed: %s", handler.name, removeScriptPath(result))
                 return
             end
 
             if result ~= nil then
+                if chatGate then return chatGate:route(color, text, result) end
                 return result
             end
         end
@@ -1681,5 +1547,10 @@ end
 
 -- Entry-facing wiring points; the handler tables stay module-private.
 M.setMessageHandlers = setMessageHandlers
+
+--- From the entry's main tick: connects the chat gate, never from an event.
+function M.pumpGate()
+    if chatGate then chatGate:pump() end
+end
 
 return M

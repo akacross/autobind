@@ -1,5 +1,36 @@
 local extra_funcs = {}
-extra_funcs._VERSION = '0.2.0'  -- 0.2.0: setBuffer, the one safe string-into-char-buffer write
+extra_funcs._VERSION = '0.2.2'  -- 0.2.0: setBuffer, the one safe string-into-char-buffer write
+-- Lines go to the script's logger (akacross.log: moonloader.log for warnings
+-- and errors, logs\akacross.log for info and above); plain print without it.
+local L do
+    local ok, logM = pcall(require, 'akacross.log')
+    L = (ok and type(logM) == 'table' and logM.scope) and logM.scope('functions') or setmetatable({}, {
+        __index = function() return function(fmt, ...)
+            print('[functions] ' .. (select('#', ...) > 0 and tostring(fmt):format(...) or tostring(fmt)))
+        end end})
+end
+local logReconnect do
+    local ok, logM = pcall(require, 'akacross.log')
+    logReconnect = (ok and type(logM) == 'table' and logM.scope) and logM.scope('reconnect') or L
+end
+
+--[[
+    The libraries this file uses, required HERE rather than read as globals.
+
+    0.2.1 and earlier found `ffi`, `mem` and `vk` in _G, which only exists in
+    mods that load their dependencies with `globals = true` (hud, autobind).
+    Any other mod died on first use - keybinds' editor on every frame, in
+    setBuffer. moondev publishes _G.ffi itself, so it never showed there.
+
+    Still read from _G, because they are entry state rather than libraries:
+    `imgui` (getDownKeys, deepCopyCdata), `ped` and `h` (reloadWeapon,
+    findPlayer, sampGetPlayerIdByNickname).
+]]
+local ffi = require('ffi')
+local okMem, mem = pcall(require, 'memory')  -- MoonLoader native; absent under host luajit
+if not okMem then mem = nil end
+local vk = require('vkeys')
+
 extra_funcs.__index = extra_funcs
 
 setmetatable(extra_funcs, { __index = _G })
@@ -57,7 +88,7 @@ function deepCopyCdata(original)
             return cloned
         end
 
-        print("Unknown type: " .. tstr, tostring(v))
+        L.warn('unknown type: %s %s', tstr, tostring(v))
 
         return v
     end
@@ -451,7 +482,7 @@ reconnect = {
 
 local function announce(fmt, ...)
     local msg = select('#', ...) > 0 and fmt:format(...) or fmt
-    print("[reconnect] " .. msg)
+    logReconnect.info('%s', msg)
     if reconnect.config.announce and type(formattedAddChatMessage) == 'function' then
         pcall(formattedAddChatMessage, msg)
     end
@@ -611,7 +642,7 @@ function reconnectToServer(reason, opts)
 
     -- our own teardown echoing back as a disconnect event
     if st.active and st.selfDisconnect and SELF_INFLICTED[reason] then
-        print(("[reconnect] ignoring '%s' - caused by our own reconnect (%s)"):format(reason, tostring(st.reason)))
+        logReconnect.info("ignoring '%s' - caused by our own reconnect (%s)", reason, tostring(st.reason))
         return false
     end
 
@@ -634,7 +665,7 @@ function reconnectToServer(reason, opts)
         end
 
         if not takeover then
-            print(("[reconnect] ignoring '%s' - already reconnecting (%s, %s)"):format(reason, st.reason, attemptLabel()))
+            logReconnect.info("ignoring '%s' - already reconnecting (%s, %s)", reason, st.reason, attemptLabel())
             return false
         end
 

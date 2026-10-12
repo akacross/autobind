@@ -73,7 +73,10 @@ for `/ab`.
 | `/ab editcolors` | Toggles the theme color editor window |
 | `/ab errors [toggle\|test]` | Shows this session's error stats and last delivery result; `toggle` switches remote reporting, `test` sends a test event |
 | `/ab changelog` | Fetches `changelog.json` from your update branch and shows recent changes in a dialog |
-| `/ab perf` | Toggles the UI performance overlay: frame ms, Lua allocations/frame, per-window render cost |
+| `/perf` | Every akacross mod profiled at once, silently: per-script and per-loop/handler/window time, worst call, allocation ([PERF.md](PERF.md)); `/perf overlay` draws the table on screen, `/perf report` writes `logs\perf.log` (with the frame from before the run), `/perf reset` |
+| `/ab perf` | Toggles the UI performance overlay: UI ms, signed Lua heap delta, FPS and per-window render cost |
+| `/ab perf report` | Writes current timing, draw counts, buffer capacities and texture-status snapshots to chat and moonloader.log |
+| `/ab perf images all\|0..312` | Limits skin image submissions while profiling, preserving grid layout; use `all` to restore images |
 
 ## Keybinds
 

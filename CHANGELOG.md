@@ -1,8 +1,433 @@
 # Changelog
 
-All notable changes to autobind are recorded here. Versions follow the
+Notable changes to autobind and the standalone Radio mod are recorded here.
+Autobind versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
+
+## [1.8.32b68] - 2026-10-11 - /perf, one runtime for every mod, other mods see the login /stats again
+
+### Fixed
+- Autobind hid every `/stats` reply from the welcome line onward, not only its
+  own. A hidden line never reaches scripts loaded after autobind, so PE-MENU
+  (which asks the moment you spawn) lost its reply and stayed unauthorized,
+  and vstorage and wanted lost the org line. Autobind now hides only replies
+  to its own request or `/ab detectmode`, and still reads Faction/Family mode
+  from the first reply after login whoever asked; it no longer misses its mode
+  when vstorage or wanted sends the login `/stats`.
+- New shared chat gate (`akacross.chat_gate`): a host script dispatched after
+  every mod. Lines autobind hides or recolours now reach every other mod as
+  the server sent them, and are hidden or recoloured for the client only.
+  Without the gate (or before it connects) autobind hides lines the old way.
+  vstorage 0.1.7 and wanted 0.2.7 route their hidden lines through it too.
+  Gate 0.2.0 acts in samp.dll where the line is added to the chat window,
+  after every script: MoonLoader's script order proved unreliable. Hooked
+  builds: 0.3.7-R1, R3-1, R5 and 0.3.DL-R1 (`chat_hook` 0.2.0); on any other
+  build mods hide lines the old way.
+- Shared `rp` 0.2.5: the character name drops colour codes. Scripts loaded after
+  autobind receive its greyed welcome line, and vstorage filed garages under
+  the name with the colour code still in it.
+- **`logs/akacross.log` holds one game session** (shared `log` 0.3.0). It used
+  to append forever and only moved aside past 1 MB at startup, so it mixed
+  sessions. Now the last session moves to
+  `logs/akacross/<date>_<time>.log` when the game starts, and the newest 30
+  are kept. An old `akacross.old.log` moves there too. One session's file
+  stops taking info lines past 8 MB, and stops taking anything past 16 MB.
+- The log is readable: lines written before a mod finished loading were signed
+  `?`, because MoonLoader's script object was read as a table. Server text
+  (CP1251) showed as `?` boxes and is now converted to UTF-8. The columns
+  line up. Each mod writes a `START` line with its version, not a
+  header of its own. The 20-40 module names each mod printed at startup are
+  now a count; the full list is at debug (shared `deps` 0.9.7). Tracebacks
+  are indented under their first line.
+
+### Changed
+- **The on-screen text elements move with the layout edit** (Interface:
+  Edit layout for autobind, Edit all mods, or `/layout`), and only then: drag
+  to move, scroll over one to resize. While the settings window is open or
+  the layout is edited, a switched-off element shows its sample text too, so
+  it can be placed before it is switched back on; the editor boxes it and
+  tags it "(hidden)" instead of writing a label over the text (shared
+  `element_editor` 0.2.0, `autobind.hud` 0.7.3, `autobind.ui.element_editor`
+  0.2.2).
+
+### Performance (1.8.32b68)
+- **`/perf` profiles every akacross mod at once** (`akacross.perf` 0.2.2,
+  `perf_host` 0.3.1): per mod, per loop, handler and window - time per frame,
+  worst call and Lua allocation; `/perf report` writes `logs/perf.log`. It
+  found where the frames went: on Unity Roleplay the frame went from 6.5 ms
+  (154 fps) to 2.25 ms (444 fps) over the pass. `/ab perf` still shows
+  autobind's own ImGui detail. See [docs/PERF.md](docs/PERF.md).
+- **Nothing renders that did not change.** A mod builds no ImGui frame with
+  nothing on screen (`akacross.app` 0.2.0); a passive overlay redraws at its
+  own rate and the overlay host repaints its last frame in between (mimgui
+  HOLD, `akacross.window` refresh); an open menu redraws at 15 Hz while it is
+  not touched and every frame while it is used (window IDLE, app 0.3.2).
+- autobind's on-screen elements go through `overlay:send`: an unchanged frame
+  is a keep, not a resubmission, and the host reuses its sorted list. The main
+  loop's steps are their own `/perf` rows (`thread:autobind/<step>`).
+- The overlay host draws every mod's windows in one render call (0.5.0: one
+  state-block capture instead of one per mod) and holds its own frame while
+  its streams are unchanged (0.5.1).
+- Hotkeys test each chord's trigger key first and run the chat/dialog gate
+  and the full match only when one is down (`akacross.hotkeys` 0.2.1).
+- Config change detection compares values in place instead of encoding every
+  table as JSON twice a second (`akacross.config` 0.5.0).
+
+### Fixed (1.8.32b68)
+- A key just bound no longer fires on the press that bound it
+  (`akacross.keybinds` 0.4.1, `akacross.hotkeys` 0.2.2).
+- Closing the game releases no D3D object: every mod's mimgui disarms its
+  renderer and texture finalizers on quit (wrappers 1.7.5 / 1.92.8.3), after
+  DXVK crashed decrementing a reference count on freed memory at exit.
+- The shared texture loader reads through one lane per loader (`akacross.
+  textures` 0.3.1). A lane per read kept each finished lane's Lua state alive
+  until the GC got to it; with little else allocating, address space ran out
+  and lanes aborted the game (`__fastfail` at `core.dll+0xFAC1`).
+- A chat command left registered by a script instance that never terminated
+  (a reload-all) is taken over by the next instance of the same mod, and a
+  registration SAMPFUNCS refuses is reported (`akacross.commands` 0.2.0).
+- After an alt-tab, no frame drawn before the device reset is painted again
+  (overlay host 0.4.8, mimgui `mustRender`).
+
+### Changed (1.8.32b68)
+- **Unity Roleplay replaces Paraiso.** Paraiso's two chat handlers are gone
+  (`autobind.chat` 0.4.11). Unity is recognised by the shared `akacross.rp`
+  (0.3.0) and gets an empty handler table: Unity runs NGG's script, not
+  Horizon Gaming's, so no Horizon pattern is assumed to hold there, and with
+  no captured `/stats` reply no `/stats` is sent (`akacross.login` 0.1.4). The
+  Faction Badge draws nothing on Unity until its colours are captured. What
+  is left to capture is in [docs/URP.md](docs/URP.md).
+- Startup uses the bootstrap every akacross mod shares, byte for byte
+  (`lib/akacross/test/entry_check.lua` proves it): fetch `deps.lua` if it is
+  missing, sync against this release's manifest, repair missing files, then
+  load. Repairs come from this version's tag, never from the beta or main
+  branch, so a repair cannot install an update. The native progress window of
+  the old downloader is gone; repairs are logged instead.
+- The two fonts the old scan fetched when missing (fa-solid-900, SamsungSans)
+  are release assets now, checked against the manifest's hash at startup.
+- The repair list gained `akacross/element_editor.lua`,
+  `akacross/overlay_toasts.lua` and `autobind/ui/element_editor.lua`, which the
+  old scan never fetched.
+- The config set is the entry's now, built like every mod's: each file
+  declares a schema (`config/autobind/layouts.txt` records its layout, a value
+  of the wrong type goes back to its default, the UI scale is clamped), and
+  changes are written two quiet seconds after they settle and flushed on
+  quit - not only on Save, window close and unload. `autobind.core` 0.4.6
+  keeps the cross-file migrations; `autobind.commands` 0.4.7 answers
+  `/ab log` with the two lines every mod carries.
+- The logger is `akacross.log`'s `setup`, as in every mod (levels still live
+  in settings.json).
+- The UI half is `akacross.app`'s, as in every mod: the font atlas, the boot
+  and re-bake order, the window registry and the frame. The menu font is the
+  family face from the first frame (toasts used to draw in mimgui's own face
+  until the first Apply). The UI scale slider is the shared Interface tab's
+  (`autobind.ui.menus` 0.3.19), still 0.5-5.0x, and the schema now clamps
+  `uiScale` to that range instead of 2.0x.
+- Binds go through the bind set every mod shares (`akacross.hotkeys` 0.2.0):
+  one poll with the same gate, capture ahead of Escape, and the shared row
+  editor on the Keybinds page and for each locker kit
+  (`autobind.keybinds` 0.4.0, `autobind.lockers` 0.4.2). The card editor
+  with per-key Tap/Hold chips is gone; saved chords keep their key types, and
+  Bike-Bind is captured as a hold. A new Menu bind (unbound) opens the
+  settings window. When two binds share a last key, only the longer chord
+  fires: a locker kit on ALT+V no longer also offers a vest.
+- Updates go through the release flow every mod shares (`akacross.updater`
+  0.3.0, `akacross.update_ui`): autobind's own update system - main/beta
+  channels picked by the check, the ahead state with its opt-in downgrade,
+  Reinstall, the per-file plan, integrity and the changelog page - now lives
+  there, for every mod. The update window is the shared one (text, no icons);
+  `/ab update` installs; `autobind.core` 0.5.0 keeps only delegates. The
+  startup check is OFF by default (Interface tab); Beta and an update in
+  flight carry over from settings.json once, into `config/autobind/update.json`.
+- Claims, the server and the chat gate the way every mod holds them: one
+  `akacross.claims` set (`claimsM.join`, priority -10) refreshed by the main
+  tick and on another script's load; the server profile from `akacross.rp`'s
+  `tick()`, with the chat handlers switched in `rpM.onProfile` (no server list
+  of its own); the chat gate from the entry's optional `chatGateM` row.
+  No Radio now claims `game.radio`: with Radio 2.2.1 loaded, Radio owns the
+  patch and autobind leaves it alone instead of both writing it.
+- Chat commands go through `akacross.commands`, which hands back exactly
+  what autobind registered when it unloads - `/ab` and `/autobind` included,
+  which were never handed back - and makes no SA-MP call on a game quit.
+  `/ab version` is the shared one: the version, the channel and this
+  version's entry from `changelog.json`.
+- The FactionBadge element reads `akacross.badges`, the table badge, hud and
+  keybinds use: your faction's badge on Horizon and on Paraiso, not only for
+  factions you guard, and nothing on a server it does not know.
+
+## [Radio 2.2.1] - 2026-10-11
+
+### Performance
+- Cover art is decoded in the texture loader's read lane (`akacross.textures`
+  0.3.0: WIC, box-filtered to the size it is drawn, handed over as a DDS). D3DX
+  decoded it on the render thread and took 157 ms for a 344 KB cover - a
+  visible hitch on every new cover; creating the texture now takes under 1 ms.
+- The settings window builds each library, queue, album and history row once
+  instead of every frame (0.65 -> 0.27 ms/frame with the menu open), and idles
+  at 30 Hz while untouched; the controls redraw at 30 Hz while not moved.
+- The main loop's steps are `/perf` rows (`thread:radio/<step>`).
+
+### Added
+- **SA-MP's BASS can be updated, on request.** Stock SA-MP runs BASS 2.4.7.0
+  (2010); Radio ships the official 2.4.18.3 (`lib/radio/bass/`) and installs it
+  over the game's `bass.dll` only when asked - `/radio bass update` or Settings >
+  Playback - for the next start, keeping the stock file as `bass.dll.bak`
+  (`/radio bass restore`). One chat notice per outdated version. Shared
+  `akacross.bass` 0.1.0 (status, install, restore, tidy); checked under Proton
+  against a loaded stock `bass.dll`, with the release hash.
+
+### Fixed
+- **Releases ship Radio's DLLs.** The release file list held only Lua: a sync
+  would have removed `bassflac.dll` and the native connect helper from the
+  release and never shipped the four newer add-ons. `radio.audio` declares every
+  non-Lua file it ships (`SHIPS`).
+- **Audio output:** every enabled device can be chosen, not only the one
+  SA-MP initialized (BASS "Default", which follows the system output - why
+  every real device read as unavailable under Proton/PipeWire). The chosen
+  device is initialized on demand and the game thread's current device is
+  put back, so SA-MP's own streams stay on Default. Default is labelled as
+  following the system output.
+
+### Changed
+- Starts through the bootstrap every akacross mod shares: a missing
+  `lib/radio` or `lib/akacross` file is fetched from this version's release
+  and the script reloads, instead of stopping with a stack trace. Adds
+  `script_version` and a `_VERSION` in each `lib/radio` file for the release
+  manifest.
+- `/radio log` (also `/stations log`, `/music log`): what Radio shows in chat,
+  through `akacross.log` like every mod. Each config file declares a schema;
+  the settings are polled for the autosave every tick of the main loop and
+  flushed on unload.
+- The UI half (font atlas, boot and re-bake order, window registry, frame,
+  cursor and layer wiring) is `akacross.app`'s, as in every mod; Radio keeps
+  its own faces (Cyrillic, the embedded icons, the artwork glyphs) through the
+  app's build hook. No visible change.
+- Hotkeys live in `config/radio/keybinds.json` and go through the bind set
+  every mod shares (`akacross.hotkeys`): polled every frame instead of matched
+  on window messages, mouse buttons included, with the same chat, dialog, pause
+  and text-field gate as every mod. `settings.json` layout 2 moves the saved
+  hotkeys over once. A Menu bind (unbound) opens the settings window.
+- Updates are offered, never pushed: the Auto-update setting is gone (it
+  installed a newer release the moment a check found one). A newer release
+  shows a chat line, a toast and a banner; Install, the update window or
+  `/radio update` installs it, with the libraries it needs. The startup check
+  is off by default (Interface tab).
+- Radio claims the game-radio patch (`game.radio`, `akacross.claims`): the
+  in-game radio switch and autobind's No Radio write the same instruction, and
+  now only one of them does - Radio while it is loaded, autobind otherwise.
+- The script's name is `radio` (was `Radio`), the mod id like every akacross
+  mod; a saved log level carries over. `/radio version` shows this version's
+  changes. In single-player Radio no longer waits forever for SA-MP.
+
+## [Radio 2.2.0] - 2026-09-27
+
+### Added
+- Audio output selection for initialized BASS devices, with refresh and a saved
+  device preference. Switching affects only Radio's channel.
+- Optional Background play keeps audio and automatic track advancement active
+  while unfocused, preserving manual pauses.
+- Album-based music browsing with title/artist/album search, sorted playback
+  selection and detailed library/queue rows. Background tag indexing reads local
+  metadata and durations without interrupting playback.
+- Radio-owned BASS channels with independent volume/mute, background station
+  connects, finite-stream seeking and automatic MoonLoader fallback. A bundled
+  GPL native helper safely retires stalled connects after Lua reload/unload.
+- Radio song and local-file metadata, title notifications, and a timestamped
+  20-track session history with clipboard actions.
+- Modern Now Playing controls and a rounded compact HUD with Font Awesome icons,
+  seek preview, ten-second skips, hover volume, repeat modes and shuffle order.
+- Optional playback/volume hotkeys, station editors, row double-click playback,
+  drag ordering, filtered Add all, Play next and confirmed queue clearing.
+- Now Playing shows local embedded/sidecar covers and explicitly configured
+  station artwork, using bounded background discovery and generation-safe textures.
+
+### Changed
+- Refined Radio in MoonDev: evenly spaced settings columns, wider volume controls,
+  right-aligned seek timing and a full-width search field aligned with rescan.
+  Added an isolated visual preview fixture with sample tracks and scale options.
+- Radio uses the shared Akacross theme, font atlas, scale, window/cursor registry,
+  notifications and keybind editor. Settings now include seven tabs.
+- Existing 2.1.0 configuration remains compatible; new fields receive validated
+  defaults. Legacy selected pages restore through optional shared tab flags.
+
+### Fixed
+- Embedded FLAC covers with unset picture-tag dimensions, including the Shpongle
+  collection, validate against the image header instead of being rejected.
+- Artwork now starts loading in-game, folder covers resolve to image files, and
+  failed lookups leave Loading. Album-named cover images are discovered too.
+- Artwork preview includes cache identities and images fit without scrollbars.
+- Playback settings no longer overlap; volume sliders match the original mute-button height
+  in Settings, Now Playing and the HUD, and sliders fit their available width.
+- Radio reroutes channels opened on BASS's no-sound device to an initialized
+  audible output, falling back to MoonLoader if unavailable. Playback logs now
+  identify the output device and volume levels for silence diagnostics.
+- Worker setup excludes MoonLoader native preload functions that cannot transfer
+  to lanes, fixing station-connection and library-indexing worker creation.
+- Startup playback and automatic track advancement now have separate toggles.
+  Disabling startup playback no longer prevents the next song from playing;
+  saved playback state no longer overrides the startup preference.
+- Queued files disappear from the Library and return immediately on removal;
+  normalized-path deduplication and cached searches prevent duplicate enqueues.
+- Active queue/station indices follow reordering, stale connections release their
+  handles, and script termination cancels pending connects and stops owned audio.
+- Local FLAC decoding uses the existing official BASSFLAC plugin; Wine paths are
+  normalized while station URLs remain unchanged.
+- Corrupt/missing settings can recover from the staged-write backup. Native ImGui
+  text arguments and clipper lifetime respect the installed binding's ABI.
+
+## [1.8.32b67] - 2026-09-29 - edit the screen text where it is
+
+### Changed
+- **The screen text is edited on screen.** Offered To, Offered From, Peds,
+  Auto Find, Last Backup and Badge used to be edited from a row of controls
+  repeated across three settings tabs. Now, with the settings window open,
+  every one of them is outlined; click one and its own small panel opens
+  beside it: shown, alignment, font, size, bold/italic/border/shadow/
+  underline/strikethrough, colours, exact X/Y, and Reset. Drag to move it as
+  before, Esc to let go. A hidden element shows as a labelled box so it can
+  be found and switched back on. The panel places itself beside the column of
+  text rather than on top of it.
+- **"Edit screen text"** (Settings > Display) edits with the settings window
+  out of the way, so it cannot cover the text; Done or Esc brings it back.
+- **`/radio` is now `/gameradio`.** The game radio command clashed with the
+  standalone Radio mod's `/radio`.
+
+- **Autobind now keeps a log file: `moonloader/logs/akacross.log`.** The
+  logger added in 1.8.32b64 only ever wrote to chat and to moonloader.log,
+  which starts over every game session, so there was no file to read back.
+  The file takes info and above (more when chat shows more), stamped with
+  the time, the script and the part of the mod, and starts each session
+  with a header line. It is moved to `akacross.old.log` once it passes 1 MB.
+  Errors caught by the error handler add a line there pointing at their
+  full traceback in `logs/autobind/errors-<date>.log`, and update and asset
+  messages that used to go to separate dated files go here too. Settings >
+  Display > Logging and `/ab log` say where it is.
+
+### Fixed
+- **Text can be dragged right up to the right edge of the screen.** With
+  hud on its ImGui renderer the text is drawn by ImGui, which draws it
+  narrower than it is measured, so the drag box was wider than the text and
+  it stopped short of the edge by the difference (the longer the text, the
+  bigger the gap), and right-aligned text did not line up with its position.
+  The width on screen is used now.
+- A click on a menu no longer grabs a text element under it.
+- Toasts raised while every autobind menu was closed could be lost once a
+  menu had been opened in that session.
+- **The font list no longer grows across the screen.** Opening a font picker
+  widened its drop-down a few pixels every frame until it reached the edge
+  of the screen. It stays the width of the box now (akacross.ui 0.3.2, so
+  hud's font picker is fixed too).
+- **The font list is no longer empty.** When the font picker was the first
+  thing to look at the Fonts folder - which in autobind it always is - the
+  list threw away its own contents while it was being built and came up
+  empty, with nothing in the log. (hud looks at the folder at startup, so its
+  list was fine.) Building it also reads far less now: each font's name
+  rather than the file up to it, 8.5 MB instead of 335 MB for one ordinary
+  Fonts folder. If the list ever cannot be built, the reason goes to the log
+  (akacross.fonts 0.1.3).
+
+## [1.8.32b66] - 2026-09-29 - the faction badge has one owner
+
+### Fixed
+- **The faction badge is drawn once.** autobind, `badge.lua` and hud's Badge
+  row arbitrate the badge through akacross.claims; autobind now claims it only
+  while its own Badge element is enabled and releases it as soon as that is
+  switched off, so the dedicated badge mod takes over straight away. The
+  shared registry is merged against disk on every change, so one script
+  shutting down no longer erases another's claim (akacross.claims,
+  autobind.hud 0.6.0).
+
+## [1.8.32b65] - 2026-09-27
+
+### Fixed
+- Login /stats waits for spawn and object streaming to settle, with one retry
+  only after an unanswered eight-second timeout. Removed the blind two-second
+  resend and the object-loading block on user commands. /ab detectmode shares
+  the bounded in-flight guard, and commands-scope debug logs explain each step.
+- Shared login timing spaces storage and Horizon wanted after the stats step;
+  standalone owners also send /stats through the same guarded request logic.
+
+## [1.8.32b64] - 2026-09-24 - logging levels, and far less noise
+
+### Added
+- **A Logging section in Settings > Display.** "Show in chat" picks what
+  autobind prints there: Off, Errors, Warnings and errors, Info and above,
+  Debug and above, or Everything. "Also show" has a checkbox per part of the
+  mod (Capture, Vest, Lockers, ...) that shows everything that part reports
+  without making the rest louder. Changes save straight away.
+- **`/ab log`** does the same from chat: `/ab log debug` sets the level,
+  `/ab log capture` toggles one part, `/ab log off` turns it all off, and
+  `/ab log` on its own shows what is on. `/ab debug` still toggles debug.
+
+### Changed
+- **Errors and warnings always reach moonloader.log.** Before, every message
+  was behind the one debug switch, so with it off a failing render, dialog or
+  chat handler left no trace at all.
+- **A message that repeats is printed once** per few seconds, with a count of
+  how many were skipped, instead of once a frame.
+- **Debug output was audited.** Test and leftover prints are gone: the
+  download progress dumps, the "X initialized" and shutdown lines, the
+  gamestate and gangzone pointer, two dialog dumps, flag echoes, and eleven
+  chat handlers that only repeated a server line you had already seen. What is
+  left is labelled with its level and the part of the mod it came from.
+- Having debug messages on carries over as "Debug and above".
+
+## [1.8.32b63] - 2026-09-24 - on-screen text can be dragged again
+
+### Fixed
+- **The on-screen text elements can be dragged again.** With the settings
+  window open, clicking an element (Offered To, Peds Count, Last Backup and
+  the rest) grabbed nothing. The elements' fonts are made at startup, and on
+  some MoonLoader builds (seen under Wine) the game answers a font's height
+  with 0 when asked from there. That 0 was kept for the life of the font, so
+  every element's drag box was zero pixels tall. A 0 is no longer kept, and
+  each element asks again until the real height arrives.
+
+## [1.8.32b62] - 2026-09-23 - skin atlas updates, older mods load again
+
+### Fixed
+- **An out-of-date skin atlas is now replaced.** The Skins window's atlas is
+  fetched when the window first needs it, but only when the file was missing:
+  an install holding an older `sa_skins.dds` loaded it as-is and drew the old
+  layout into the new grid, so skin icons showed the wrong images. The atlas
+  is now checked against the release's hash, and a stale one is downloaded
+  (and verified) before anything draws from it. If that download fails the
+  old file is still used rather than no icons at all.
+- **Older mods alongside this release load again.** A mod from before the
+  shared mimgui selector loads stock `mimgui` itself, and every shared UI
+  module then refused to load ("another ImGui binding is already loaded"), so
+  those mods never started. The shared runtime now uses that same stock 1.72
+  binding in such a script instead of failing.
+
+## [1.8.32b61] - 2026-09-23 - clicks stay in the top window, shorter menu, startup guards
+
+### Fixed
+- **Clicks no longer pass through overlapping windows from different mods.**
+  Every mod's menu is fed the same mouse, so a click on the menu drawn on top
+  also pressed whatever sat under it in the other one - buttons fired, sliders
+  moved, title bars started drags, and hover lit up through the top window.
+  The overlay host now decides who owns the mouse at a point, and the window
+  underneath sees no click, wheel or hover there. A drag keeps going across
+  another window until the button is released, and without the overlay host
+  every click is delivered exactly as before.
+- **A broken download manager no longer throws on every tick.** An install
+  whose `akacross.downloads` lacked the fetch methods threw from the download
+  loop every 100ms and from the update check and every auto-fetch. Each call
+  now checks first, logs the problem once, and fails like a failed download:
+  the update check and changelog page show their normal "could not fetch"
+  state.
+- **Gangzones no longer throw "undeclared or implicit tag
+  'stGangzonePool'".** The gangzone structs are declared one at a time, so one
+  already declared by another library no longer blocks the other, and a pool
+  that still cannot be read counts as "no gangzones" instead of an error on
+  every refresh.
+
+### Changed
+- The settings menu is 456 tall instead of 480 (design px). It is sized to its
+  tallest real content - Black Market's seven weapon rows - with ~20px to the
+  footer, instead of carrying empty space under every page. Keybinds still
+  scrolls, as it did.
 
 ## [1.8.32b60] - 2026-09-23 - cross-mod window order, shared runtime catch-up
 

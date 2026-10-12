@@ -11,7 +11,10 @@
     in autobind.lua.
 ]]
 
-local M = { _VERSION = '0.3.0' }
+local M = { _VERSION = '0.3.1' }
+
+local logM = require('akacross.log')
+local logCapture = logM.scope('capture')
 local gangzonesM = require('akacross.gangzones')
 
 local function createAutoCapture()
@@ -67,7 +70,7 @@ local function createGangZoneBounds()
             if x >= min1 and x <= max1 and y >= min2 and y <= max2 then
                 if color == family.pointColor[0] and coloralt == family.pointAltColor[0] then
                     if not family.enteredPoint[0] then
-                        debugMessage("Entered point", true, true)
+                        logCapture.debug("entered the point")
                         family.enteredPoint[0] = true
                         currentGangZone[0] = i
                         break
@@ -75,9 +78,9 @@ local function createGangZoneBounds()
                 else
                     if not factions.enteredTurf[0] then
                         if coloralt == turfAltColor[0] then
-                            debugMessage(string.format("Entered fashing turf %d", i), true, true)
+                            logCapture.debug("entered flashing turf %d", i)
                         else
-                            debugMessage(string.format("Entered turf %d", i), true, true)
+                            logCapture.debug("entered turf %d", i)
                         end
                         factions.enteredTurf[0] = true
                         currentGangZone[0] = i
@@ -87,7 +90,7 @@ local function createGangZoneBounds()
             else
                 if color == family.pointColor[0] and coloralt == family.pointAltColor[0] and currentGangZone[0] == i then
                     if family.enteredPoint[0] then
-                        debugMessage("Left point starting timer", true, true)
+                        logCapture.debug("left the point, timer started")
                         family.enteredPoint[0] = false
                         currentGangZone[0] = -1
                         break
@@ -95,9 +98,9 @@ local function createGangZoneBounds()
                 else
                     if factions.enteredTurf[0] and currentGangZone[0] == i then
                         if coloralt == turfAltColor[0] then
-                            debugMessage(string.format("Left fashing turf %d", i), true, true)
+                            logCapture.debug("left flashing turf %d", i)
                         else
-                            debugMessage(string.format("Left turf %d", i), true, true)
+                            logCapture.debug("left turf %d", i)
                         end
                         factions.enteredTurf[0] = false
                         currentGangZone[0] = -1
@@ -154,12 +157,11 @@ end
 
 local function updateFaction(name, clear)
     if not factionData[name] then 
-        print("Faction " .. name .. " not found")
+        logCapture.warn("no faction named %s", tostring(name))
         return 
     end
 
     if factions.active[name] then
-        print("Faction " .. name .. " already exists")
         return 
     end
 

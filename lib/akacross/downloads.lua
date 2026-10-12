@@ -29,7 +29,17 @@
 ]]
 
 local DownloadManager = {}
-DownloadManager._VERSION = '1.1.1'
+DownloadManager._VERSION = '1.1.2'
+-- Lines go to the script's logger (akacross.log: moonloader.log for warnings
+-- and errors, logs\akacross.log for info and above); plain print without it.
+local L do
+    local ok, logM = pcall(require, 'akacross.log')
+    L = (ok and type(logM) == 'table' and logM.scope) and logM.scope('downloads') or setmetatable({}, {
+        __index = function() return function(fmt, ...)
+            print('[downloads] ' .. (select('#', ...) > 0 and tostring(fmt):format(...) or tostring(fmt)))
+        end end})
+end
+
 DownloadManager.__index = DownloadManager
 
 local lanes = require('lanes')
@@ -291,7 +301,7 @@ if not _G['lanes.download_manager'] then
     if ok then
         _G['lanes.download_manager'] = { lane = laneOrErr, linda = linda }
     else
-        print("Failed to start download manager lane:", laneOrErr)
+        L.error('failed to start the download manager lane: %s', tostring(laneOrErr))
     end
 end
 
@@ -467,7 +477,7 @@ function DownloadManager:updateDownloads()
                 downloadsToRemove[identifier] = true
                 self:processQueue()
             elseif key == errorKey then
-                print(string.format("Download failed (%s): %s", tostring(file.url), tostring(val.error)))
+                L.error('download failed (%s): %s', tostring(file.url), tostring(val.error))
                 self.completedFiles = self.completedFiles + 1
                 self.failedFiles = self.failedFiles + 1
                 self.activeDownloads = self.activeDownloads - 1
@@ -571,11 +581,11 @@ function DownloadManager:updateFetches()
                 if decoded then
                     fetch.onComplete(decoded)
                 else
-                    print("Fetch JSON decode failed for " .. tostring(fetch.url))
+                    L.error('fetch JSON decode failed for %s', tostring(fetch.url))
                     fetch.onComplete(nil)
                 end
             elseif key == errorKey then
-                print(string.format("Fetch failed (%s): %s", tostring(fetch.url), tostring(val.error)))
+                L.error('fetch failed (%s): %s', tostring(fetch.url), tostring(val.error))
                 fetch.onComplete(nil)
             end
             fetchesToRemove[identifier] = true

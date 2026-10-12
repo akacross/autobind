@@ -215,9 +215,10 @@ between them.
 Those addresses are correct and the values are **stale**, permanently, whenever
 FastMap is on. Both are written in exactly one place, `CRadar::DrawMap`, which
 is reached only from `CHud::DrawRadar` - and that returns early while the radar
-is switched off. The entry runs `displayRadar(not FastMap.Enable[0])` every
-tick, so enabling FastMap stops the game radar, stops `DrawMap`, and freezes
-both statics at whatever they held at login.
+is not drawn. While the mini map stands in for it, FastMap stubs
+`CHud::DrawRadar` out (`fastmap.radar.hideGameRadar`; it used to call
+`displayRadar(false)`), so enabling it stops the game radar, stops `DrawMap`,
+and freezes both statics at whatever they held at login.
 
 The symptom this produced, worth recognising if it ever comes back: MiniMap
 icons stuck at the set that was in range at connect, a new area showing none of
@@ -389,7 +390,10 @@ Off-stream players are read from the trace array rather than
 
 Two harnesses were used and are worth recreating if these cdefs are touched.
 Host LuaJIT is 64-bit while the game is win32, so pointers must be rewritten to
-`uint32_t` to reproduce ILP32 offsets.
+`uint32_t` to reproduce ILP32 offsets. FastMap's `tRadarTrace` overlay follows
+that rule (`m_EntryExitPoolInd` is a `uint32_t`, not a `CEntryExit*`): a host
+pointer here made the struct 48 bytes on moondev instead of `VALIDATE_SIZE
+0x28`, and every blip after slot 0 was read from the wrong offset.
 
 1. **Struct probe** - slice the live `ffi.cdef` block out of `fastmap.lua`,
    `ffi.cdef` it, then assert every `ffi.offsetof` / `ffi.sizeof` against the

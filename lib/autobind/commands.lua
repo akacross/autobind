@@ -4,13 +4,16 @@
 
     De-globalized: clientCommands and the registrars are module-local and
     exported on M - the settings UI (ui/menus) binds M.clientCommands for
-    its "/<cmd>" labels and the entry uses commandsM.* (registrars,
-    onScriptTerminate unregister loop). autobindCommands stays
+    its "/<cmd>" labels and the entry uses commandsM.* (the
+    registrars; akacross.commands hands them back on terminate). autobindCommands stays
     module-private (only the registrar uses it). Entry-script locals used
     by the /version command are injected via M.init(core).
 ]]
 
-local M = { _VERSION = '0.4.3' }
+local M = { _VERSION = '0.4.9' }  -- 0.4.9: registered through akacross.commands (only ours are handed back)
+
+local logM = require('akacross.log')
+local cmdM = require('akacross.commands')   -- cached: the entry's DEPENDENCIES row loads it first
 
 
 -- autobind.vest loads after this module in the entry sequence, so it can't
@@ -456,7 +459,7 @@ local clientCommands = {
         end
     },
     radio = {
-        cmd = "radio",
+        cmd = "gameradio",
         desc = "Radio settings (channel, toggle, favorite, list)",
         id = 24,
         func = function(cmd, params)
@@ -492,7 +495,7 @@ local clientCommands = {
                         wait(500)
                     end
     
-                    toggleRadio(Radio.noRadio[0])
+                    coreM.setNoRadio(Radio.noRadio[0])
 
                     if Radio.noRadio[0] then
                         wait(500)
@@ -537,7 +540,7 @@ local clientCommands = {
                     safeThread("thread:commands:2", function()
                         if not Radio.noRadio[0] then
                             Radio.noRadio[0] = true
-                            toggleRadio(true)
+                            coreM.setNoRadio(true)
                             wait(500)
                         end
 
@@ -635,30 +638,26 @@ local clientCommands = {
 local function registerClientCommands()
     for _, command in pairs(clientCommands) do
         -- A command belonging to a claim another script owns is not ours to
-        -- register. sampRegisterChatCommand does not arbitrate - and this
-        -- registrar UNREGISTERS first - so registering it anyway would steal
-        -- the command back from the mod that owns the feature behind it.
+        -- register. sampRegisterChatCommand does not arbitrate - a second
+        -- registration shadows the first - so registering it anyway would take
+        -- the command from the mod that owns the feature behind it.
         if command.claim and not coreM.owns(command.claim) then
             goto nextCommand
         end
 
-        if sampIsChatCommandDefined(command.cmd) then
-            sampUnregisterChatCommand(command.cmd)
-        end
+        cmdM.unregister(command.cmd)   -- ours from an earlier pass; another script's stays
 
         if command.alt then
             for _, alt in ipairs(command.alt) do
-                if sampIsChatCommandDefined(alt) then
-                    sampUnregisterChatCommand(alt)
-                end
+                cmdM.unregister(alt)   -- ours from an earlier pass; another script's stays
 
-                sampRegisterChatCommand(alt, function(params)
+                cmdM.register(alt, function(params)
                     safeCall("cmd:/" .. alt, command.func, alt, params)
                 end)
             end
         end
 
-        sampRegisterChatCommand(command.cmd, function(params)
+        cmdM.register(command.cmd, function(params)
             safeCall("cmd:/" .. command.cmd, command.func, command.cmd, params)
         end)
 
@@ -673,7 +672,7 @@ local autobindCommands = {
     ["help"] = function(newParams, cmd, alias)
         if #newParams < 1 then
             formattedAddChatMessage(string.format("%s | Type '/%s %s desc' to display the description of all commands.", cmd:upperFirst(), alias, cmd), clr_GREY)
-            formattedAddChatMessage(string.format("/%s {%06x}cmds, detectmode, getskin, getanim, reload, debug, saveall, loadall", alias, clr_GREY))
+            formattedAddChatMessage(string.format("/%s {%06x}cmds, detectmode, getskin, getanim, reload, log, debug, saveall, loadall", alias, clr_GREY))
             formattedAddChatMessage(string.format("/%s {%06x}skins, names, bms, locker, errors, perf", alias, clr_GREY))
         elseif newParams:match("^desc$") then
             local commandDescriptions = {
@@ -683,7 +682,8 @@ local autobindCommands = {
                 {cmd = "getskin", desc = "Gets the skin ID of a player"},
                 {cmd = "getanim", desc = "Gets the anim ID of a player"},
                 {cmd = "reload", desc = "Reloads the script"},  
-                {cmd = "debug", desc = "Displays debug messages"},
+                {cmd = "log", desc = "What shows in chat: '/ab log <off|error|warn|info|debug|trace>', or '/ab log <area>' to toggle one part (e.g. '/ab log capture'). Also in Settings > Logging"},
+                {cmd = "debug", desc = "Shortcut: debug messages to chat and console on, or back to the defaults"},
                 {cmd = "skins", desc = "Opens the skins menu"},
                 {cmd = "names", desc = "Opens the names menu"},
                 {cmd = "bms", desc = "Opens the black market menu"},
@@ -714,14 +714,7 @@ local autobindCommands = {
             formattedAddChatMessage(string.format("USAGE: '/%s %s desc' for more information.", alias, cmd))
         end
     end,
-    ["version"] = function(newParams, cmd, alias)
-        formattedAddChatMessage(string.format("%s{%06x} v%s", scriptName:upperFirst(), clr_YELLOW, scriptVersion), clr_WHITE)
-        formattedAddChatMessage(string.format("Beta: %s (Repository: %s)", Settings.fetchBeta[0] and "Yes" or "No", getBranchFile()), clr_WHITE)
-        local versionTable = parseVersionString(scriptVersion)
-        if versionTable.prereleaseType and versionTable.prereleaseNumber and versionTable.prerelease then
-            formattedAddChatMessage(string.format("Prerelease: %s%s%s", versionTable.prereleaseType, versionTable.prereleaseNumber and " " .. versionTable.prereleaseNumber or "", versionTable.prerelease and " (" .. versionTable.prerelease .. ")" or ""), clr_WHITE)
-        end
-    end,
+    -- "version" is the shared release's (/ab version: version, channel, changes)
     ["cmds"] = function(newParams, cmd, alias)
         if #newParams < 1 then
             formattedAddChatMessage(string.format("%s | Type '/%s %s [desc|alts]' to display the description of all commands.", cmd:upperFirst(), alias, cmd), clr_GREY)
@@ -866,15 +859,28 @@ local autobindCommands = {
             return
         end)
     end,
-    ["debug"] = function()
-        Settings.enableDebugMessages[0] = not Settings.enableDebugMessages[0]
-        formattedAddChatMessage(string.format("Debug messages are now %s.", Settings.enableDebugMessages[0] and "enabled" or "disabled"))
+    -- What is printed, and where: answered in handleChatCommand before this
+    -- table is consulted (the two lines every mod carries); listed for `help`.
+    ["log"] = function() end,
+    -- The old on/off switch, kept as a shortcut onto the levels.
+    ["debug"] = function(newParams, cmd, alias)
+        local logger = logM.get()
+        if logger.level >= logM.DEBUG then
+            logger.off()
+            formattedAddChatMessage(("Debug messages off. '/%s log' or the Logging settings for more."):format(alias))
+        else
+            logger.set('debug')
+            formattedAddChatMessage(("Debug messages on. '/%s debug' again to turn them off."):format(alias))
+        end
     end,
     ["detectmode"] = function()
         formattedAddChatMessage("Detecting mode...")
-        sampSendChat("/stats")
-        statsCmdSent[0] = true
-        CurrentPlayerInfo.welcomeMessage[0] = true
+        if require('akacross.login').sendStats(true) then
+            statsCmdSent[0] = true
+            CurrentPlayerInfo.welcomeMessage[0] = true
+        else
+            formattedAddChatMessage("You must wait to use /stats until data has been fetched.")
+        end
     end,
     ["getallcolors"] = function()
         for i = 0, sampGetMaxPlayerId(false) do
@@ -903,13 +909,38 @@ local autobindCommands = {
         menu.Settings.pageId = 7        -- topMenuButtons id 7 = Colors
         menu.Settings.window[0] = true
     end,
-    ["perf"] = function()
+    ["perf"] = function(newParams)
+        newParams = newParams or ''
+        local limit = newParams:match('^images%s+(%S+)$')
+        if limit then
+            local count = tonumber(limit)
+            if limit ~= 'all' and (not count or count < 0 or count % 1 ~= 0 or count > 312) then
+                formattedAddChatMessage('Usage: /ab perf images all|0..312')
+                return
+            end
+            perfStats.skinImageLimit = count
+            formattedAddChatMessage('Skin image limit: ' .. (count and tostring(count) or 'all') .. ' (active while /ab perf is enabled).')
+            return
+        elseif newParams == 'report' then
+            local p = perfStats
+            local function report(line) formattedAddChatMessage(line); print('[skinperf] ' .. line) end  -- print: /ab skinperf's report, kept in moonloader.log
+            report(('ImGui %s | %.1f FPS | %.3f ms/frame | UI %.3f ms | Skins %.3f ms'):format(
+                tostring(require('akacross.mimgui')._IMGUI_VERSION or '1.72'), p.fps, p.frameDtMs, p.frameMs, p.windows.Skins or 0))
+            report(('heap delta %+.3f KB/UI frame (GC drops %d) | images %d | commands %d | vtx %d/%d | idx %d/%d'):format(
+                p.allocKB, p.gcDrops, p.skinImages, p.drawCommands, p.vertices, p.vertexCapacity, p.indices, p.indexCapacity))
+            local a, b = p.texturesBefore, p.texturesAfter
+            report(('textures OK/create/update/destroy before Render: %d/%d/%d/%d; next frame: %d/%d/%d/%d'):format(
+                a[1], a[3], a[4], a[5], b[1], b[3], b[4], b[5]))
+            return
+        elseif newParams ~= '' then
+            formattedAddChatMessage('Usage: /ab perf [report|images all|0..312]')
+            return
+        end
         perfStats.enabled = not perfStats.enabled
         if perfStats.enabled then
             perfStats.windows = {}
             perfStats.frameMs, perfStats.allocKB, perfStats.fps = 0, 0, 0
-            perfStats.lastMem = collectgarbage("count")
-            perfStats.lastFrame = os.clock()
+            perfStats.frameDtMs, perfStats.gcDrops = 0, 0
         end
         formattedAddChatMessage(string.format("UI performance monitor %s.", perfStats.enabled and "enabled" or "disabled"))
     end,
@@ -1011,6 +1042,10 @@ local autobindCommands = {
 
 local function registerAutobindCommands()
     local function handleChatCommand(alias, params)
+        local log = logM.get()
+        local logArgs = params:match('^%s*[Ll][Oo][Gg]%f[%A]%s*(.-)%s*$')
+        if logArgs then log.reply(logArgs, ('/%s log'):format(alias)) return end
+        if coreM.release:command(params) then return end   -- /ab update
         local command, newParams = params:match("^(%S*)%s*(.*)")
         if autobindCommands[command] then
             local ok, result = safeCall("cmd:/" .. alias .. " " .. command, autobindCommands[command], newParams, command, alias)
@@ -1023,11 +1058,9 @@ local function registerAutobindCommands()
     end
 
     for _, command in pairs({scriptName, shortName}) do
-        if sampIsChatCommandDefined(command) then
-            sampUnregisterChatCommand(command)
-        end
+        cmdM.unregister(command)   -- ours from an earlier pass; another script's stays
 
-        sampRegisterChatCommand(command, function(params)
+        cmdM.register(command, function(params)
             handleChatCommand(command, params)
         end)
     end
