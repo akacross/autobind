@@ -24,8 +24,9 @@ local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier
 local commandsM = require('autobind.commands') -- cached (entry requires it ~50 lines earlier); clientCommands
 local loginM = require('akacross.login')
 local rpM = require('akacross.rp') -- shared roleplay facts; observes the stream, never suppresses
+local pad = require('akacross.pad')
 
-local M = { _VERSION = '0.4.11' }  -- 0.4.11: Unity Roleplay's (empty) table replaces Paraiso's; 0.4.10: chat gate from the entry's row; handlers follow rpM.onProfile
+local M = { _VERSION = '0.4.12' }  -- 0.4.12: game keys pressed through akacross.pad; 0.4.11: Unity Roleplay's (empty) table replaces Paraiso's; 0.4.10: chat gate from the entry's row; handlers follow rpM.onProfile
 
 local logM = require('akacross.log')
 local logChat = logM.scope('chat')
@@ -1081,9 +1082,7 @@ local messageHandlersHRP = {
                 safeThread("thread:chat:11", function()
                     wait(0)
                     local key = gkeys.player.ENTERVEHICLE
-                    setGameKeyState(key, 255)
-                    wait(0)
-                    setGameKeyState(key, 0)
+                    pad.setKeyJustDown(key)
                     farmer.harvesting[0] = false
                     farmer.harvestingCount[0] = 8
                     if sampGetCurrentDialogId() == featuresM.dialogIds.farmer.id then
@@ -1110,14 +1109,11 @@ local messageHandlersHRP = {
                     while isCharInAnyCar(ped) do
                         local vehid = storeCarCharIsInNoSave(ped)
                         if getCarSpeed(vehid) > 0.1 then
-                            setGameKeyState(gkeys.vehicle.HANDBRAKE, 255)
-                            wait(0)
-                            setGameKeyState(gkeys.vehicle.HANDBRAKE, 0)
+                            pad.setKeyJustDown(gkeys.vehicle.HANDBRAKE)
                         else
-                            setGameKeyState(gkeys.vehicle.EXITVEHICLE, 255)
-                            wait(100)
-                            setGameKeyState(gkeys.vehicle.EXITVEHICLE, 0)
+                            pad.setKeyJustDown(gkeys.vehicle.EXITVEHICLE)
                         end
+                        wait(0)
                     end
                     farmer.harvesting[0] = true
                     wait(500)

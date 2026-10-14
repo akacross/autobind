@@ -5,6 +5,29 @@ Autobind versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b69] - 2026-10-14 - out of the way of open.mp's server browser, keys pressed in one frame
+
+### Fixed
+- Autobind's menus and on-screen elements drew over open.mp's in-game server
+  browser (F9). They now hide while it is open and come back when it closes,
+  like every akacross mod (shared `window` 0.10.4, `overlay_host` 0.6.1,
+  `extra_funcs` 0.2.3, new `omp_browser` 0.1.0, which reads omp-client's own
+  browser state). Without open.mp nothing changes.
+
+### Changed
+- Game keys go through the shared `akacross.pad` (CPad's new and old state
+  written directly). The bike bind runs from the game tick and presses its
+  key as a fresh press every frame while held (it used to press and release
+  on a timer from the render callback); farming (`chat` 0.4.12) and the
+  Sprunk machine (`features` 0.2.11) press their keys within one frame.
+
+## [Radio 2.2.2] - 2026-10-14
+
+### Fixed
+- The player and the settings window hide while open.mp's in-game server
+  browser (F9) is open, instead of drawing over it, and come back when it
+  closes (shared `window` 0.10.4, new `omp_browser` 0.1.0).
+
 ## [1.8.32b68] - 2026-10-11 - /perf, one runtime for every mod, other mods see the login /stats again
 
 ### Fixed

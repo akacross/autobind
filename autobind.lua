@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 script_name("autobind")
 script_description("Faction and family automation for SA-MP roleplay: vest offers, locker kits, capture timing, keybinds and a full settings UI.")
-script_version("1.8.32b68")
+script_version("1.8.32b69")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind")
 
@@ -279,6 +279,7 @@ local DEPENDENCIES = {
     {name = 'memory',                  var = 'mem'},
     {name = 'vkeys',                   var = 'vk'},
     {name = 'game.keys',               var = 'gkeys'},
+    {name = 'akacross.pad',            var = 'pad'},
     {name = 'windows.message',         var = 'wm'},
     {name = 'akacross.mimgui',         var = 'imgui'},
     {name = 'encoding',                var = 'encoding'},
@@ -326,7 +327,7 @@ local OWN_FILES = {
     'socket/core.dll', 'socket/ftp.lua', 'socket/headers.lua', 'socket/http.lua', 'socket/smtp.lua',
     'socket/tp.lua', 'socket/url.lua', 'lfs.dll', 'lanes.lua', 'lanes/core.dll', 'vector3d.lua',
     'inicfg.lua', 'sampfuncs.lua', 'moonloader.lua', 'vkeys.lua', 'game/globals.lua',
-    'game/keys.lua', 'game/models.lua', 'game/weapons.lua', 'windows/init.lua',
+    'game/keys.lua', 'game/models.lua', 'game/weapons.lua', 'akacross/pad.lua', 'windows/init.lua',
     'windows/message.lua', 'akacross/mimgui/init.lua', 'akacross/mimgui/loader.lua',
     'akacross/mimgui/guard.lua', 'akacross/mimgui/settings.lua', 'akacross/mimgui/v1_72/init.lua',
     'akacross/mimgui/v1_72/imgui.lua', 'akacross/mimgui/v1_72/cdefs.lua',
@@ -339,7 +340,7 @@ local OWN_FILES = {
     'samp/events/bitstream_io.lua', 'samp/events/core.lua', 'samp/events/extra_types.lua',
     'samp/events/handlers.lua', 'samp/events/utils.lua', 'akacross/carbJsonConfig.lua',
     'akacross/downloads.lua', 'akacross/colors.lua', 'akacross/imgui_funcs.lua',
-    'akacross/functions.lua', 'akacross/cursor.lua', 'akacross/scale.lua', 'akacross/window.lua',
+    'akacross/functions.lua', 'akacross/cursor.lua', 'akacross/scale.lua', 'akacross/window.lua', 'akacross/omp_browser.lua',
     'akacross/style.lua', 'akacross/config.lua', 'akacross/deps.lua', 'akacross/hash.lua',
     'akacross/profiles.lua', 'akacross/login.lua', 'akacross/rp.lua', 'akacross/render.lua',
     'akacross/log.lua', 'akacross/overlay_client.lua', 'akacross/overlay_host.lua',
@@ -521,6 +522,7 @@ local hotkeysM = modules.hotkeysM
 local claimsM = modules.claimsM
 local updaterM = modules.updaterM
 local updateUiM = modules.updateUiM
+local pad = modules.pad -- game keys pressed for the player (bike binds)
 local log = logM.setup{name = scriptName,   -- on each line of logs\akacross.log, which every mod shares
     -- the levels live in settings.json (syncLogSettings below), not log.txt,
     -- and nothing is shown until they are loaded
@@ -1961,6 +1963,7 @@ initFunctions = {
 -- The main tick keeps the radio patch reconciled with the claim, but only
 -- once setupRadio has made the first write (after its station dance).
 local radioSetUp = false
+local bikeBindTick
 function setupRadio()
     safeThread("thread:entry:2", function()
         if isCharInAnyCar(ped) and not Radio.noRadio[0] then
@@ -2056,6 +2059,9 @@ startup.runMain = function()
     local function configPoll() cfg:poll(getGameTimer()) end
 
     local function mainTick()
+        -- Input has to be injected from the game thread, before GTA processes
+        -- vehicle controls; D3D present is one frame too late.
+        timed('thread:autobind/bikeBind', bikeBindTick)
         rpM.tick()   -- server detection, once a second until a profile is known
         timed('thread:autobind/chatGate', chatM.pumpGate)
         timed('thread:autobind/login', loginM.tick)
@@ -2364,56 +2370,46 @@ function sampev.onShowTextDraw(id, data)
     isLoadingObjects[0] = loginM.loadingObjects() and true or false
 end
 
-local bikeBindActive = false
 local bikeBindData = {
     {
         name = "bike",
         ids = {[481] = true, [509] = true, [510] = true},
-        key = gkeys.vehicle.ACCELERATE, 
-        keyState1 = 0, keyState2 = 255, 
-        ms = 5
+        key = gkeys.vehicle.ACCELERATE,
+        state = 255,
     },
     {
         name = "moto",
-        ids = {[448] = true, [461] = true, [462] = true, [463] = true, [468] = true, [471] = true, [521] = true, [522] = true, [523] = true, [581] = true, [586] = true}, 
+        ids = {[448] = true, [461] = true, [462] = true, [463] = true, [468] = true, [471] = true, [521] = true, [522] = true, [523] = true, [581] = true, [586] = true},
         key = gkeys.vehicle.STEERUP_STEERDOWN,
-        keyState1 = 255, keyState2 = -64, 
-        ms = 1
+        state = -64,
     }
 }
 
--- body split out so the moonloader-called global can run it protected: an
--- unhandled error in onD3DPresent kills the whole script
+-- Just like sprint, inject a complete edge every game tick. CPad::Update has
+-- already copied NewState to OldState when the main thread runs; clearing the
+-- old state here makes the vehicle control see a fresh press without a timer
+-- or a released frame. This has to run from the game tick, not D3D present:
+-- rendering happens after GTA has consumed this frame's controls.
+bikeBindTick = function()
+    if not (isCharOnAnyBike(ped) and Keybinds.BikeBind.Toggle[0]
+        and hotkeysM.match(Keybinds.BikeBind)) then return end
+
+    local veh = storeCarCharIsInNoSave(ped)
+    if isCarInAirProper(veh) or getCarSpeed(veh) < 0.1 then return end
+
+    local model = getCarModel(veh)
+    for _, data in ipairs(bikeBindData) do
+        if data.ids[model] then
+            pad.setKeyJustDown(data.key, data.state)
+            return
+        end
+    end
+end
+
+-- Body split out so the MoonLoader-called global can run it protected: an
+-- unhandled error in onD3DPresent kills the whole script.
 local function d3dPresentTick()
     if not isSampLoaded() or not isSampAvailable() or not isSampfuncsLoaded() then return end
-
-    if isCharOnAnyBike(ped) and Keybinds.BikeBind.Toggle[0] then
-        if not hotkeysM.match(Keybinds.BikeBind) then
-            goto skipBikeBind 
-        end
-
-        local veh = storeCarCharIsInNoSave(ped)
-        if isCarInAirProper(veh) or getCarSpeed(veh) < 0.1 then
-            goto skipBikeBind
-        end
-
-        local model = getCarModel(veh)
-        for _, data in pairs(bikeBindData) do
-            if data.ids[model] then
-                if not bikeBindActive then
-                    bikeBindActive = true
-                    setGameKeyState(data.key, data.keyState1)
-                    safeThread("thread:entry:4", function(ms, key, keyState)
-                        wait(ms)
-                        setGameKeyState(key, keyState)
-                        bikeBindActive = false
-                    end, data.ms, data.key, data.keyState2)
-                end
-            end
-        end
-
-        ::skipBikeBind::
-    end
 
     if isPauseMenuActive() or sampIsScoreboardOpen() or sampGetChatDisplayMode() == 0 or isKeyDown(VK_F10) then
         goto skipOnD3DPresent

@@ -11,36 +11,243 @@ per-mod version bumps.
 
 | Mod | Entry file | Current version | Changelog source |
 | --- | --- | --- | --- |
-| autobind | `autobind.lua` | `1.8.32b68` | [CHANGELOG.md](../CHANGELOG.md) |
-| autofps | `autofps.lua` | `0.5.3` | this file |
-| autologin | `autologin.lua` | `0.3.3` | this file |
-| badge | `badge.lua` | `0.4.5` | this file |
+| autobind | `autobind.lua` | `1.8.32b69` | [CHANGELOG.md](../CHANGELOG.md) |
+| autofps | `autofps.lua` | `0.5.4` | this file |
+| autologin | `autologin.lua` | `0.3.5` | this file |
+| badge | `badge.lua` | `0.4.6` | this file |
 | camera | `camera.lua` | `0.1.3` | this file |
 | carbCrosshair | `carbCrosshair.lua` | `1.2.1` | this file |
 | litefoot | `csgo.lua` | `3.0` | this file |
-| driving | `driving.lua` | `0.1.9` | this file |
-| fastmap | `fastmap.lua` | `0.2.3` | this file |
+| driving | `driving.lua` | `0.1.10` | this file |
+| fastmap | `fastmap.lua` | `0.2.6` | this file |
 | gamesettings | `gamesettings.lua` | `0.2.1` | this file |
-| hud | `hud.lua` | `1.4.50` | this file |
-| hitinformer | `hitinformer.lua` | `2.0.1` | this file |
-| keybinds | `keybinds.lua` | `0.2.2` | this file |
-| radio | `radio.lua` | `2.2.1` | [CHANGELOG.md](../CHANGELOG.md) |
-| scriptHelper | `!scriptHelper.lua` | `1.7` | this file |
-| sensitivity | `sensitivity.lua` | `0.5.1` | this file |
+| hud | `hud.lua` | `1.4.51` | this file |
+| hitinformer | `hitinformer.lua` | `2.0.2` | this file |
+| keybinds | `keybinds.lua` | `0.2.3` | this file |
+| radio | `radio.lua` | `2.2.2` | [CHANGELOG.md](../CHANGELOG.md) |
+| scriptHelper | `!scriptHelper.lua` | `1.8` | this file |
+| sensitivity | `sensitivity.lua` | `0.5.2` | this file |
 | sprint | `sprint.lua` | `1.3` | this file |
-| snipertoys | `snipertoys.lua` | `0.1.5` | this file |
-| vstorage | `vstorage.lua` | `0.1.7` | this file |
-| wanted | `wanted.lua` | `0.2.7` | this file |
+| snipertoys | `snipertoys.lua` | `0.1.6` | this file |
+| vstorage | `vstorage.lua` | `0.1.8` | this file |
+| wanted | `wanted.lua` | `0.2.8` | this file |
 
-Versions are the values declared by each entry script on 2026-10-11. A shared
+Versions are the values declared by each entry script on 2026-10-14. A shared
 runtime change does not automatically mean a mod's own version should be
 bumped; bump the entry only when that mod's published behavior or release
 payload changes.
 
+## 2026-10-14 releases
+
+Published to GitLab from the workspace: autobind 1.8.32b69 (beta), autofps
+0.5.4, autologin 0.3.5, badge 0.4.6, driving 0.1.10, fastmap 0.2.6,
+hitinformer 2.0.2, hud 1.4.51, keybinds 0.2.3, radio 2.2.2, scriptHelper 1.8,
+sensitivity 0.5.2, snipertoys 0.1.6, vstorage 0.1.8 and wanted 0.2.8. camera
+and sprint ship no changed file and stay at 0.1.3 and 1.3.
+
+- Every mod: hidden while open.mp's in-game server browser is open (the
+  2026-10-13 entry below); each ships `akacross/omp_browser.lua` and
+  `window` 0.10.4.
+- fastmap 0.2.6 carries the held 0.2.5 (a reset pack's tiles outlive the
+  frames that draw them) and the mini map grab (`window` 0.10.3).
+- keybinds 0.2.3: binds do not fire while the browser is open.
+- autobind 1.8.32b69, driving 0.1.10, vstorage 0.1.8: game keys through
+  `akacross.pad` (the 2026-10-12 entry below). autobind: see
+  [CHANGELOG.md](../CHANGELOG.md); radio 2.2.2 likewise.
+
+## 2026-10-13: every mod steps aside for open.mp's in-game server browser
+
+omp-client.dll draws its F9 server browser with its own ImGui before
+MoonLoader draws, so every mod's HUD, overlays, windows and toasts landed on
+top of it. The browser takes the screen and the input while it is up, like
+the pause menu.
+
+- `akacross.omp_browser` 0.1.0 (new, in every mod's `OWN_FILES`): reads
+  omp-client's own "browser open" byte, found through its F9 check in the
+  window procedure (`cmp edi, WM_KEYDOWN` / `cmp ebx, VK_F9` /
+  `cmp byte [flag], 0`) rather than a fixed offset; omp-client 0.2.2 has it
+  at base+0x1D1690. Every match must name the same byte inside the image.
+  Without omp-client, or without a match (logged once), it is never open.
+- `window` 0.10.4: every window counts as hidden while it is up - no drawing,
+  clicks, cursor or player lock, `open` untouched, so each comes back as it
+  was - and nothing is handed to the overlay host, toasts included.
+- `overlay_host` 0.6.1: no foreign frames or HUD text either.
+- `extra_funcs` 0.2.3: `checkChatDialogScoreboardConsolePause`'s scoreboard
+  guard covers it, so keybinds (and autobind's and fastmap's guarded paths)
+  do not act while you type into the browser's search box.
+- Tests: `omp_browser_test.lua` (23, including the real omp-client.dll from
+  the game folder; run by autobind's check), `window_test.lua` (219).
+
+## 2026-10-13: window 0.10.3 - the mini map grabs wherever nothing is on top of it
+
+A `dragOverWindows` overlay (fastmap's mini map) asked the overlay host's
+occluder, which answers "does a higher window from another mod overlap this
+one anywhere". The mini map is on the bottom layer, so one element over a
+corner of it - hitinformer's damage boxes sit at its left and right edges -
+made the whole mini map ungrabbable, in `/layout` and in fastmap's own layout
+edit. It now asks the host's `coveredAt` for the point under the cursor, the
+question mimgui's mouse filter already asks; under the other mod's box the
+grab still goes to that box.
+
+## 2026-10-12: game keys through akacross.pad (autobind, driving, vstorage)
+
+`setGameKeyState` only writes CPad's NewState, so a tap needed a press, a
+wait of a frame or more and a release. `akacross.pad` writes NewState and
+OldState together, so the game sees a fresh press on the same frame.
+
+- autobind: the bike bind runs from the game tick (render is a frame late for
+  vehicle controls) and presses every frame while held; farming (`chat`
+  0.4.12) and the Sprunk machine (`features` 0.2.11) press within one frame.
+- vstorage: the storage window's enter/exit button is pressed on the next
+  game tick instead of a thread waiting 100 ms, and not while the game has
+  the player's controls disabled.
+- driving: Realistic Reverse releases the brake/accelerate key through it
+  (`gearbox` 0.4.1); no change in behaviour.
+
+## 2026-10-12: fixes 0.7.0 - a skin change mid-fall no longer leaves the fall task on freed memory (workspace only)
+
+The crash: `gta_sa.exe+0x41214A` reading `0xC100001C`, about 30 s after
+reconnecting from open.mp's in-game browser, which deleted the player's car.
+The dump showed a car model's material list overwritten with -8.0, 1,
+0x4D1390 and 0. That is exactly what `CTaskSimpleInAir::MakeAbortable` writes
+into its fall animation when it blends it out. It wrote them through a
+pointer to an animation that had already been deleted.
+
+SA deletes all of a ped's animations at once when its clump is destroyed (a
+skin change, `CPed::SetModelIndex`) through
+`RpAnimBlendClumpRemoveAllAssociations` (0x4D6C00). Unlike GTA III and VC, it
+never runs the delete callbacks through which tasks clear their pointers.
+`fixAnimationWipe()` makes that function jump to a copy of its loop that first
+runs the delete callback, if it is one of the 9 the game itself registers.
+Each of those only clears its task's pointer or sets a flag. Everything else
+is deleted exactly as before. The whole stock function is checked first.
+Another mod's hook there is named and left alone. `/fixes` shows how many
+callbacks have run. Details:
+[MEMORY_FIXES.md](MEMORY_FIXES.md#20-wiping-a-peds-animations-leaves-its-tasks-pointing-at-freed-memory).
+
+Tests: `fixes_test.lua` 81 checks (21 new). `anim_wipe_test.c` runs the new
+code under Wine (25 checks). Given gta_sa.exe, it also runs the stock
+function, which leaves the falling task on the deleted animation, and then
+the patch with the game's own `CTaskSimpleInAir::DeleteAnimCB`, which clears
+it. Not yet run in game.
+
+## 2026-10-12: fixes 0.6.1 - stands down for open.mp's client by name (workspace only)
+
+With `omp-client.dll` loaded, open.mp replaces SA-MP's whole removed-building
+handler (0x9D3D0) and its lookup (0x9D050) with jmps into its own code, which
+keeps its own table. SA-MP's count stays 0. Read from the running game on
+2026-10-12. fixes 0.6.0 already left that code alone, but it logged a
+"refusing ... found E9" line. Now a jmp at the start of either function is
+recognised. fixes logs the module that owns it ("replaced by
+omp-client.dll, which keeps its own table; standing down"), and `/fixes` says
+the removals are left to that module.
+
+Forced on Unity RP with several reconnects: no crash with fixes 0.6.0 alone,
+and none with open.mp, where its own fix handled it. `fixes_test.lua`: 60
+checks. In MoonLoader's `lua51.dll`, a jmp planted at the lookup is named by
+its module.
+
+## 2026-10-12: fixes 0.6.0 - more than 1000 removed buildings no longer crash the game (workspace only: fixes is never published)
+
+SA-MP keeps every `RemoveBuildingForPlayer` in a table of exactly 1000
+entries with no bounds check, and its count and other globals sit right after
+the table. A server that removes more than 1000 buildings overwrites them.
+Entry 1028's Y coordinate lands on an object pointer, and the game dies at
+`samp.dll+0x12A80` reading a float, e.g. `0xC37A01FF`. Unity RP sends about
+1240 (1235 and 1242 in two forced crashes, read from sampcmd's full dumps).
+SA-MP also never resets the count, so a reconnect in the same game run stores
+the same removals again.
+
+`fixRemovedBuildings()` runs as soon as SA-MP is up, before a server can send
+any. It moves the table into a block of its own with room for 5000 entries.
+The store becomes a jmp to 117 bytes of new code that keeps each entry only
+once and stops at 5000. The lookup (SA-MP's hook on
+`CFileLoader::LoadObjectInstance`) is pointed at the new table. Entries
+already stored are carried over.
+
+Both sites are found by signature, with a per-build table as fallback
+(`RemoveBuildingStore`/`RemoveBuildingLookup` in
+`lib/signature_scanner/patterns.lua`). Each is checked against the stock code
+before anything is written. That code is the same on DL, R1, R3-1 and R5, and
+it is the only code that touches the table: every relocation into it, on all
+four builds. A reload finds the patch in place and leaves it. `/fixes` shows
+how many removals are stored. Details:
+[MEMORY_FIXES.md](MEMORY_FIXES.md#19-sa-mps-removed-building-table-overflow-sampdll).
+
+Tests:
+- `lib/fixes/test/fixes_test.lua` (53 checks) runs the real script against
+  R5's store and lookup bytes, at its own base and relocated.
+- `lib/fixes/test/rb_store_test.c` runs the new store as x86 code under Wine
+  (16 checks). Given R5's samp.dll, it also runs SA-MP's own handler and
+  lookup (18 more): the stock code puts `0xC37A01FF` on the pointer at
+  `samp+0x14FFAC`; with the patch, 1500 removals sent twice store 1503
+  entries, SA-MP's memory is untouched, and its lookup finds entries past 1000.
+- The real fixes.lua also ran in MoonLoader's own `lua51.dll` against that
+  samp.dll, both through the signature scanner and through the fallback table.
+
+## 2026-10-12: fastmap 0.2.5 - a reset pack's tiles outlive the frames that draw them
+
+(Built and held for testing, never published on its own: it ships in
+fastmap 0.2.6.)
+
+`fastmap.tiles.reset(key)` (0.2.0, for a pack's switch, an install or a
+removal) released the pack's tile textures at the next pump. Unlike an
+evicted tile - never one the last render drew - those may be in the last
+frame, and the overlay host paints a held frame again without the script
+re-rendering it (mimgui HOLD): a frame pointing at released textures, a
+use-after-free inside DXVK - the shape of the d3d9.dll+0x1A63E9 heap
+corruption, though not shown to be its cause. `fastmap.tiles` 0.2.1 takes a
+reset pack's textures off every table at once (nothing hands them out again)
+and parks them in a graveyard, freed at the first pump after a render that
+followed the drop, or after a second without one. An in-flight tile whose
+texture already exists is parked the same way (get() draws it before the
+next pump calls it resident). `tiles_test.lua`: 69 checks, both release
+paths.
+
+## 2026-10-12: fastmap 0.2.4 - detail tiles are opt-in upgrades
+
+The detail packs were fetched on their own the first time the map was zoomed
+in far enough (`fetchTilePack`, wired to `fastmap.tiles`' fetch). Now they
+are upgrades the player starts: Interface > Detail tiles has a row per pack
+with its own switch (`FastMap.TilesMap512`, `TilesHD512`, `TilesHD1024`, on
+by default so a pack 0.2.3 fetched keeps working) and Download with byte
+progress, a check (size, `tiles.check`, SHA-256 hashed 64 KB a slice between
+frames) and then the install over `<pack>.part`, a `<pack>.sha256` record,
+Update when the bytes are not the published ones, and Remove. The base
+overviews still come in on their own. The packs left `ASSETS` (the updater
+and the update window never see them) for `TILE_PACKS`, which pins each
+pack's URL, size and SHA-256; the 1024 px pack is served from
+`https://akacross.com/download?file=sa_map_hd_tiles_1024.pak` (verified
+byte for byte against the built pack, 5477b686...). `fastmap.tiles` 0.2.0:
+`reset(key)` drops a pack's tiles from the next pump (`tiles_test.lua`, 60
+checks). Checked in moondev with a fake downloader: a good pack installs and
+records its hash; a pack with one byte changed fails its checksum and
+installs nothing; the settings rows show Installed, Update and Download.
+
+## 2026-10-11: autologin 0.3.4 - a saved password can be fixed, and open.mp logins
+
+Released the same night as 0.3.3, on top of it.
+
+- Saving a password on the Save tab replaces the answer already saved for
+  that dialog (`accounts.saveAnswer`, accounts 0.1.1); the old code kept the
+  first answer saved for a dialog and ignored every later Save, so a wrong or
+  changed password could not be fixed in the menu.
+- A login dialog shown again after its saved answer was sent means the
+  server refused it: it is left to the player for the rest of the connection
+  instead of being answered (and hidden) again until the server kicks
+  (`accounts.nextAnswer` / `answerSent`, one session table per connection). A
+  duplicate show before the answer went out is covered by that answer.
+- The dialog response is sent with list item -1, as the client itself sends
+  for an input or password box: open.mp dropped the old 0 without a word, so
+  the login dialog never closed there. SA-MP ignores the field.
+- `logs\akacross.log` says why each login dialog was or was not answered
+  (name, server, dialog id; never the password).
+- Test: `lib/autologin/test/autologin_test.lua` (46 checks).
+
 ## 2026-10-11 releases
 
 Published to GitLab from the workspace: autobind 1.8.32b68 (beta, and
-promoted to main), autofps 0.5.3, autologin 0.3.3, badge 0.4.5, camera
+promoted to main), autofps 0.5.3, autologin 0.3.3 and then 0.3.4, badge 0.4.5, camera
 0.1.3, driving 0.1.9, fastmap 0.2.3, hitinformer 2.0.1, hud 1.4.50,
 keybinds 0.2.2, radio 2.2.1, scriptHelper 1.7, sensitivity 0.5.1,
 snipertoys 0.1.5, sprint 1.3, vstorage 0.1.7 and wanted 0.2.7. fastmap's two

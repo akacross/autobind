@@ -5,8 +5,8 @@
     the sampev onSendCommand/onTogglePlayerSpectating/onCreate3DText
     handlers (single slot each - this module owns them; do not redefine).
 
-    Self-sufficient at load time: gkeys is required directly (same cached
-    instance the dependency loop later injects as _G.gkeys).
+    Self-sufficient at load time: gkeys and pad are required directly (the
+    same cached instances the dependency loop later injects as globals).
 
     De-globalized: everything is module-local; consumers go through the M
     table. The entry binds `featuresM`; chat top-requires this module (it
@@ -17,12 +17,13 @@
 
 local sampev = require('samp.events')
 local gkeys = require('game.keys')
+local pad = require('akacross.pad')
 local lockersM = require('autobind.lockers') -- cached (entry loads it earlier); NOT `lockers` - that's the entry's state table
 local captureM = require('autobind.capture') -- cached (entry loads it earlier); loop bodies for functionsToRun
 local vestM = require('autobind.vest') -- cached (entry loads it earlier); vest send/accept loop bodies
 local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); createKeybinds loop body
 
-local M = { _VERSION = '0.2.10' }  -- 0.2.10: NoRadio through core.setNoRadio (the game.radio claim)
+local M = { _VERSION = '0.2.11' }  -- 0.2.11: game keys pressed through akacross.pad; 0.2.10: NoRadio through core.setNoRadio (the game.radio claim)
 local loginM = require('akacross.login')
 
 local logM = require('akacross.log')
@@ -99,12 +100,7 @@ local function createSprunkSpam()
 
     local health = getCharHealth(ped) - hzrpHealth[0]
     if health == 100 then
-        safeThread("thread:features:1", function()
-            setGameKeyState(gkeys.player.ENTERVEHICLE, 255)
-            wait(0)
-            setGameKeyState(gkeys.player.ENTERVEHICLE, 0)
-            return
-        end)
+        pad.setKeyJustDown(gkeys.player.ENTERVEHICLE)
 
         usingSprunk[0] = false
         goto skipSprunkSpam
@@ -121,12 +117,7 @@ local function createSprunkSpam()
     end
 
     if sampGetPlayerSpecialAction(playerId) == 23 then
-        safeThread("thread:features:2", function()
-            setGameKeyState(gkeys.player.FIREWEAPON, 255)
-            wait(0)
-            setGameKeyState(gkeys.player.FIREWEAPON, 0)
-            return
-        end)
+        pad.setKeyJustDown(gkeys.player.FIREWEAPON)
 
         timers.Sprunk.last = currentTime
     end

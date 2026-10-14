@@ -1,6 +1,22 @@
 {
     "entries": [
         {
+            "version": "1.8.32b69",
+            "date": "10/14/26",
+            "changes": [
+                "Its menus and on-screen elements hide while open.mp's in-game server browser (F9) is open, instead of drawing over it, and come back when the browser closes.",
+                "The bike bind presses from the game's own tick: a fresh press of the pedal (bicycles) or of the lean (motorbikes) on every frame while the bind is held, instead of a timed press and release.",
+                "The keys autobind presses for you while farming and at a Sprunk machine are one press in one frame, instead of a hold and release over several."
+            ]
+        },
+        {
+            "version": "2.2.2",
+            "date": "10/14/26",
+            "changes": [
+                "The player and the settings window hide while open.mp's in-game server browser (F9) is open, instead of drawing over it, and come back when the browser closes."
+            ]
+        },
+        {
             "version": "1.8.32b68",
             "date": "10/11/26",
             "changes": [
