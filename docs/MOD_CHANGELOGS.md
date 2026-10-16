@@ -11,31 +11,78 @@ per-mod version bumps.
 
 | Mod | Entry file | Current version | Changelog source |
 | --- | --- | --- | --- |
-| autobind | `autobind.lua` | `1.8.32b69` | [CHANGELOG.md](../CHANGELOG.md) |
-| autofps | `autofps.lua` | `0.5.4` | this file |
-| autologin | `autologin.lua` | `0.3.5` | this file |
-| badge | `badge.lua` | `0.4.6` | this file |
+| autobind | `autobind.lua` | `1.8.32b70` | [CHANGELOG.md](../CHANGELOG.md) |
+| autofps | `autofps.lua` | `0.5.5` | this file |
+| autologin | `autologin.lua` | `0.3.6` | this file |
+| badge | `badge.lua` | `0.4.7` | this file |
 | camera | `camera.lua` | `0.1.3` | this file |
 | carbCrosshair | `carbCrosshair.lua` | `1.2.1` | this file |
 | litefoot | `csgo.lua` | `3.0` | this file |
-| driving | `driving.lua` | `0.1.10` | this file |
-| fastmap | `fastmap.lua` | `0.2.6` | this file |
+| driving | `driving.lua` | `0.1.11` | this file |
+| fastmap | `fastmap.lua` | `0.2.7` | this file |
 | gamesettings | `gamesettings.lua` | `0.2.1` | this file |
-| hud | `hud.lua` | `1.4.51` | this file |
-| hitinformer | `hitinformer.lua` | `2.0.2` | this file |
-| keybinds | `keybinds.lua` | `0.2.3` | this file |
-| radio | `radio.lua` | `2.2.2` | [CHANGELOG.md](../CHANGELOG.md) |
-| scriptHelper | `!scriptHelper.lua` | `1.8` | this file |
-| sensitivity | `sensitivity.lua` | `0.5.2` | this file |
+| hud | `hud.lua` | `1.4.52` | this file |
+| hitinformer | `hitinformer.lua` | `2.0.3` | this file |
+| keybinds | `keybinds.lua` | `0.2.4` | this file |
+| radio | `radio.lua` | `2.2.3` | [CHANGELOG.md](../CHANGELOG.md) |
+| scriptHelper | `!scriptHelper.lua` | `1.9` | this file |
+| sensitivity | `sensitivity.lua` | `0.5.3` | this file |
 | sprint | `sprint.lua` | `1.3` | this file |
-| snipertoys | `snipertoys.lua` | `0.1.6` | this file |
-| vstorage | `vstorage.lua` | `0.1.8` | this file |
-| wanted | `wanted.lua` | `0.2.8` | this file |
+| snipertoys | `snipertoys.lua` | `0.1.7` | this file |
+| vstorage | `vstorage.lua` | `0.1.9` | this file |
+| wanted | `wanted.lua` | `0.2.9` | this file |
 
-Versions are the values declared by each entry script on 2026-10-14. A shared
+Versions are the values declared by each entry script on 2026-10-16. A shared
 runtime change does not automatically mean a mod's own version should be
 bumped; bump the entry only when that mod's published behavior or release
 payload changes.
+
+## 2026-10-16 releases
+
+Published to GitLab from the workspace: autobind 1.8.32b70 (beta), autofps
+0.5.5, autologin 0.3.6, badge 0.4.7, driving 0.1.11, fastmap 0.2.7,
+hitinformer 2.0.3, hud 1.4.52, keybinds 0.2.4, radio 2.2.3, scriptHelper 1.9,
+sensitivity 0.5.3, snipertoys 0.1.7, vstorage 0.1.9 and wanted 0.2.9. camera
+and sprint ship no changed file and stay at 0.1.3 and 1.3.
+
+- Every mod: hidden under open.mp's in-game server browser again with open.mp
+  launcher 1.7 (`omp_browser` 0.1.1, the 2026-10-16 entry below), and
+  `cursor` 0.2.10 (the 2026-10-14 entry below), which fastmap, driving, radio
+  and hitinformer notice most: their overlays are up most of the time.
+- autobind: see [CHANGELOG.md](../CHANGELOG.md); radio 2.2.3 likewise.
+
+## 2026-10-16: omp_browser 0.1.1 - the browser of open.mp launcher 1.7's client
+
+open.mp launcher 1.7 ships a rebuilt omp-client.dll. Its F9 check compares the
+message in memory (`cmp dword [ebp+0Ch], WM_KEYDOWN`) and the key in another
+register, so 0.1.0's pattern, written against omp-client 0.2.2, matched
+nothing: moonloader.log said "its browser flag was not found" and every mod
+drew over the browser again.
+
+- The pattern is now the check's tail, common to both builds:
+  `cmp <key>, VK_F9` / `jne` / `cmp byte [flag], 0` / `sete al`. omp-client
+  0.2.2: base+0x1D1690 as before; launcher 1.7's client: base+0x1DBD00,
+  which its toggle sets to 1 on open and 0 on close. One match in each.
+- Tests: `omp_browser_test.lua` (29): the 1.7 layout, and the real-DLL test
+  takes several DLLs and checks both builds by size.
+
+## 2026-10-14: cursor 0.2.10 - guards read every frame only for a pointer or lock
+
+`/perf` (2026-10-13) put each mod's cursor thread at about 16 us a frame
+while an overlay is up (fastmap, driving, radio, hitinformer) against about
+6 us with nothing on screen: a visible overlay counted as a request, and a
+request read all nine guards (pause, chat, dialog, scoreboard, SA-MP's
+cursor, console, spawn ...) every frame.
+
+- While a consumer wants the pointer or the lock, the guards are still read
+  every update: the pointer gives way to chat or a dialog on the frame it
+  opens.
+- While only overlays are up, they are read at most 0.1 s apart; they then
+  decide only whether an overlay is clickable under another pointer and
+  whether pause or alt-tab took its input.
+- Each consumer's condition is asked once per update, and the scope walk runs
+  over the guards that fired. `cursor_test.lua` adds 15 checks for the
+  interval and now runs from autobind's check.
 
 ## 2026-10-14 releases
 

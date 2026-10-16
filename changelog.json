@@ -1,6 +1,22 @@
 {
     "entries": [
         {
+            "version": "1.8.32b70",
+            "date": "10/16/26",
+            "changes": [
+                "Its menus and on-screen elements hide again while open.mp's in-game server browser (F9) is open with open.mp launcher 1.7, whose updated client was not recognised, so they drew over the browser.",
+                "With only on-screen elements up and no menu open, the game's pause, chat and dialog state is checked up to ten times a second instead of every frame."
+            ]
+        },
+        {
+            "version": "2.2.3",
+            "date": "10/16/26",
+            "changes": [
+                "The player and the settings window hide again while open.mp's in-game server browser (F9) is open with open.mp launcher 1.7, whose updated client was not recognised.",
+                "The player uses a little less time per frame while it is on screen."
+            ]
+        },
+        {
             "version": "1.8.32b69",
             "date": "10/14/26",
             "changes": [

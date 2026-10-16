@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 script_name("autobind")
 script_description("Faction and family automation for SA-MP roleplay: vest offers, locker kits, capture timing, keybinds and a full settings UI.")
-script_version("1.8.32b69")
+script_version("1.8.32b70")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind")
 

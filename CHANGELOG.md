@@ -5,6 +5,32 @@ Autobind versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b70] - 2026-10-16 - out of the way of open.mp launcher 1.7's server browser
+
+### Fixed
+- With open.mp launcher 1.7, autobind's menus and on-screen elements drew
+  over the in-game server browser (F9) again: the launcher's rebuilt
+  omp-client was not recognised. They hide while it is open again (shared
+  `omp_browser` 0.1.1, which finds the browser state in both clients).
+
+### Changed
+- With only on-screen elements up and no menu open, the shared cursor checks
+  the game's pause, chat and dialog state at most ten times a second instead
+  of every frame; with a menu open it still checks every frame (`cursor`
+  0.2.10).
+
+## [Radio 2.2.3] - 2026-10-16
+
+### Fixed
+- With open.mp launcher 1.7, the player and the settings window drew over the
+  in-game server browser (F9) again: the launcher's rebuilt omp-client was not
+  recognised. They hide while it is open again (shared `omp_browser` 0.1.1).
+
+### Changed
+- The player costs less per frame while it is on screen: the game's chat,
+  dialog and pause state is checked at most ten times a second instead of
+  every frame, and still every frame while a menu is open (`cursor` 0.2.10).
+
 ## [1.8.32b69] - 2026-10-14 - out of the way of open.mp's server browser, keys pressed in one frame
 
 ### Fixed
