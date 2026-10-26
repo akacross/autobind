@@ -1,6 +1,15 @@
 {
     "entries": [
         {
+            "version": "1.8.32b71",
+            "date": "10/26/26",
+            "changes": [
+                "The akacross libraries it shares with the other akacross mods now update on their own, as Shared runtime in Interface > Updates: a fix to them no longer waits for a new version of this mod.",
+                "Fixed a rare crash in lua51.dll when a background task was cleaned up after the task that started it had finished.",
+                "The SetSpawnInfo memory patch at 0x460773 is no longer applied by autobind: fixes.lua applies it (CRestart::AddHospitalRestartPoint overflow), so keep fixes.lua installed for it."
+            ]
+        },
+        {
             "version": "1.8.32b70",
             "date": "10/16/26",
             "changes": [

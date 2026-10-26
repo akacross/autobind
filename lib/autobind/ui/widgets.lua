@@ -1,26 +1,19 @@
 --[[
-    autobind.ui.widgets - reusable imgui widget helpers split out of
-    autobind.lua. Loaded with require() into the same Lua state.
-    De-globalized: getImGuiFontIcon/createFontMenuElement are module-local,
-    exported on M. ui.style top-requires this module for its load-time
-    pivotTypes icons (this module is required before ui.style); earlier-
-    loading consumers (lockers, keybinds) bind lazily on first
-    render; the entry and ui/menus bind the M exports by name at load.
+    autobind.ui.widgets - imgui widget helpers (getImGuiFontIcon,
+    createFontMenuElement). ui.style top-requires this module; lockers and
+    keybinds load earlier and bind it on first render.
 ]]
 
-local M = { _VERSION = '0.2.1' }
+local M = { _VERSION = '0.2.2' }
 
--- render-path locals: these run per widget per frame; global lookups there
--- are wasted work (same cached instances the dep loop injects into _G)
+-- render-path locals: these run per widget per frame
 local imgui = require('akacross.mimgui')
 local imgui_funcs = require('akacross.imgui_funcs')
 local akui = require('akacross.ui')   -- the shared font picker; see fontCombo
-local hudM = require('autobind.hud') -- cached (entry loads hud first); createFont for HUD-element font rebuilds
+local hudM = require('autobind.hud') -- createFont for HUD-element font rebuilds
 local scaleM = require('autobind.ui.scale') -- Phase 2 inline sweep (scalar scaleM.f is non-allocating)
 
--- fAwesome5 icon table: same cached instance the dependency loop later
--- injects as the global `fa` (the entry's font loader reads that global;
--- this module no longer writes it).
+-- fAwesome5 icon table (the global `fa` is the same instance)
 local fa = require('fAwesome5')
 
 local iconCache = {}
@@ -32,13 +25,10 @@ local function getImGuiFontIcon(icon)
     return cached
 end
 
--- createFontMenuElement runs per HUD-element row per frame in the elements
--- tab (UI plan Phase D): widget ids are memoized per title, the option
--- tables are file-scope constants, small-int labels are interned once, and
--- the color editors reuse per-row float[3] buffers that only reconvert
--- when the stored color actually changes.
--- The size range hud.createFont will actually build. Named here because the
--- clamp, the tooltip and the preset list below all have to agree on it.
+-- createFontMenuElement runs per HUD-element row per frame: ids are memoized
+-- per title, option tables are constants, and colour buffers reconvert only
+-- when the stored colour changes.
+-- The size range hud.createFont builds; the clamp, tooltip and presets share it.
 local FONT_SIZE_MIN, FONT_SIZE_MAX = 4, 72
 local FONT_SIZE_HINT = ("Font size, {DCDC64}%d{STANDART} to {DCDC64}%d{STANDART}. Values outside that are clamped."):format(FONT_SIZE_MIN, FONT_SIZE_MAX)
 
@@ -117,10 +107,7 @@ local function createFontMenuElement(name, title, element, disableColor)
     imgui.NextColumn()
 
     imgui.PushItemWidth(scaleM.f(68))
-    -- CHANGED - was `align == "left" and 1 or align == "center" and 2 or 3`,
-    -- which mapped every unrecognised value (including an empty buffer) to
-    -- "Right" rather than to the default. A config written by an older build,
-    -- or hand-edited, silently re-aligned the element.
+    -- an unrecognised align (including empty) falls back to the default
     local align = _str(element.align)
     local currentAlignment = align == "center" and 2 or align == "right" and 3 or 1
     if imgui.BeginCombo(ids.align, FONT_ALIGNMENTS[currentAlignment]) then
@@ -148,13 +135,8 @@ local function createFontMenuElement(name, title, element, disableColor)
     imgui.PopItemWidth()
     imgui.NextColumn()
 
-    --[[
-        The families akacross.fonts can vouch for, with a filter box inside the
-        popup that still accepts a name it cannot - see akacross.ui.fontCombo.
-        Replaces a bare InputText, where a name that was not installed silently
-        became a different typeface in each renderer and a symbol font became a
-        crash.
-    ]]
+    -- Families akacross.fonts can vouch for; the filter box still accepts
+    -- others (see akacross.ui.fontCombo).
     local face = akui.fontCombo(ids.font, _str(element.font), scaleM.f(80))
     if face then
         setBuffer(element.font, face)
@@ -164,18 +146,7 @@ local function createFontMenuElement(name, title, element, disableColor)
 
     imgui.PushItemWidth(scaleM.f(40))
     if imgui.BeginCombo(ids.size, intLabel(element.size[0])) then
-        --[[
-            CHANGED - the old test gated only the font REBUILD on 4..72; the
-            value InputInt had already written to element.size[0] stayed
-            whatever the user typed. So 500 (or 0, or a negative from holding
-            the step button down) was accepted into the element, saved to the
-            config on exit, and reloaded next session - while the element went
-            on rendering at its last good size, with nothing on screen to say
-            the number in the box was not the one in use.
-
-            Clamping in place makes the field agree with the element: the value
-            is corrected as it is entered, and the rebuild follows it.
-        ]]
+        -- clamped in place, so the field always shows the size in use
         imgui.PushItemWidth(imgui.GetWindowWidth() * 0.65)
         if imgui.InputInt(ids.sizeCustom, element.size, 1) then
             local size = element.size[0]
@@ -227,18 +198,8 @@ local function createFontMenuElement(name, title, element, disableColor)
         imgui.EndGroup()
     end
 
-    --[[
-        CHANGED - Columns(1) used to sit INSIDE `if not disableColor`, so the
-        one row that passes disableColor = true (menus.lua's "Badge", the
-        FactionBadge element) left the window in the 7-column layout for good.
-        Column state belongs to the window, not to the call, so everything drawn
-        after that row - the rest of the Faction tab and whatever the window
-        draws below it - was laid out inside column 5 of 7 at a fraction of the
-        width it asked for.
-
-        The reset now runs on both paths, which is what "restore what I changed"
-        meant in the first place.
-    ]]
+    -- Reset on both paths: a disableColor row (FactionBadge) must not leave
+    -- the window in the 7-column layout.
     imgui.Columns(1)
     imgui.PopStyleVar()
 end

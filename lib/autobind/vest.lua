@@ -1,23 +1,15 @@
 --[[
-    autobind.vest - bodyguard/vest send-and-accept core split out of
-    autobind.lua. Loaded with require() into the same Lua state.
-
-    De-globalized: all functions are module-local, the four entry-facing
-    ones exported on M (features' loops call checkAndSendVest/
-    checkAndAcceptVest, chat/menus/commands call setDonorGuardTime, the
-    entry calls resetAccepterAndBodyguard). Shared state (bodyguard,
-    accepter, AutoVest config, timers) still lives in autobind.lua -
-    resetAccepterAndBodyguard deliberately REASSIGNS those entry globals;
-    that is its job until the entry itself is ever converted.
+    autobind.vest - bodyguard/vest send and accept. Shared state (bodyguard,
+    accepter, AutoVest config, timers) is the entry's;
+    resetAccepterAndBodyguard reassigns those globals.
 ]]
 
-local M = { _VERSION = '0.2.2' }
+local M = { _VERSION = '0.2.3' }
 
 local logM = require('akacross.log')
 local logVest = logM.scope('vest')
 
--- Family/Civilian skin lists are per-username profiles now (pure module, safe
--- to top-require whatever the entry's require order).
+-- per-username skin profiles (pure module, safe to top-require)
 local skinsM = require('autobind.skins')
 local namesM = require('autobind.names')
 
@@ -131,8 +123,7 @@ local function checkAndAcceptVest(allowAutoAccept)
 		return false, string.format("You must wait %d seconds before accepting a vest.", timeLeft > 1 and timeLeft or 1)
 	end
 
-	-- sampGetPlayerAnimationId takes a PLAYER ID, not the char handle `ped`
-	-- (the old call queried whatever player happened to have id == handle)
+	-- sampGetPlayerAnimationId takes a player id, not the char handle
 	local okMyId, myId = sampGetPlayerIdByCharHandle(ped)
 	if getCharArmour(ped) < 49 and (not okMyId or sampGetPlayerAnimationId(myId) ~= 746) then
 		for _, player in ipairs(getVisiblePlayers(5, "all")) do
@@ -169,10 +160,8 @@ local function setDonorGuardTime(bool)
     return bool and 6.0 or 12.0
 end
 
--- Wiring points: entry (resetAccepterAndBodyguard), features
--- (checkAndSendVest/checkAndAcceptVest), chat/menus/commands
--- (setDonorGuardTime). checkAnimationCondition/vestModeConditions/
--- modeTypes are internal-only.
+-- Wiring: entry (resetAccepterAndBodyguard), features (checkAndSendVest/
+-- checkAndAcceptVest), chat/menus/commands (setDonorGuardTime).
 M.resetAccepterAndBodyguard = resetAccepterAndBodyguard
 M.checkAndSendVest = checkAndSendVest
 M.checkAndAcceptVest = checkAndAcceptVest

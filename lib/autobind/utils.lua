@@ -1,42 +1,30 @@
 --[[
-    autobind.utils - pure helpers split out of autobind.lua.
-    Loaded with require() into the same Lua state as the main script.
-
-    Transitional layout: functions are still defined as globals so every
-    existing call site keeps working; they are mirrored onto the returned
-    module table for new code. Entry-script locals used by these functions
-    are injected once via M.init(core).
+    autobind.utils - pure helpers. Still defined as globals for the existing
+    call sites and mirrored onto M; M.init(core) injects the entry locals.
 ]]
 
 -- _COMPAT 0.2.3: writeTableStructure (an unused debug dumper) was removed.
-local M = { _VERSION = '0.2.4', _COMPAT = '0.2.3' }
+local M = { _VERSION = '0.2.5', _COMPAT = '0.2.3' }
 
 local logM = require('akacross.log')
 local logPlayer = logM.scope('player')
 
--- SA-MP player pool is [0, MAX_PLAYERS). Feeding a native player-lookup
--- (sampGetPlayerColor, sampGetPlayerNickname, ...) an out-of-range id -
--- most often -1, which sampGetPlayerIdByNickname returns for an
--- unstreamed player and which is TRUTHY in Lua - makes SF.lua index the
--- pool at [-1], read a garbage pointer, and __thiscall it: the HQ/dispatch
--- null-pointer client crash (see docs/CRASH_ANALYSIS.md). These helpers
--- are the single validated chokepoint. The `id >= 0` test MUST run before
--- sampIsPlayerConnected so the out-of-bounds read never happens.
+-- SA-MP player pool is [0, MAX_PLAYERS). An out-of-range id (often -1 from
+-- sampGetPlayerIdByNickname, truthy in Lua) makes SF.lua call through a
+-- garbage pointer (docs/CRASH_ANALYSIS.md). These helpers are the single
+-- chokepoint; `id >= 0` must run before sampIsPlayerConnected.
 local playerM = require('akacross.player')
 
 function isValidPlayerId(id)
     return playerM.isValidId(id)
 end
 
--- Resolve a nickname to a player id, or nil when not streamed/found.
--- Normalizes sampGetPlayerIdByNickname's -1 sentinel to nil so plain
--- `if id then` guards behave correctly at the call sites.
+-- Nickname to player id, or nil when not streamed (normalizes the -1 sentinel).
 function resolvePlayerId(nick)
     return playerM.resolveId(nick)
 end
 
--- Player color for a valid, connected id; `default` (or white) otherwise.
--- Never passes an out-of-range id to the native.
+-- Color for a valid, connected id; `default` (or white) otherwise.
 function safeGetPlayerColor(id, default)
     return playerM.color(id, default)
 end
@@ -138,24 +126,13 @@ function formattedAddChatMessage(message, color)
     chatMessageTemp(message, color, clr_GREY)
 end
 
---[[
-    Superseded by akacross.log: take a scope with logM.scope('<category>')
-    and pick a level. Kept only so a module from an older release that still
-    calls it keeps working, at debug level - which is what every one of its
-    messages used to be.
-]]
+-- Superseded by akacross.log scopes; kept at debug level for older modules.
 function debugMessage(message)
     logM.get().debug(message)
 end
 
---[[
-    logToFile(message, kind) - kept for its callers (the updater and the asset
-    sync in autobind.core). It used to write logs\autobind\<kind>-<date>.log
-    itself: a third place to look, next to moonloader.log and the error
-    reports, and a file per day that nothing rotated. It goes through the
-    logger now, under the "update" area, so it lands in logs\akacross.log
-    with everything else. `kind` "error" is an error; anything else is info.
-]]
+-- logToFile(message, kind): kept for the updater and asset sync; logs under
+-- "update" in logs\akacross.log. kind "error" is an error, else info.
 local logUpdate = logM.scope('update')
 function logToFile(message, kind)
     local text = removeHexBrackets and removeHexBrackets(tostring(message)) or tostring(message)
@@ -385,9 +362,6 @@ function getVisiblePlayers(maxDist, type)
         end
 
         local playerName = sampGetPlayerNickname(playerId)
-        --[[if not playerName:find("_") then
-            goto continue
-        end]]
         
         if (type == "armor" and sampGetPlayerArmor(playerId) >= 49) or
            (type == "car" and (isCharInAnyCar(ped) or not isCharInAnyCar(peds))) or

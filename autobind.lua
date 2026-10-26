@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 script_name("autobind")
 script_description("Faction and family automation for SA-MP roleplay: vest offers, locker kits, capture timing, keybinds and a full settings UI.")
-script_version("1.8.32b70")
+script_version("1.8.32b71")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind")
 
@@ -44,11 +44,8 @@ local MOD_ID = 'autobind'
 local REPO_URL = 'https://gitlab.com/akacross/autobind'
 local RELEASE_REF = scriptVersion   -- autobind's tags carry no 'v' (1.8.32b67)
 
--- Exit gate. Set true in onScriptTerminate so the OnFrame draw callback stops
--- before the D3D teardown. docs/CRASH_ANALYSIS.md step 0 (the #7/#8/#9 family):
--- the fault fires on a plain /q quit, drawing into a device that is being
--- released, so a renderer that keeps running through teardown is the exposure.
--- carbCrosshair.lua:824 is the reference implementation.
+-- Exit gate: set in onScriptTerminate so the draw callback stops before the D3D
+-- teardown (docs/CRASH_ANALYSIS.md step 0).
 local terminating = false
 
 -- SAMP-API layer (BOOT-6). SAMPFUNCS.asi + CLEO.asi provide the SA-MP Lua API
@@ -96,19 +93,16 @@ local Files = {
     -- DXT-compressed variant: ~zero decode cost against the 1.5-1.8s a PNG
     -- this size takes; the texture loader prefers <name>Dds when it exists.
     skinsDds = Paths.assets .. 'sa_skins.dds'
-    -- The map atlases moved to the `fastmap` mod (resource/fastmap/). Only the
-    -- skins atlas is still autobind's, for the skins/names menus.
+    -- The map atlases are fastmap's; only the skins atlas is autobind's.
 }
 
 local configFilesNames = {
     "settings", "radio", "automation", "family", "faction", "autovest", "elements", "currentplayerinfo", "windows",
     "lockers", "timeandweather", "keybinds"
 }
--- gearbox/speedo moved to the `driving` mod (config/driving/), wanted/charges
--- to `wanted`, camera to `camera`, and vehiclestorage to `vstorage`. Their old
--- files under config/autobind/ are deliberately left on disk, not deleted: each
--- mod COPIED them on first run, and a user who removes that mod should still find
--- their settings here. autobind simply stops reading and writing them.
+-- Features moved to their own mods (driving, wanted, camera, vstorage) left their
+-- old files under config/autobind/: each mod copied them, and they stay for a
+-- user who removes that mod. autobind no longer reads or writes them.
 for _, configName in ipairs(configFilesNames) do
     Files[configName] = Paths.settings .. configName .. ".json"
 end
@@ -118,24 +112,10 @@ local currentBranches = {
     beta = "beta"
 }
 
---[[
-    The channel, cached in memory between writes.
-
-    getBranchFile WAS ON THE RENDER PATH (the old update window read it every
-    frame); it is read at startup and on a channel switch now, but the cache
-    stays: three to four file opens per frame is what it was written to stop.
-
-    Cached rather than read-once, and INVALIDATED on write rather than
-    assigned: setBranchFile can fail (read-only config dir, disk full), and on
-    that path the file still holds the old channel. Clearing the cache makes
-    the next read go and find out, which is exactly what the uncached version
-    did. Observable behaviour is unchanged.
-
-    The one thing this gives up is noticing branch.txt EDITED BY HAND while the
-    game runs; that now lands on the next channel switch or reload. Nothing
-    else writes the file - setBranchFile is the only writer, from the
-    first-run seed below and from setBranch.
-]]
+-- The channel, cached between writes and invalidated on write (a failed write
+-- leaves the old channel on disk, which the next read then finds). setBranchFile
+-- is the only writer; a hand edit of branch.txt lands on the next switch or
+-- reload.
 local branchCache
 
 local function setBranchFile(branch)
@@ -184,9 +164,8 @@ end
 
 local branchPrefix = getBranchUrl(scriptUrl, getBranchFile())
 
--- AutoVest uses the account-scoped API response rather than the old static
--- skins.json array. The response envelope also carries version/timestamp
--- metadata for future cache validation.
+-- AutoVest's skins come from the account-scoped API (the envelope carries
+-- version/timestamp metadata for future cache validation).
 local autoVestSkinsUrl = "https://akacross.com/api/skins?user_id=3e8289af-7728-465f-aad6-0e1a4d2ee9f7&entry_number=1&format=json"
 
 local function setBranch(branch)
@@ -198,22 +177,16 @@ end
 local assetsUrl = getBranchUrl("https://gitlab.com/akacross/assets/", "main")
 
 --[[
-    THE ASSETS THIS RELEASE DRAWS WITH, for the release manifest.
-
-    Paths are relative to resource/. The generator (lib/akacross/test/
-    manifest.lua --assets-root) hashes each one into the manifest, so a
-    REPUBLISHED atlas reaches installs that already have the old one - they
-    used to be fetched only when missing, which is how a new DDS layout and an
-    old DDS end up in the same install.
-
-    `lazy`: the skin atlas is ~19 MB and is only needed when the Skins window
-    is first opened, so startup plans it and waitAndLoadTexture fetches it.
-    `fallback`: the PNG variant, tried once if the DDS download fails.
+    The assets this release draws with, for the release manifest. Paths are
+    relative to resource/; the generator (lib/akacross/test/manifest.lua
+    --assets-root) hashes each, so a republished atlas reaches installs.
+    `lazy`: the ~19 MB skin atlas is fetched when the Skins window first
+    opens (waitAndLoadTexture). `fallback`: the PNG, tried once if the DDS
+    download fails.
 ]]
 local ASSETS = {
     {
-        -- literal paths and URLs: the generator reads this table out of the
-        -- FILE, so a concatenation here would be invisible to it
+        -- Literal paths and URLs: the generator reads this table from the file.
         path = 'autobind/sa_skins.dds',
         url = 'https://gitlab.com/akacross/assets/-/raw/main/sa_skins.dds',
         lazy = true,
@@ -222,9 +195,8 @@ local ASSETS = {
             url = 'https://gitlab.com/akacross/assets/-/raw/main/sa_skins.png',
         },
     },
-    -- The two fonts the old dependency scan fetched when missing (fAwesome5's
-    -- icons and the UI face). Assets now: core.downloadImageFiles syncs every
-    -- non-lazy asset at startup against the release manifest's hash.
+    -- fAwesome5's icons and the UI face, synced at startup with every non-lazy
+    -- asset (core.downloadImageFiles, by the manifest's hash).
     {
         path = 'fonts/fa-solid-900.ttf',
         url = 'https://gitlab.com/akacross/autobind/-/raw/main/resource/fonts/fa-solid-900.ttf',
@@ -259,19 +231,12 @@ function updateBranchUrls()
 end
 
 --[[
-    DEPENDENCIES: what the entry requires, in order, through the shared
-    bootstrap below - the same block every mod carries. `var` entries are
-    published as globals after it: autobind's body and lib/autobind read them
-    that way (imgui, sampev, fa, ...).
-
-    WHERE THE VERSION MINIMUMS WENT (b57): the release manifest,
-    lib/autobind/manifest.lua, generated per release with every file of the
-    require closure at the version it was built against.
-
-    Moonloader 26 already provides these functions in moonloader.asi.
-    Moonloader 27 and newer depend on an external memory.lua. If it is
-    missing, the script will not download it automatically. The player must
-    downgrade to Moonloader 26 or install the required memory.lua manually.
+    DEPENDENCIES, required in order by the shared bootstrap below; `var`
+    entries are published as globals after it (autobind's body and
+    lib/autobind read them that way: imgui, sampev, fa, ...). Version minimums
+    are the release manifest's (lib/autobind/manifest.lua). MoonLoader 26
+    provides the memory functions; 27+ needs an external memory.lua, which is
+    never downloaded (downgrade to 26 or install it by hand).
 ]]
 local DEPENDENCIES = {
     {name = 'moonloader',              var = 'moonloader'},
@@ -309,7 +274,7 @@ local DEPENDENCIES = {
     {name = 'akacross.overlay_client',},
     {name = 'akacross.dialog',         var = 'dialogM'},
     {name = 'akacross.claims',         var = 'claimsM'},
-    {name = 'akacross.chat_gate_client', var = 'chatGateM', required = false}, -- hide/rewrite for the client only     -- badge.render (and game.radio) against hud, badge, radio
+    {name = 'akacross.chat_gate_client', var = 'chatGateM', required = false}, -- hide/rewrite for the client only
     {name = 'akacross.gangzones',     },
     {name = 'akacross.ui',            },
     {name = 'akacross.textures',       var = 'textureLoaderM'},
@@ -317,151 +282,110 @@ local DEPENDENCIES = {
     {name = 'akacross.player',        },
 }
 
--- Self-heal list: every file autobind has always served from its own repo when
--- missing - its lib/akacross and lib/autobind closure, plus the third-party
--- libraries the release ships (lanes, socket, ssl, samp.events, ...), which
--- autobind has always carried. The release manifest (lib/autobind/manifest.lua)
--- supersedes it whenever one is installed.
-local OWN_FILES = {
-    'ltn12.lua', 'mime.lua', 'mime/core.dll', 'ssl.dll', 'ssl.lua', 'ssl/https.lua', 'socket.lua',
-    'socket/core.dll', 'socket/ftp.lua', 'socket/headers.lua', 'socket/http.lua', 'socket/smtp.lua',
-    'socket/tp.lua', 'socket/url.lua', 'lfs.dll', 'lanes.lua', 'lanes/core.dll', 'vector3d.lua',
-    'inicfg.lua', 'sampfuncs.lua', 'moonloader.lua', 'vkeys.lua', 'game/globals.lua',
-    'game/keys.lua', 'game/models.lua', 'game/weapons.lua', 'akacross/pad.lua', 'windows/init.lua',
-    'windows/message.lua', 'akacross/mimgui/init.lua', 'akacross/mimgui/loader.lua',
-    'akacross/mimgui/guard.lua', 'akacross/mimgui/settings.lua', 'akacross/mimgui/v1_72/init.lua',
-    'akacross/mimgui/v1_72/imgui.lua', 'akacross/mimgui/v1_72/cdefs.lua',
-    'akacross/mimgui/v1_72/dx9.lua', 'akacross/mimgui/v1_72/win32.lua',
-    'akacross/mimgui/v1_72/cimguidx9_v1_72.dll', 'akacross/mimgui/v1_92_8/init.lua',
-    'akacross/mimgui/v1_92_8/imgui.lua', 'akacross/mimgui/v1_92_8/cdefs.lua',
-    'akacross/mimgui/v1_92_8/dx9.lua', 'akacross/mimgui/v1_92_8/win32.lua',
-    'akacross/mimgui/v1_92_8/cimguidx9_v1_92_8.dll', 'encoding.lua', 'iconv.dll', 'fAwesome5.lua',
-    'akacross/notifications.lua', 'samp/events.lua', 'samp/raknet.lua', 'samp/synchronization.lua',
-    'samp/events/bitstream_io.lua', 'samp/events/core.lua', 'samp/events/extra_types.lua',
-    'samp/events/handlers.lua', 'samp/events/utils.lua', 'akacross/carbJsonConfig.lua',
-    'akacross/downloads.lua', 'akacross/colors.lua', 'akacross/imgui_funcs.lua',
-    'akacross/functions.lua', 'akacross/cursor.lua', 'akacross/scale.lua', 'akacross/window.lua', 'akacross/omp_browser.lua',
-    'akacross/style.lua', 'akacross/config.lua', 'akacross/deps.lua', 'akacross/hash.lua',
-    'akacross/profiles.lua', 'akacross/login.lua', 'akacross/rp.lua', 'akacross/render.lua',
-    'akacross/log.lua', 'akacross/overlay_client.lua', 'akacross/overlay_host.lua',
-    'akacross/overlay_queue.lua', 'akacross/overlay_painter.lua', 'akacross/overlay_windows.lua',
-    'akacross/draw.lua', 'akacross/draw_imgui.lua', 'akacross/fonts.lua',
-    'akacross/chat_gate_client.lua', 'akacross/chat_gate.lua', 'akacross/chat_gate_core.lua',
-    'akacross/chat_hook.lua', 'akacross/textdraw.lua', 'akacross/dialog.lua',
-    'akacross/gangzones.lua', 'akacross/claims.lua', 'akacross/hotkeys.lua',
-    'akacross/keybinds.lua', 'akacross/interface.lua', 'akacross/ui.lua', 'akacross/textures.lua',
-    'akacross/font_atlas.lua', 'akacross/player.lua', 'autobind/core.lua', 'autobind/utils.lua',
-    'autobind/errors.lua', 'autobind/keybinds.lua', 'autobind/commands.lua', 'autobind/capture.lua',
-    'autobind/chat.lua', 'autobind/skins.lua', 'autobind/names.lua', 'autobind/vest.lua',
-    'autobind/lockers.lua', 'autobind/features.lua', 'autobind/hud.lua', 'autobind/ui/scale.lua',
-    'autobind/ui/style.lua', 'autobind/ui/widgets.lua', 'autobind/ui/menus.lua',
-    'akacross/element_editor.lua', 'akacross/overlay_toasts.lua', 'autobind/ui/element_editor.lua',
-    'akacross/app.lua',
-    'akacross/update_ui.lua', 'akacross/updater.lua',
-    'akacross/commands.lua',
-    'akacross/perf.lua', 'akacross/perf_host.lua',   -- /perf, every mod at once
-    'akacross/badges.lua',
-}
-
 -- ---------------------------------------------------------------------------
 -- Bootstrap (BOOT-2/3): the same bytes in every mod - only the identity locals
--- (MOD_ID, REPO_URL, RELEASE_REF), DEPENDENCIES and OWN_FILES above it differ.
+-- (MOD_ID, REPO_URL, RELEASE_REF) and DEPENDENCIES above it differ. All it can
+-- leave to the shared runtime is deps.boot (sync this release's manifest,
+-- repair, load); what stays here fetches lib/akacross/deps.lua itself when it
+-- is missing or too old to boot. Natives only: it repairs what it would import.
 -- lib/akacross/test/entry_check.lua fails any entry whose copy has drifted.
 -- ---------------------------------------------------------------------------
-
--- Pinned to THIS release's tag, never a branch. A repair restores the bytes the
--- installed version shipped; fetching a missing file from main would install
--- newer code nobody asked for, which is an update - and updates are offered,
--- never pushed.
-local LIB_URL = REPO_URL .. '/-/raw/' .. RELEASE_REF .. '/lib/'
-
--- Stage zero: fetch deps.lua itself when it is the file that is missing or too
--- old to run deps.prepare. Natives only - it repairs the thing it would import.
 local function bootstrapDeps()
-    if type(lua_thread) ~= 'table' or type(downloadUrlToFile) ~= 'function' then
-        return false
-    end
-    local path = getWorkingDirectory() .. '\\lib\\akacross\\deps.lua'
-    local probe = io.open(path, 'rb')
-    local text = probe and probe:read('*a') or ''
-    if probe then probe:close() end
-    if text:find('function deps.prepare', 1, true) then return false end
-    if #text > 0 then
-        -- an old copy is replaced at most once per version: a tag still
-        -- serving it must not be refetched every launch
-        local markerDir = getWorkingDirectory() .. '\\config\\' .. MOD_ID
-        local mf = io.open(markerDir .. '\\.depsboot', 'rb')
-        local seen = mf and mf:read('*a')
-        if mf then mf:close() end
-        if seen == scriptVersion then return false end
-        createDirectory(markerDir)
-        mf = io.open(markerDir .. '\\.depsboot', 'wb')
-        if mf then mf:write(scriptVersion); mf:close() end
-    end
+    if type(lua_thread) ~= 'table' or type(downloadUrlToFile) ~= 'function' then return false end
+    local wd = getWorkingDirectory()
+    local path = wd .. '\\lib\\akacross\\deps.lua'
+    local f = io.open(path, 'rb')
+    local text = f and f:read('*a') or ''
+    if f then f:close() end
+    if text:find('function deps.boot', 1, true) then return false end
 
-    print('[' .. shortName:upper() .. '] lib/akacross/deps.lua is ' .. (#text > 0 and 'too old' or 'missing') .. ' - fetching it, then repairing the rest')
-    createDirectory(getWorkingDirectory() .. '\\lib')
-    createDirectory(getWorkingDirectory() .. '\\lib\\akacross')
-    local staging = path .. '.new'
-    os.remove(staging)
-    downloadUrlToFile(LIB_URL .. 'akacross/deps.lua', staging, function(_, status)
-        if status == 6 then
+    -- this release's manifest, for THIS version only: it names deps.lua's URL
+    -- (the shared runtime's tag the release was built with)
+    local function manifestAt(file)
+        local h = io.open(file, 'rb')
+        local chunk = h and loadstring(h:read('*a') or '')
+        if h then h:close() end
+        if not chunk then return nil end
+        local ok, m = pcall(setfenv(chunk, {}))
+        return ok and type(m) == 'table' and m.version == scriptVersion and type(m.files) == 'table' and m or nil
+    end
+    -- download, prove it, install, reload
+    local function fetch(url, target, proven)
+        local staging = target .. '.new'
+        createDirectory(target:match('^(.*)\\'))
+        os.remove(staging)
+        downloadUrlToFile(url, staging, function(_, status)
+            if status ~= 6 then return end
             lua_thread.create(function()
                 wait(750)   -- status 6 fires before the handle closes
-                if not loadfile(staging) then os.remove(staging) return end
-                os.remove(path)
-                if not os.rename(staging, path) then
+                if not proven(staging) then os.remove(staging) return end
+                os.remove(target)
+                if not os.rename(staging, target) then
                     -- Wine/Windows: rename fails while any handle is open
                     local src = io.open(staging, 'rb')
-                    local dst = src and io.open(path, 'wb')
+                    local dst = src and io.open(target, 'wb')
                     if dst then dst:write(src:read('*a')); dst:close() end
                     if src then src:close() end
                     os.remove(staging)
                 end
                 thisScriptRef:reload()
             end)
-        end
-    end)
+        end)
+    end
+
+    local say = '[' .. shortName:upper() .. '] lib/akacross/deps.lua is ' .. (#text > 0 and 'too old' or 'missing')
+    local manifestPath = wd .. '\\lib\\' .. MOD_ID .. '\\manifest.lua'
+    local m = manifestAt(manifestPath)
+    if not m then
+        print(say .. " - fetching this release's manifest to find it")
+        fetch(REPO_URL .. '/-/raw/' .. RELEASE_REF .. '/lib/' .. MOD_ID .. '/manifest.lua', manifestPath, manifestAt)
+        return true
+    end
+    local spec = m.files['akacross/deps.lua']
+    local url = type(spec) == 'table' and type(spec.url) == 'string' and spec.url:find('^https://') and spec.url
+    if not url then return false end
+    if #text > 0 then
+        -- an old copy is replaced at most once per version: a tag still
+        -- serving it must not be refetched every launch
+        local marker = wd .. '\\config\\' .. MOD_ID .. '\\.depsboot'
+        local mf = io.open(marker, 'rb')
+        local seen = mf and mf:read('*a')
+        if mf then mf:close() end
+        if seen == scriptVersion then return false end
+        createDirectory(wd .. '\\config\\' .. MOD_ID)
+        mf = io.open(marker, 'wb')
+        if mf then mf:write(scriptVersion); mf:close() end
+    end
+    print(say .. ' - fetching it, then repairing the rest')
+    fetch(url, path, function(file) return loadfile(file) ~= nil end)
     return true
 end
-
 if bootstrapDeps() then
     function main() wait(-1) end
     return
 end
 
--- Everything after stage zero is deps.prepare: sync against this release's
--- manifest (fetched once when absent), self-heal missing files, then load
--- DEPENDENCIES in order. `repairing` means a download is under way and the
--- script reloads when it lands, so this instance parks.
+-- deps.boot: sync against this release's manifest (fetched once when absent),
+-- repair what is missing, then load DEPENDENCIES in order. `repairing` means a
+-- download is under way and the script reloads when it lands, so this
+-- instance parks; a failed load has printed what is missing and installed a
+-- main() that repeats it in chat - a module cannot end the chunk that called it.
 local okDeps, deps = pcall(require, 'akacross.deps')
-if not (okDeps and type(deps) == 'table' and deps.prepare) then
+if not (okDeps and type(deps) == 'table' and deps.boot) then
     print('[' .. shortName:upper() .. '] cannot start - lib/akacross/deps.lua is unavailable')
     return
 end
-local modules, depReport, repairing = deps.prepare{
-    label        = shortName:upper(),
-    mod          = MOD_ID,
-    version      = scriptVersion,
-    manifestUrls = {   -- this version's manifest only; deps rejects any other version
-        LIB_URL .. MOD_ID .. '/manifest.lua',
-    },
-    files        = OWN_FILES,
-    baseUrl      = LIB_URL,
-    markerDir    = getWorkingDirectory() .. '\\config\\' .. MOD_ID,
-    reinstallUrl = REPO_URL .. '/-/releases',
-    reload       = function() thisScriptRef:reload() end,
-    dependencies = DEPENDENCIES,
+local modules, depReport, repairing = deps.boot{
+    mod = MOD_ID, repo = REPO_URL, ref = RELEASE_REF, version = scriptVersion,
+    label = shortName:upper(), script = thisScriptRef, dependencies = DEPENDENCIES,
 }
 if repairing then
     function main() wait(-1) end
     return
 end
--- deps.load has already printed what is missing and installed a main() that
--- repeats it in chat; a module cannot abort the chunk that required it.
 if not depReport.ok then return end
 
--- autobind's body reads its modules as globals (the old loop's _G[dep.var]).
+-- autobind's body reads its modules as globals.
 for var, mod in pairs(modules) do _G[var] = mod end
 
 -- Startup barrier: `ready` flips at the very end of the init below; `runMain`
@@ -490,9 +414,6 @@ local function startupStage(msg, level)
     end
 end
 
--- A path existing is not enough: a zero-byte or unreadable file (crashed
--- download, disk hiccup) must count as MISSING so it goes back through the
--- validated download path instead of poisoning a require() later.
 -- main() only dispatches: init already ran (or failed, and the failure path at
 -- the bottom unloads the script). The SA-MP gate lives in startup.runMain.
 function main()
@@ -506,15 +427,9 @@ local okScript, resultScript = pcall(function()
 startupStage("dependencies present - initializing")
 
 
---[[
-    THE LOGGER (akacross.log): the script's shared one, which is also what
-    the modules' require('akacross.log').scope(...) calls reach.
-
-    Nothing it is given is shown until the config loads and syncLogSettings
-    applies the player's levels (see core.onConfigsLoaded below); until then it
-    holds what it is given, startup stages included. Required like any other
-    library: the bootstrap above has already fetched it if it was missing.
-]]
+-- The logger (akacross.log), the script's shared one. It holds everything,
+-- startup stages included, until the config loads and syncLogSettings applies
+-- the player's levels (core.onConfigsLoaded).
 local saveLogSettings -- assigned once core and Settings exist
 local logM = modules.logM
 local cmdM = modules.cmdM
@@ -524,8 +439,7 @@ local updaterM = modules.updaterM
 local updateUiM = modules.updateUiM
 local pad = modules.pad -- game keys pressed for the player (bike binds)
 local log = logM.setup{name = scriptName,   -- on each line of logs\akacross.log, which every mod shares
-    -- the levels live in settings.json (syncLogSettings below), not log.txt,
-    -- and nothing is shown until they are loaded
+    -- The levels live in settings.json (syncLogSettings), not log.txt.
     state = false, buffer = true,
     chat = function(text)
         if chatMessageTemp then chatMessageTemp(text, clr_WHITE, clr_GREY) end
@@ -553,13 +467,9 @@ local logs = {
     rp = logger.scope('rp'),
 }
 
--- (SAMP-API compat - RakLua/SF.lua, or SAMPFUNCS - was loaded at the very
--- top of the script; the download phase stays SAMP-call-free regardless.)
 
--- Modules split out of this file live in lib/autobind/ and load into this
--- same Lua state (most functions stay global transitionally). utils must load
--- before the dependency loop below: it provides compareVersions and
--- removeScriptPath, which the loop's version checks and error paths use.
+-- Modules split out of this file live in lib/autobind/ and load into this Lua
+-- state.
 local core = require('autobind.core')
 core.setup({
     Paths = Paths, Files = Files, Urls = Urls,
@@ -569,15 +479,11 @@ core.setup({
     getBranchUrl = function(branch) return getBranchUrl(scriptUrl, branch) end,
 })
 
---[[
-    THE RELEASE (akacross.updater 0.3.0): the update flow every mod shares, and
-    what autobind's own used to be - main and beta channels picked by the check,
-    the ahead state with its opt-in downgrade, Reinstall, the per-file plan,
-    the integrity check and the published changelog. Its state is
-    config/autobind/update.json; the channel also moves branch.txt and the
-    URLs below (setBranch). Settings' fetchBeta / updateInProgress /
-    lastVersion are read once, the first time update.json is written.
-]]
+-- The release (akacross.updater): main and beta channels, the ahead state with
+-- its opt-in downgrade, Reinstall, the per-file plan, integrity and the
+-- changelog. State: config/autobind/update.json; a channel switch also moves
+-- branch.txt and the URLs (setBranch). Settings' fetchBeta / updateInProgress /
+-- lastVersion are read once, when update.json is first written.
 local release = updaterM.release{
     label = 'Autobind', mod = MOD_ID, repo = REPO_URL, version = scriptVersion,
     scriptPath = scriptPath, command = '/' .. shortName, channels = {'main', 'beta'},
@@ -598,70 +504,40 @@ local release = updaterM.release{
 core.useRelease(release)
 local utils = require('autobind.utils')
 utils.init(core)
-local errors = require('autobind.errors') -- provides safeCall/captureError globals; logs to logs/autobind/errors-*.log and optionally reports to a Sentry-compatible API (config/autobind/errors.json)
+local errors = require('autobind.errors') -- safeCall/captureError globals; logs/autobind/errors-*.log, optional Sentry-compatible reports (config/autobind/errors.json)
 errors.init(core)
--- Wanted list + charges moved to the `wanted` mod (config/wanted/, SPLIT_RP.md B3).
-local keybindsM = require('autobind.keybinds') -- de-globalized: use keybindsM.* (bind set, locker keys, renderKeybinds)
-local commandsM = require('autobind.commands') -- de-globalized: use commandsM.* (registrars, clientCommands table)
+local keybindsM = require('autobind.keybinds') -- the bind set, locker keys, renderKeybinds
+local commandsM = require('autobind.commands') -- registrars, the clientCommands table
 commandsM.init(core)
-local captureM = require('autobind.capture') -- de-globalized: use captureM.* (capture loops, gangzone pool cache, updateFaction)
+local captureM = require('autobind.capture') -- capture loops, gangzone pool cache, updateFaction
 local skinsM = require('autobind.skins') -- per-username skin profiles (pure; init runs after loadAllConfigs)
 local namesM = require('autobind.names') -- per-username name profiles, same machinery (akacross.profiles)
-local vestM = require('autobind.vest') -- de-globalized: use vestM.* (resetAccepterAndBodyguard + vest send/accept)
+local vestM = require('autobind.vest') -- vest send/accept, resetAccepterAndBodyguard
 local lockersM = require('autobind.lockers') -- NOT `lockers`: that's the entry's runtime state table (shadowing hazard)
 lockersM.init(core)
-local hudM = require('autobind.hud') -- de-globalized: use hudM.* (createFonts/createFont/drawElements/dragElements)
-local scaleM = require('autobind.ui.scale') -- centralized resolution-aware UI scaling (leaf: only requires mimgui). See docs/RESPONSIVE_UI_PLAN.md
+local hudM = require('autobind.hud') -- createFonts/createFont/drawElements/dragElements
+local scaleM = require('autobind.ui.scale') -- resolution-aware UI scaling (docs/RESPONSIVE_UI_PLAN.md)
 
---[[
-    Cross-script ownership (akacross.claims): autobind claims exactly ONE
-    thing, and only since b54.
-
-    It claims nothing for the extractions - gearbox/speedo went to `driving`,
-    the map/router to `fastmap`, the wanted list to `wanted` and vehicle
-    storage to `vstorage`, and every one of those was DELETED here rather than
-    left to arbitrate. A deleted feature has nothing to contend for, and those
-    mods declare `supersedes = {'autobind'}` and win by default against a
-    script that never claims.
-
-    THE EXCEPTION IS THE FACTION BADGE, which was never extracted. `badge.lua`
-    and `hud` both draw the same badge off the same player colour, this element
-    still draws its own, and before b54 all three drew at once. So the HUD
-    module claims `badge.render` at a negative priority - it loses to both, and
-    the element goes quiet instead of stacking a third badge on screen. The
-    setup lives next to the element that reads it; see lib/autobind/hud.lua.
-]]
---[[
-    GUARDED, because this line runs BEFORE the version-pin check below.
-
-    The pin bumped to 0.3.1 for exactly this function, and the pin machinery
-    redownloads and reloads a stale module - but it does so ~100 lines further
-    down. An install carrying hud 0.3.0 would reach this call first and die on
-    `attempt to call field 'setupClaims' (a nil value)`, never getting far
-    enough to be repaired. The pin fixes the next launch; this stops the one
-    that discovers the problem from being the one that breaks.
-]]
--- The claim set (akacross.claims) at priority -10: autobind loses badge.render
--- to badge.lua (0) and hud (10). core asks it for the commands an extracted
--- mod supersedes; the HUD module claims the badge while the element is on.
+-- Cross-script ownership: autobind claims only the faction badge, at priority
+-- -10, losing `badge.render` to badge.lua (0) and hud (10); the HUD module
+-- claims it while the element is on (lib/autobind/hud.lua). The extracted
+-- features were deleted here and their mods supersede autobind. core asks the
+-- set for the commands an extracted mod supersedes.
 local claimSet = claimsM.join{script = scriptName, priority = -10, log = log}
 core.useClaims(claimSet)
 hudM.useClaims(claimSet)
 local widgetsM = require('autobind.ui.widgets') -- before ui.style: pivotTypes there uses getImGuiFontIcon at load
 local styleM = require('autobind.ui.style')
--- de-globalized (widgets + style): the exports are bound by name here so
--- the many call sites below read unchanged as entry locals
+-- The widget and style exports bound by name, as entry locals.
 local getImGuiFontIcon, createFontMenuElement = widgetsM.getImGuiFontIcon, widgetsM.createFontMenuElement
 local imguiRGBA, pivotTypes = styleM.imguiRGBA, styleM.pivotTypes
 local apply_custom_style, editColor, undoColor = styleM.apply_custom_style, styleM.editColor, styleM.undoColor
--- setupWindowDraggingAndSize is no longer bound here: akacross.window places
--- every window now (styleM still exports it for anything else that wants it).
 local customTitleBar, updateButtonColor = styleM.customTitleBar, styleM.updateButtonColor
-local menusM = require('autobind.ui.menus') -- de-globalized: use menusM.* (settings-tab and top-menu renderers)
+local menusM = require('autobind.ui.menus') -- the settings tabs and top-menu renderers
 local editorM = require('autobind.ui.element_editor') -- the on-screen editor for the text elements
 menusM.init(core)
-local featuresM = require('autobind.features') -- de-globalized: use featuresM.*; owns sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText + the dialogIds registry
-local chatM = require('autobind.chat') -- owns sampev.onServerMessage (single slot; do not redefine here); de-globalized, use chatM.*
+local featuresM = require('autobind.features') -- owns sampev.onSendCommand/onTogglePlayerSpectating/onCreate3DText and the dialogIds registry
+local chatM = require('autobind.chat') -- owns sampev.onServerMessage (one slot per state: never redefine it here)
 chatM.init(core)
 startupStage("autobind modules required")
 
@@ -716,22 +592,15 @@ mousePos.x, mousePos.y = getCursorPos()
 
 -- Config Tables
 --
--- SPLIT_RP.md A2: Settings was a 26-key grab-bag read from 144 sites, mixing
--- script infrastructure with per-feature toggles, and every mod split out of
--- autobind would have inherited a copy of it. The feature toggles now live with
--- their feature (Radio, Automation, AutoVest's frisk rules, Faction's backup),
--- and what is left here is genuinely script-wide.
---
--- The moved keys stay below marked DEPRECATED for one release: cjc merges a
--- config file into its table key by key, so deleting them outright would drop
--- the user's saved values on the floor. core.migrateConfigs copies each one to
--- its new home once (gated on configVersion), after which these are dead
--- weight and can be deleted.
+-- Settings is what is script-wide; feature toggles live with their feature
+-- (Radio, Automation, AutoVest's frisk rules, Faction's backup). Keys marked
+-- DEPRECATED stay for their one-time move (core.migrateConfigs, gated on
+-- configVersion): cjc merges key by key, so dropping them would lose the
+-- saved values.
 Settings = {
     configVersion = new.int(0),   -- schema version; see core.migrateConfigs
-    -- akacross.log: what shows in chat (0 off .. 5 trace), set in the
-    -- Logging section of the settings or with /ab log. moonloader.log always
-    -- gets errors and warnings whatever this is.
+    -- akacross.log: what shows in chat (0 off .. 5 trace), from the Logging
+    -- section or /ab log. moonloader.log always gets errors and warnings.
     logLevel = new.int(0),
     logAreas = new.char[256](""), -- areas turned on, "capture=debug,vest=debug"
     -- DEPRECATED, migrated to logLevel (schema v2)
@@ -763,18 +632,9 @@ Settings = {
     mustTargetToFrisk = new.bool(false),
     mustAimToFrisk = new.bool(true),
     friskOnlyInjured = new.bool(true),
-    uiScale = new.float(1.0), -- user UI-scale multiplier (Phase 3 slider); 1.0 = auto resolution scaling only
-    --[[
-        Whether a menu left open when you quit comes back open next launch.
-
-        windows.json records the open state either way; this only decides
-        whether it is APPLIED at startup. Recording regardless is what lets the
-        toggle be flipped back on and still restore something sensible, and it
-        keeps the file's meaning stable rather than making it conditional.
-
-        Defaults true, which is what the script has always done - the setting
-        exists to turn that OFF, so an existing install sees no change.
-    ]]
+    uiScale = new.float(1.0), -- the user's UI-scale multiplier; 1.0 = resolution scaling only
+    -- Whether a menu left open at quit reopens next launch. windows.json records
+    -- the open state either way; this decides whether it is applied.
     restoreOpenWindows = new.bool(true)
 }
 
@@ -933,38 +793,19 @@ Windows = {
         Names = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
         ATM = imgui.ImVec2(screenRes.x / 2, screenRes.y / 2),
     },
-    -- Persisted open/closed state per window. Each menu[name].window bool is a
-    -- SHARED reference to the matching entry here (wired right after the menu
-    -- table), so Windows is the master: this saves to windows.json on exit and
-    -- restores on load - a window left open reappears open. Defaults mirror the
-    -- menu table's originals.
+    -- Open/closed state per window: each menu[name].window is the SAME cdata as
+    -- its entry here (wired after the menu table), saved to windows.json on exit
+    -- and restored on load.
     states = {
         Settings = new.bool(false),
         Names = new.bool(false),
         Skins = new.bool(false),
         ATM = new.bool(false),
     },
-    --[[
-        THE DEFAULTS ONLY. Every one of these is a live colour picker on the
-        Display page and is saved to windows.json, so a user who has chosen a
-        colour keeps it - this is what a fresh install and a Reset land on.
-
-        Cyan #3ACFDE rather than the old #800080 purple, so autobind opens
-        looking like the rest of this author's mods; `main` is the one fed to
-        akacross.style.apply, which pushes it through the section headings, the
-        card, the checkmarks, the slider grabs and the tab highlights. The three
-        alphas below are the ones the purple carried (0.6 / 0.5 / 0.4 for
-        resting, hovered and active), kept so only the hue moved.
-
-        The title bar is the dark panel colour instead of the accent: the bar is
-        chrome, and the accent is reserved for what is live inside it. Same
-        split every other mod here makes, and the same #1A2029 they pass.
-
-        Built from literals rather than from imguiRGBA, which is a chat/RP
-        palette (TEAM_GROVE_COLOR, NEWBIE, ...) and not the place for a UI
-        theme accent. `rgb` keeps the four call sites honest about which byte is
-        which.
-    ]]
+    -- The defaults; each is a live colour picker on the Display page, saved to
+    -- windows.json. `main` is the accent fed to akacross.style.apply (cyan
+    -- #3ACFDE); the alphas are resting, hovered and active. The title bar is the
+    -- dark panel colour #1A2029 (chrome), the accent kept for what is live.
     colors = (function()
         local function rgb(hex, a)
             return imgui.ImVec4(
@@ -1016,12 +857,6 @@ TimeAndWeather = {
     enableSun = new.bool(true)
 }
 
--- Wanted list + charges config moved to the `wanted` mod (config/wanted/).
-
--- FastMap/Gps config moved to the `fastmap` mod (config/fastmap/).
-
--- Camera config moved to the `camera` mod (config/camera.json).
--- Gearbox/Speedo config moved to the `driving` mod (config/driving/).
 
 Keybinds = {
     Accept = {Toggle = new.bool(true), Keys = {VK_MENU, VK_V}, Types = {'KeyDown', 'KeyPressed'}},
@@ -1043,9 +878,6 @@ Keybinds = {
     ReloadWeapon = {Toggle = new.bool(true), Keys = {VK_R}, Types = {'KeyPressed'}},
     FirstAid = {Toggle = new.bool(true), Keys = {VK_F1}, Types = {'KeyPressed'}},
 }
--- FastMap / GpsWaypoint / GpsClear moved to the `fastmap` mod (its own
--- config/fastmap/keybinds.json). The old keys stay in config/autobind/keybinds.json
--- until the user resets: unread, and dropped from the file on the next save.
 
 -- Default Configs
 DefaultSettings = deepCopyCdata(Settings)
@@ -1059,16 +891,15 @@ DefaultLockers = deepCopyCdata(Lockers)
 DefaultTimeAndWeather = deepCopyCdata(TimeAndWeather)
 DefaultKeybinds = deepCopyCdata(Keybinds)
 
--- The bind set (akacross.hotkeys): made before the configs load, so it holds
--- the shipped chords; autobind.keybinds polls it and draws its editor. Menu's
--- action is that module's (the menu table is built further down).
+-- The bind set (akacross.hotkeys), made before the configs load, so it holds the
+-- shipped chords; autobind.keybinds polls it and draws its editor. Menu's
+-- action is that module's.
 local bindSet = hotkeysM.set{binds = Keybinds, rows = keybindsM.ROWS, menu = true, log = log}
 keybindsM.useSet(bindSet)
 
--- The player's log levels live in settings.json; these move them between the
--- config and the logger. core runs the sync after every load and reset, so
--- /loadall and a factory reset take effect without a reload. The first sync
--- is also what releases everything the logger has held since startup.
+-- The player's log levels live in settings.json: core syncs them after every
+-- load and reset (/loadall, a factory reset), and the first sync releases what
+-- the logger has held since startup.
 local function syncLogSettings()
     logger.load{level = Settings.logLevel[0], areas = str(Settings.logAreas)}
 end
@@ -1078,8 +909,7 @@ saveLogSettings = function(l)
     setBuffer(Settings.logAreas, state.areas)
     core.configs():save('settings')
 end
--- ...and the Interface tab's pending scale follows the loaded one, so it does
--- not offer to Apply the old value back after a load or a factory reset.
+-- ...and the Interface tab's pending scale follows the loaded one.
 core.onConfigsLoaded = function()
     syncLogSettings()
     -- a file in which every bind is empty gets the shipped chords back
@@ -1088,17 +918,12 @@ core.onConfigsLoaded = function()
 end
 
 --[[
-    config/autobind/ - the set every mod builds, here rather than in
-    autobind.core (0.4.6), which still runs the cross-file migrations
-    (Settings.configVersion) after each load. Each file declares a schema:
-    akacross.config records its layout in config/autobind/layouts.txt, puts a
-    value of the wrong type back to its default and clamps uiScale; autosave
-    writes a change two quiet seconds after it settles.
-
-    Clear hooks stop an on-disk list merging into a populated in-memory one.
-    They receive the file's raw text and clear ONLY what that file will
-    restore: clearing blind wipes entries the file does not contain, so a
-    default added in a later version would come back EMPTY.
+    config/autobind/ - the config set (core still runs the cross-file
+    migrations, Settings.configVersion, after each load). Each file declares
+    a schema (layouts in config/autobind/layouts.txt; wrong types back to
+    their defaults; uiScale clamped); autosave writes two quiet seconds after
+    a change settles. Clear hooks get the raw file text and clear only what
+    the file restores, so a default added later survives.
 ]]
 local cfg
 do
@@ -1117,8 +942,8 @@ do
         if mentions(raw, 'skins') then t.skins = {} end
         if mentions(raw, 'names') then t.names = {} end
     end})
-    -- per-username profiles, keyed by nickname: a stale in-memory user must
-    -- not survive a load that no longer contains it
+    -- Per-username profiles: a user the file no longer contains must not survive
+    -- the load.
     cfg:register('skinprofiles', SkinProfiles, {schema = {version = 1}, clear = function(t, raw)
         if mentions(raw, 'users') then t.users = {} end
     end})
@@ -1150,8 +975,8 @@ core.loadAllConfigs()
 -- the channel update.json names wins over a stale branch.txt
 if release:branch() ~= getBranchFile() then setBranch(release:branch()) end
 
--- Migrate installs that still have the former static GitLab endpoint saved in
--- autovest.json. Keep user-edited URLs intact; only replace the old default.
+-- An install still holding the former static GitLab endpoint gets the new one;
+-- user-edited URLs are kept.
 if _str(AutoVest.skinsUrl) == branchPrefix .. "skins.json" then
     setBuffer(AutoVest.skinsUrl, autoVestSkinsUrl)
 end
@@ -1175,13 +1000,9 @@ namesM.init({
     end
 })
 
--- UI scaling (Phase 3): own all scaling ourselves. Disable mimgui's built-in
--- DPI font/style scaling so it can't double-apply on top of scaleM (guarded for
--- mimgui builds without the setter). Then seed scaleM with the persisted
--- UI-scale multiplier BEFORE the scaled constants + font atlas bake below, so
--- the whole UI is built at the user's scale. No rebuild callbacks are
--- registered yet, so this just sets the factor. OS DPI is folded in later, at
--- OnInitialize, once the renderer exists.
+-- Scaling is ours alone: mimgui's DPI scaling is off (guarded for builds without
+-- the setter), and scaleM gets the saved multiplier before the scaled constants
+-- and the font atlas are built. The OS DPI is folded in at OnInitialize.
 pcall(function() imgui.SetDpiScalingMode(0) end)
 scaleM.recompute(Settings.uiScale[0])
 
@@ -1574,8 +1395,8 @@ updateStatusIcons = {
     checking = function(showIcon)
         return (showIcon and getImGuiFontIcon("SYNC") .. ' ' or '') .. 'Checking'
     end,
-    -- installed build is NEWER than the channel's release: a development copy,
-    -- or a beta build with Beta switched off. Not an update state at all.
+    -- The installed build is NEWER than the channel's release (a development copy,
+    -- or a beta build with Beta off): not an update state.
     ahead = function(showIcon)
         return (showIcon and getImGuiFontIcon("ARROW_UP") .. ' ' or '') .. 'Ahead of release'
     end
@@ -1630,13 +1451,10 @@ menu = {
 		window = new.bool(false),
         conditions = menuDefaultConditions,
         pos = Windows.positions.Settings,
-        -- The body is MEASURED now (menus.lua bodySize), so this is the whole
-        -- window rather than a number that had to agree with a stack of
-        -- hand-positioned children. The pages scroll inside whatever is left
-        -- after the card, the tab bar and the footer. 456 is measured in
-        -- moondev: Black Market's seven weapon rows (the tallest real
-        -- content; Lockers' side panels just take whatever height is left)
-        -- end ~20px above the footer. Keybinds is a grid that scrolls anyway.
+        -- The whole window: the body is measured (menus.lua bodySize) and the
+        -- pages scroll in what the card, tab bar and footer leave. 456 is
+        -- measured in moondev (Black Market's seven weapon rows end ~20px above
+        -- the footer).
         size = imgui.ImVec2(588, 456),
         pivot = imgui.ImVec2(0.5, 0.5),
 		pageId = 1,
@@ -1703,26 +1521,11 @@ menu = {
     },
 }
 
--- Make windows.json the master for each window's open state: point every
--- menu[name].window at the shared Windows.states[name] bool (loaded from
--- windows.json before this runs, written back on exit via saveAllConfigs). The
--- throwaway bool the menu table just created is dropped.
---[[
-    ...unless the user has turned that off (Settings > Display > "Reopen menus
-    on launch"). Then the window gets a fresh bool of its own, and the entry in
-    Windows.states is left exactly as windows.json had it.
-
-    NOT by clearing the shared bools, which is what this did first: the menu and
-    Windows.states are the SAME cdata, so zeroing them to keep the windows shut
-    also zeroed the record, and saveAllConfigs then wrote the cleared values back
-    on exit. Turning the toggle off once destroyed what had been open, and
-    turning it back on reopened nothing. Verified under moondev: with the first
-    version, off -> on -> relaunch left Settings closed.
-
-    Unsharing instead means the toggle only decides whether the saved state is
-    APPLIED. The file keeps what it had, so switching back on reopens what was
-    open when the user last quit with it on.
-]]
+-- windows.json is the master for each window's open state: every
+-- menu[name].window becomes the shared Windows.states[name] bool - unless
+-- "Reopen menus on launch" is off: then the window gets a fresh bool and
+-- Windows.states keeps what windows.json had (shared bools cleared at startup
+-- would be saved back cleared).
 local restoreOpen = Settings.restoreOpenWindows[0]
 
 for name, stateBool in pairs(Windows.states) do
@@ -1734,26 +1537,15 @@ end
 -- ---------------------------------------------------------------------------
 -- Window registry (akacross.window)
 -- ---------------------------------------------------------------------------
--- The `menu` table above stays the single source of truth: each entry IS the
--- registry spec, so every menu[name].field reader elsewhere (ui/menus reads it
--- 62 times) keeps working untouched. `open` is aliased onto the same
--- Windows.states bool the loop above just wired in.
---
--- This replaces five pieces the entry used to own: buildWindowSizes,
--- clampWindowPositions, setupWindowDraggingAndSize, the cursorM.register loop
--- and the ~95-line render loop with its hand-counted PopStyleVar literals.
--- The `style` and `draw` hooks are attached later, next to renderFunctions,
--- because they need menusM and perfStats - the registry reads both at
--- render time, so attaching them after registration is fine.
---[[
-    The UI half every mod shares (akacross.app), with autobind's own parts:
-    its title bar (customTitleBar) and its user-chosen theme
-    (apply_custom_style), six faces with the Font Awesome glyphs merged into
-    each - `medium` is Fonts[0] - published as the `fontData` global the
-    modules read, and its cursor log, toast condition and element-editor
-    consumer. `spawned` is deliberately off: the menus open at the login and
-    class-selection screens too.
-]]
+-- Each `menu` entry IS the registry spec (ui/menus reads menu[name].field
+-- directly); `open` aliases the Windows.states bool. The `style` and `draw`
+-- hooks are attached later, next to renderFunctions (they need menusM and
+-- perfStats).
+-- The shared UI half (akacross.app) with autobind's own parts: its title bar
+-- (customTitleBar), its user-chosen theme (apply_custom_style), six faces with
+-- the Font Awesome glyphs merged (`medium` is Fonts[0]) published as the
+-- `fontData` global, its cursor log, toast condition and element-editor
+-- consumer. `spawned` is off: the menus open at the login screens too.
 local appM = modules.appM
 local app = appM.new{
     imgui = imgui, scale = scaleM, style = require('akacross.style'), window = windowM, cursor = cursorM,
@@ -1774,9 +1566,8 @@ local app = appM.new{
         {name = 'xsmall', size = function() return scaleM.font(8.0) end, icons = true},
     }},
     guards = {spawned = false},
-    -- Two kinds arrive here: "a guard blocked the cursor" notices, which fire
-    -- only when the reason changes and explain a pointer that did not appear
-    -- (info), and the manager's own update failing (error).
+    -- "A guard blocked the cursor" notices (info, on a change of reason) and the
+    -- manager's own update failing (error).
     cursorLog = function(msg)
         msg = tostring(msg):gsub('^%[cursor%] ', '')
         if msg:find('failed', 1, true) then logs.cursor.error(msg) else logs.cursor.info(msg) end
@@ -1794,9 +1585,8 @@ windowRegistry = app.windows
 fontData = app.fonts
 core.app = app   -- ui/menus' Apply button reaches app:requestScale through it
 
--- Screen-text elements (autobind.hud). Same injection shape as the window
--- registry above: the module falls back to these as globals when an older
--- entry never calls init, so the two files can update independently.
+-- Screen-text elements (autobind.hud), injected like the registry (the module
+-- falls back to globals for an entry that never calls init).
 hudM.init{
     elements = Elements,
     screenRes = screenRes,
@@ -1806,10 +1596,8 @@ hudM.init{
     editing = function() return editorM.editing() end
 }
 
--- The text elements are edited on screen, next to the text, rather than from
--- rows in the settings tabs. See autobind.ui.element_editor.
--- The boxes move and resize while the layout is edited (akacross.window: the
--- Layout buttons in any mod's Interface section, or /layout).
+-- The text elements are edited on screen (autobind.ui.element_editor); the boxes
+-- move and resize while the layout is edited.
 windowM.addEditable()
 editorM.init{
     hud = hudM,
@@ -1821,29 +1609,26 @@ editorM.init{
     font = function() return fontData.medium and fontData.medium.ptr end,
     log = function(msg) logs.hud.warn(msg) end,
 }
--- Asked before the registry's own closers (later registrations go first), so
--- Escape lets go of a selected element before it closes the settings window.
+-- Asked before the registry's closers (later ones go first): Escape lets go of a
+-- selected element before it closes the settings window.
 windowM.addEscape(editorM.escapeArmed, editorM.escape)
--- The editor draws into autobind's ImGui frame without being a registered
--- window; without this the compositor drops that frame whenever no menu is open.
+-- The editor draws into autobind's frame without being a registered window: keep
+-- that frame composited when no menu is open.
 if windowM.addContent then
     windowM.addContent(function() return editorM.standalone() and windowM.LAYER_WINDOW or nil end)
 end
 
--- Resolution-aware window sizing (see docs/RESPONSIVE_UI_PLAN.md): scale the
--- fixed-pixel default sizes and title-bar heights by the UI factor, then clamp
--- each to the screen so nothing can render off-screen or overflow. Sizes mutate IN PLACE, so anything holding a
--- reference to one stays live. Each sizer captures its window's ORIGINAL
--- size/titlebar once (_baseSize/_baseTitlebar) and always derives from those,
--- so repeated rebuilds never compound.
+-- Resolution-aware window sizes (docs/RESPONSIVE_UI_PLAN.md): the default sizes
+-- and title-bar heights scaled by the UI factor and clamped to the screen, in
+-- place. Each sizer derives from its window's original size (_baseSize /
+-- _baseTitlebar), so rebuilds never compound.
 local scaledSizeWindows = {
     Settings = true, Names = true,
     Skins = true, ATM = true
 }
 
--- Registration order is the baseline within the interactive layer. ImGui focus
--- now owns the live z-order: opening, clicking or dragging an older window
--- brings that window forward, and Escape follows that focus.
+-- Registration order is the baseline within the interactive layer; ImGui focus
+-- owns the live z-order (and Escape follows it).
 local windowOrder = {
     "Settings", "Names", "Skins", "ATM",
 }
@@ -1858,8 +1643,8 @@ for _, name in ipairs(windowOrder) do
             size.y = scaleM.i(data._baseSize.y)
             scaleM.clampToScreen(size)
         end
-        -- title-bar height feeds both the drag math and the title child region;
-        -- keep it proportional to the (now scaled) title font. Overlays use -1.
+        -- The title-bar height feeds the drag math and the title region; it
+        -- follows the scaled title font. Overlays use -1.
         if data.titlebarHeight and data.titlebarHeight[0] > 0 then
             data._baseTitlebar = data._baseTitlebar or data.titlebarHeight[0]
             data.titlebarHeight[0] = scaleM.i(data._baseTitlebar)
@@ -1868,34 +1653,27 @@ for _, name in ipairs(windowOrder) do
     windowRegistry:add(name, data)
 end
 
--- windowOrder is hand-written, so a window added to `menu` without being listed
--- there would simply never render. Fail loudly at load instead.
+-- A window missing from windowOrder would never render: fail loudly at load.
 for name in pairs(menu) do
     assert(windowRegistry:get(name), "window missing from windowOrder: " .. name)
 end
 
--- Sizes, then the on-screen clamp: buildSizes() clamps as its last step, so one
--- call is the old buildWindowSizes + clampWindowPositions pair. Positions are
--- absolute px persisted across sessions, so one saved at a larger resolution -
--- or a window that has since grown - would otherwise strand a window off-screen
--- with its titlebar unreachable. Re-runs on every UI-scale / resolution change.
+-- Sizes, then the on-screen clamp (buildSizes() clamps last): saved absolute
+-- positions can strand a window off-screen at a smaller resolution. Re-runs on
+-- every UI-scale or resolution change.
 
--- ui/menus.lua's "recenter the windows" button calls this global; keep it as
--- the entry's name for the registry's clamp.
+-- ui/menus.lua's "recenter the windows" button calls this global.
 function clampWindowPositions()
     windowRegistry:clamp()
 end
 
--- Apply a UI-scale / resolution change. MUST run on the render thread - it is
--- invoked only from the OnFrame before-frame hook (uiScaleDirty). rebuildFontAtlas
--- calls mimgui CreateFontsTexture (D3D device work); doing that off the render
--- thread - e.g. from a lua_thread - crashes the game. recompute() fires the CPU
--- rebuilds (window sizes/constants + position reclamp); rebuildFontAtlas re-bakes
--- fonts crisp at the new factor; apply_custom_style re-applies scaled style.
+-- Apply a UI-scale / resolution change - only on the render thread (the OnFrame
+-- before-frame hook, uiScaleDirty): rebuildFontAtlas does D3D device work and
+-- crashes the game from a lua_thread. recompute() rebuilds the sizes and
+-- reclamps; rebuildFontAtlas re-bakes; apply_custom_style re-applies the style.
 
--- #2 Live resolution-change DETECTION (lua_thread, between frames): only reads
--- the screen size and flags a change - the mimgui work happens on the render
--- thread via uiScaleDirty (never touch the renderer from here).
+-- Resolution-change detection (a lua_thread, between frames): it only flags the
+-- change; the render thread does the work (uiScaleDirty).
 lua_thread.create(function()
     while true do
         wait(1000)
@@ -1960,8 +1738,8 @@ initFunctions = {
     end
 }
 
--- The main tick keeps the radio patch reconciled with the claim, but only
--- once setupRadio has made the first write (after its station dance).
+-- The main tick reconciles the radio patch with the claim, once setupRadio made
+-- the first write.
 local radioSetUp = false
 local bikeBindTick
 function setupRadio()
@@ -1982,9 +1760,8 @@ function setupRadio()
     end)
 end
 
--- The real main loop. Assigned to the startup barrier instead of defining
--- global main(): the bootstrap main() is already running when deferred
--- (post-download) init happens, so it dispatches here once ready.
+-- The real main loop, assigned to the startup barrier (the bootstrap main() is
+-- already running and dispatches here once ready).
 startup.runMain = function()
     core.checkImageFiles()
 
@@ -1993,9 +1770,6 @@ startup.runMain = function()
     if not isSampfuncsLoaded() then log.error('SAMPFUNCS (with CLEO) is required - not starting') return end
 
     while not isSampAvailable() do wait(100) end
-
-    -- Found a bug fix on blasthk that fixes subroutine SetSpawnInfo a buffer overflow and it was possible to overwrite memory starting from an address 0x460773
-    mem.fill(0x460773, 0x90, 7, false)
 
     local unusedFiles = {
         "blackmarket.json",
@@ -2041,15 +1815,13 @@ startup.runMain = function()
             logs.capture.warn("gangzone pool not found - turf and point tracking is off")
         end
 
-        -- the server profile (and with it the chat handlers) is akacross.rp's:
-        -- rpM.tick() in the main tick attaches it, rpM.onProfile switches them
+        -- The server profile (and the chat handlers) is akacross.rp's.
 
         return
     end)
 
-    -- Each step is its own nested /perf row (thread:autobind/<step>), so the
-    -- loop's worst case can be pinned on the step that causes it. Off, a step
-    -- is one flag check and a call.
+    -- Each step is its own nested /perf row (thread:autobind/<step>). Off, a flag
+    -- check and a call.
     local perfOk, perfM = pcall(require, 'akacross.perf')
     local timed = (perfOk and type(perfM) == 'table' and perfM.timed)
         or function(_, fn, ...) return fn(...) end
@@ -2059,8 +1831,8 @@ startup.runMain = function()
     local function configPoll() cfg:poll(getGameTimer()) end
 
     local function mainTick()
-        -- Input has to be injected from the game thread, before GTA processes
-        -- vehicle controls; D3D present is one frame too late.
+        -- Input is injected from the game thread, before GTA processes vehicle
+        -- controls (D3D present is a frame late).
         timed('thread:autobind/bikeBind', bikeBindTick)
         rpM.tick()   -- server detection, once a second until a profile is known
         timed('thread:autobind/chatGate', chatM.pumpGate)
@@ -2072,9 +1844,9 @@ startup.runMain = function()
             logs.features.error("feature tick failed: %s", removeScriptPath(result))
         end
 
-        -- the badge and radio claims follow their settings at once (the radio
-        -- patch is rewritten when radio hands it back); the registry re-read
-        -- is the set's, every 2 s
+        -- The badge and radio claims follow their settings at once (radio's
+        -- patch is rewritten when radio hands it back); the set re-reads the
+        -- registry every 2 s.
         timed('thread:autobind/badgeClaim', hudM.syncBadgeClaim)
         if radioSetUp then timed('thread:autobind/radio', core.setNoRadio, Radio.noRadio[0]) end
         timed('thread:autobind/claims', claimsTick)
@@ -2094,16 +1866,13 @@ function onScriptLoad() claimSet:loaded() end
 
 function onScriptTerminate(scr, quitGame)
 	if scr == thisScriptRef then
-        -- Close the exit gate first: every step below can yield or fault, and
-        -- the renderer must not still be drawing while it does.
+        -- Close the exit gate first.
         terminating = true
         pcall(cmdM.release, quitGame)   -- our chat commands; none while the game quits
-        -- Drop our registry entry, so the badge goes back to whoever is left
-        -- rather than resolving against a dead claimant.
+        -- Drop our registry entry (the badge goes to whoever is left).
         safeCall("terminate:claims", function() claimSet:shutdown() end)
-        -- each step individually protected: one failing step must not skip
-        -- config saving, and errors.shutdown goes LAST so anything captured
-        -- during teardown still gets persisted
+        -- Each step protected (a failure must not skip config saving);
+        -- errors.shutdown last, so teardown errors are persisted.
         safeCall("terminate:textures", function()
             for k, tex in pairs(imguiTextures) do
                 if tex then
@@ -2130,16 +1899,9 @@ end
 -- ---------------------------------------------------------------------------
 -- Dialogs (akacross.dialog)
 -- ---------------------------------------------------------------------------
--- One owner per LOGICAL dialog across scripts (SPLIT_RP.md A4). Two scripts that
--- both know how to drive a dialog register the same logical name, claims
--- resolves a single owner, and the loser stays completely passive - it neither
--- sends a second dialog response nor hides the dialog from the owner. Two
--- responses on one dialog is not a race that settles itself: the server reads
--- the second as a fresh selection against the menu the first one opened.
---
--- `vehicleStorage` was the first real use of this and is gone with the feature
--- (it is `vstorage`'s alone now). The locker dialogs below are the remaining
--- contenders, and B4 is what will exercise it next.
+-- One owner per logical dialog across scripts (SPLIT_RP.md A4): two responses on
+-- one dialog would be read as a second selection. The locker dialogs below are
+-- the contenders.
 -- Server and roleplay facts (akacross.rp): one setup, fed from chat.lua's
 -- onServerMessage, attached by rpM.tick(); the chat handlers follow the profile.
 rpM.setup{script = scriptName, claims = claimsM, log = logs.rp.line}
@@ -2256,9 +2018,9 @@ function sampev.onPlayerQuit(playerId, reason)
     end
 end
 
--- Connection events feed the reconnect system in akacross.functions. The key
--- picks the delay profile there: banned/kicked back off far harder than a
--- plain connection loss, which is what made the old instant retry useless.
+-- Connection events feed the reconnect system (akacross.functions); the key picks
+-- the delay profile (banned and kicked back off far harder than a lost
+-- connection).
 local connectionEvents = {
     {
         key = 'closed',
@@ -2354,16 +2116,8 @@ function sampev.onPlayAudioStream(url, position, radius, usePosition)
     end
 end
 
---[[
-    The server announces object streaming with a textdraw, which is the only
-    signal a client gets for it.
-
-    Matched on the STRIPPED text (akacross.textdraw). The patterns used to
-    carry the server's colour tokens - `~r~Objects loading...` - so a cosmetic
-    change server-side would silently stop the loading flag from ever being
-    set, and everything gated on it would start firing during a load. The words
-    are the signal; the colour is not.
-]]
+-- The server announces object streaming with a textdraw (the only signal).
+-- Matched on the stripped text: the server's colour tokens are not the signal.
 function sampev.onShowTextDraw(id, data)
     if type(data) ~= 'table' or type(data.text) ~= 'string' then return end
     loginM.feedTextDraw(data.text)
@@ -2385,11 +2139,10 @@ local bikeBindData = {
     }
 }
 
--- Just like sprint, inject a complete edge every game tick. CPad::Update has
--- already copied NewState to OldState when the main thread runs; clearing the
--- old state here makes the vehicle control see a fresh press without a timer
--- or a released frame. This has to run from the game tick, not D3D present:
--- rendering happens after GTA has consumed this frame's controls.
+-- Like sprint: a complete edge every game tick. CPad::Update has copied NewState
+-- to OldState when the main thread runs, so clearing the old state makes a fresh
+-- press with no timer. From the game tick, not D3D present (after GTA consumed
+-- this frame's controls).
 bikeBindTick = function()
     if not (isCharOnAnyBike(ped) and Keybinds.BikeBind.Toggle[0]
         and hotkeysM.match(Keybinds.BikeBind)) then return end
@@ -2406,8 +2159,7 @@ bikeBindTick = function()
     end
 end
 
--- Body split out so the MoonLoader-called global can run it protected: an
--- unhandled error in onD3DPresent kills the whole script.
+-- Run protected: an error in onD3DPresent kills the whole script.
 local function d3dPresentTick()
     if not isSampLoaded() or not isSampAvailable() or not isSampfuncsLoaded() then return end
 
@@ -2421,9 +2173,8 @@ local function d3dPresentTick()
         goto skipOnD3DPresent
     end
 
-    -- Dragging moved into the ImGui frame with the on-screen editor
-    -- (editorM.render), where a click on a menu is ImGui's and never grabs
-    -- the element underneath.
+    -- Dragging is the on-screen editor's (editorM.render), inside the ImGui
+    -- frame, where a click on a menu never grabs the element under it.
 
     ::skipOnD3DPresent::
 end
@@ -2446,24 +2197,6 @@ local function windowMessageTick(msg, wparam, lparam)
         end
     end
 
-    --[[if msg == wm.WM_SIZE then
-        if wparam ~= 1 then
-            local w = LOWORD(lparam)
-            local h = HIWORD(lparam)
-            if screenRes.x ~= w or screenRes.y ~= h then
-                screenRes.x, screenRes.y = w, h
-                debugMessage(string.format("WM_SIZE: %dx%d", w, h), true, true)
-            end
-        end
-    elseif msg == wm.WM_DISPLAYCHANGE then
-        local w = LOWORD(lparam)
-        local h = HIWORD(lparam)
-        if screenRes.x ~= w or screenRes.y ~= h then
-            screenRes.x, screenRes.y = w, h
-            debugMessage(string.format("WM_DISPLAYCHANGE: %dx%d", w, h), true, true)
-        end
-    end]]
-
 
     if msg == wm.WM_SETFOCUS then
         local currentTime = os.clock()
@@ -2480,17 +2213,13 @@ local function windowMessageTick(msg, wparam, lparam)
         timers.Pause.last = os.clock()
     end
 
-    -- Escape closes the focused menu instead of opening the game's pause screen.
-    -- This was a block right here that walked menuData.states itself; it lives
-    -- in akacross.window now so every mod gets the same answer, and it still
-    -- checks the scan code (that is what lparam is for) so a key remapped to
-    -- VK_ESCAPE cannot stand in for the real one.
+    -- Escape closes the focused menu instead of opening the pause screen
+    -- (akacross.window; lparam's scan code means a remapped key cannot stand in).
     windowM.escapeKey(msg, wparam, lparam)
 end
 
 function onWindowMessage(msg, wparam, lparam)
-    -- An armed rebind takes the key first (Escape included: it cancels the
-    -- rebind rather than closing the menu).
+    -- An armed rebind takes the key first (Escape cancels it).
     if bindSet:message(msg, wparam) then return end
     safeCall("callback:onWindowMessage", windowMessageTick, msg, wparam, lparam)
 end
@@ -2526,8 +2255,8 @@ imguiTextures = {
     skins = nil
 }
 
---- Which manifest asset supplies which texture, for the lazy fetch above.
---- Keyed by the texture name the loader uses; the paths match ASSETS.
+--- Which manifest asset supplies which texture, for the lazy fetch (keyed by the
+--- loader's texture name; the paths match ASSETS).
 textureAssets = {
     skins = 'autobind/sa_skins.dds',
 }
@@ -2538,8 +2267,7 @@ local textureLoader = textureLoaderM.new{
     ready = function(name) return safeToCreateTextures[name][0] end,
     path = function(name, exists)
         local dds = Files[name .. 'Dds']
-        -- a DDS the release replaced loses to the PNG: after a failed DDS
-        -- fetch, the PNG is the fallback that was fetched in its place
+        -- A DDS the release replaced loses to the PNG fetched in its place.
         local stale = core.isAssetStale and core.isAssetStale(textureAssets[name])
         if dds and exists(dds) and not (stale and exists(Files[name])) then return dds end
         return exists(Files[name]) and Files[name] or nil
@@ -2547,8 +2275,8 @@ local textureLoader = textureLoaderM.new{
     fetch = function(name, done)
         local assetPath = textureAssets[name]
         if not assetPath or not core.syncAssets then return false end
-        -- fetchLazyAsset re-checks the images itself, after marking the fetch
-        -- tried, so a stale asset whose download fails still becomes ready
+        -- fetchLazyAsset re-checks the images after marking the fetch tried, so a
+        -- stale asset whose download fails still becomes ready.
         local started
         if core.fetchLazyAsset then
             started = core.fetchLazyAsset(assetPath, done)
@@ -2583,11 +2311,9 @@ button_size_small2 = scaleM.v2(15, 15)
 cursorMenuPos = scaleM.v2(8, 38)
 
 
-
-
--- Phase 2 inline sweep: pixel sizes/spacings scale; column/row counts, char
--- buffers and icon strings do not. Child sizes derive from the already-scaled
--- window sizes, with their chrome offsets scaled to match.
+-- Scaled layout constants: pixel sizes and spacings scale; column/row counts,
+-- char buffers and icon strings do not. Child sizes derive from the scaled
+-- window sizes.
 skinImageSize = scaleM.v2(50, 80)
 skinSpacing = new.float(scaleM.f(10.0))
 
@@ -2597,9 +2323,6 @@ lockerAddBtnSize = scaleM.v2(82, 20)
 
 
 -- ATM
--- NEW - renderATM built this ImVec2 inline on every frame. Every other window
--- in this file hoists its child size to a scaled constant and rebuilds it in
--- rebuildScaledConstants; the ATM was the one that did not.
 atmChildSize = imgui.ImVec2(menu.ATM.size.x, menu.ATM.size.y - scaleM.f(35))
 atmBtnSize = scaleM.v2(90, 34)
 atmBtnSpacing = new.float(scaleM.f(15))
@@ -2618,15 +2341,8 @@ atmTransferActClr = imgui.ImVec4(0.6, 0.48, 0.14, 1)
 -- Font Menu
 fontMenuPadding = scaleM.v2(8, 4)
 fontMenuItemSpacing = scaleM.v2(8, 2)
---[[
-    The element row's columns.
-
-    `toggle` is 52 rather than 40 because the theme's FramePadding went from
-    (4,3) to the shared (8,4) and ItemInnerSpacing from 4 to 7: the checkbox
-    plus its "On"/"Off" caption no longer fitted, and a fixed column CLIPS
-    rather than wraps - the label rendered as "Of". Anything that sets a
-    column width has to be re-checked when the frame metrics move.
-]]
+-- The element row's columns. A fixed column clips rather than wraps: re-check
+-- these when the frame metrics move (`toggle` holds the checkbox and its On/Off).
 fontMenuColumnWidths = {
     toggle = new.float(scaleM.f(52)),
     alignment = new.float(scaleM.f(78)),
@@ -2782,30 +2498,16 @@ topMenuButtons = {
         tooltip = function(mode) return "Open " .. (mode == "Faction" and "Factions" or "Families") end,
         render = function(mode) menusM.renderGroups(mode) end
     },
-    --[[
-        Display: UI scale and the window colours.
-
-        Its own tab rather than the tail of the Autobind page. Those are the
-        settings that change how the mod LOOKS, and they were sharing a scroll
-        with the ones that change what it DOES - so finding them meant knowing
-        they were at the bottom of an unrelated page. The sibling mods keep the
-        same split; this is where autobind's equivalent goes.
-    ]]
+    -- Display: UI scale and the window colours (how the mod looks, apart from
+    -- what it does).
     {
         id = 6,
         icon = getImGuiFontIcon("SLIDERS_H") .. " Display",
         tooltip = "UI scale, window placement and logging",
         render = function() menusM.renderDisplay() end
     },
-    --[[
-        Colors, split off Display (b55).
-
-        Six pickers under four scale/window rows did not fit the 480px body,
-        so the last of them ("Text") was below the fold on the one page you
-        have to be able to SEE while you change it. Separate ids rather than a
-        sub-section, so `/ab colors` can land on it the way every other page
-        is reachable.
-    ]]
+    -- Colors, a page of its own (six pickers did not fit Display's body), with
+    -- its own id so `/ab colors` lands on it.
     {
         id = 7,
         icon = getImGuiFontIcon("PALETTE") .. " Colors",
@@ -2814,14 +2516,11 @@ topMenuButtons = {
     },
 }
 
--- Phase 3 live rebuild: re-derive every scaled layout constant from its base
--- literals at the current factor. Registered with scaleM so the UI-scale slider
--- and the init-time DPI fold re-run it. Window sizes are handled by the
--- separately-registered windowRegistry:buildSizes() (registered earlier, and
--- scaleM fires callbacks in registration order, so it runs first); this runs
--- after, so the child sizes derived from those window sizes are correct. State cdata
--- that the user edits is deliberately NOT touched here.
--- IMPORTANT: this mirrors the inline definitions above - keep the two in sync.
+-- Re-derive every scaled layout constant from its base literals at the current
+-- factor (registered with scaleM: the UI-scale slider and the DPI fold re-run
+-- it). windowRegistry:buildSizes() was registered first, so the child sizes
+-- derived from window sizes are current. User-edited state cdata is not
+-- touched. Mirrors the inline definitions above: keep the two in sync.
 function rebuildScaledConstants()
     -- main menu / Settings pages
     button_size_small2 = scaleM.v2(15, 15)
@@ -2854,8 +2553,7 @@ local renderFunctions = {
     ATM = {renderMenu = menusM.renderATM, parameters = {}},
 }
 
--- render labels precomputed: the dispatcher runs per window per frame and
--- must not concat its safeCall component each time
+-- Render labels precomputed (no concat per window per frame).
 for name, rf in pairs(renderFunctions) do
     rf.label = "render:" .. name
 end
@@ -2863,10 +2561,7 @@ end
 -- ---------------------------------------------------------------------------
 -- Window style + draw hooks (akacross.window)
 -- ---------------------------------------------------------------------------
--- The registry counts what a `style` hook pushes and pops exactly that, so the
--- old PopStyleVar(5) / PopStyleColor(2) / PopFont literals are gone: a push can
--- no longer drift from a count written somewhere else and corrupt the ImGui
--- stack for every window drawn after it. Same pushes, same order as before.
+-- The registry counts what a `style` hook pushes and pops exactly that.
 for name, rf in pairs(renderFunctions) do
     local data = menu[name]
 
@@ -2883,34 +2578,17 @@ for name, rf in pairs(renderFunctions) do
         end
     end
 
-    --[[
-        Default chrome.
-
-        This used to push `windowPadding`, which was ImVec2(0, 0) - so every
-        menu window overrode the theme's WindowPadding with nothing, and the
-        whole UI sat flush against its own border: section headings started at
-        x=0 on the frame, and anything that nudged the cursor left of the origin
-        (the element rows do, by 8px) drew off the window and was clipped.
-
-        The zero existed for the fake titlebar, which has to span edge to edge.
-        It never needed the window to be unpadded to do that - customTitleBar
-        positions itself with SetCursorPos(titleMainPos), and titleMainPos is
-        (0, 0) in window-local coordinates, which is the true corner whatever
-        the padding is. So the titlebar keeps working and the body gets the
-        padding the theme already defines.
-
-        Nothing is pushed here now: the window inherits akacross.style's
-        WindowPadding, which is the point of having one theme.
-    ]]
+    -- No window padding is pushed: the window inherits akacross.style's, and the
+    -- title bar spans edge to edge on its own (customTitleBar draws at the
+    -- window-local origin).
     data.style = function(p)
         p:varFloat(imgui.StyleVar.WindowBorderSize, data.borderSize[0])
     end
 end
 
--- /ab perf: UI performance monitor (docs/UI_OPTIMIZATION_PLAN.md Phase A).
--- windows[name] = EMA render ms; allocKB = signed Lua heap delta during UI
--- submission (not total allocations when GC runs); everything is inert
--- behind one boolean when disabled.
+-- /ab perf: the UI performance monitor (docs/UI_OPTIMIZATION_PLAN.md Phase A).
+-- windows[name] = EMA render ms; allocKB = the signed Lua heap delta during UI
+-- submission (not total allocation when GC runs). Inert when off.
 perfStats = {
     enabled = false,
     windows = {},
@@ -2928,9 +2606,8 @@ perfStats = {
     texturesSubmitted = {0, 0, 0, 0, 0},
 }
 
--- The before-frame hook sees the PREVIOUS completed frame, after presentation
--- (including deferred presentation). GetDrawData during the draw callback
--- would be invalid. These are context-wide counts, including the perf overlay.
+-- The before-frame hook sees the previous completed frame, after presentation;
+-- GetDrawData in the draw callback would be invalid. Context-wide counts.
 local function perfTextureStatus(counts)
     for i = 1, 5 do counts[i] = 0 end
     if imgui._IMGUI_VERSION ~= '1.92.8' then return end
@@ -2976,15 +2653,14 @@ local function renderPerfOverlay()
     imgui.End()
 end
 
--- The perf window draws outside windowRegistry. Keep its frame in the
--- compositor even when every menu is closed, just like the standalone editor.
+-- The perf window draws outside the registry: keep its frame composited with
+-- every menu closed.
 local function perfContentLayer()
     return perfStats.enabled and windowM.LAYER_OVERLAY or nil
 end
 if windowM.addContent then windowM.addContent(perfContentLayer) end
 
--- The frame is akacross.app's (toasts, windows, modals, the scale commit in
--- the before-frame hook); these are autobind's parts of it. perfT0/perfMem0
+-- The frame is akacross.app's; these are autobind's parts of it. perfT0/perfMem0
 -- carry the frame-time sample from prepare to afterWindows.
 local perfT0, perfMem0
 local function framePrepare(self)
@@ -3003,14 +2679,9 @@ local function framePrepare(self)
         end
     end
 
-    -- Cursor / input / player-lock is owned entirely by akacross.cursor (see
-    -- the registration block after this subscription). Nothing here touches
-    -- self.HideCursor, showCursor or lockPlayerControl any more: the manager
-    -- re-derives the state from the live set of open windows every frame, so
-    -- closing one window can no longer steal the cursor from another and a
-    -- missed edge (Escape, a window closed by its own conditions, an error
-    -- mid-frame) cannot leave it stranded. What is left below is the per-window
-    -- open/close bookkeeping, unchanged.
+    -- Cursor, input and the player lock are akacross.cursor's (re-derived from
+    -- the open windows every frame); this is only the per-window open/close
+    -- bookkeeping.
     for key, state in pairs(menuData.states) do
         if not menuData.previous[key][0] and state[0] and menu[key].allowCursor[0] then
             if key == "Skins" then
@@ -3027,35 +2698,18 @@ local function framePrepare(self)
         menuData.previous[key][0] = state[0]
     end
 
-    --[[
-        The floating "Color Editor" window was here.
 
-        It was a raw imgui.Begin outside akacross.window: no registry entry, so
-        no clamp, no cursor ownership and no Escape; a hard-coded unscaled
-        SetNextWindowPos(10, 610) that is off-screen on anything below 720p and
-        wrong at every UI scale; and a "Re-Apply Style" button, because editing
-        a colour did not re-apply the theme by itself.
-
-        Those editors are the Colors group in the Display section now
-        (ui/menus.lua, renderAutoBind), laid out like vstorage's and wanted's,
-        re-applying on change. `/ab editcolors` opens the settings window there.
-    ]]
-
-    -- Style, place, draw, unwind. The registry submits overlays first, then
-    -- interactive windows, while ImGui focus owns order inside the latter.
-    -- Each window's style/draw hooks were attached where renderFunctions is
-    -- defined; the registry owns the push/pop accounting and guarantees End()
-    -- and the style unwind even if a draw throws.
-    -- Passive toasts are submitted before registered windows so they never
-    -- jump above a menu just because a fresh notification arrived.
+    -- The registry submits overlays, then interactive windows (ImGui focus orders
+    -- those), and guarantees End() and the style unwind when a draw throws.
+    -- Passive toasts go first, so a fresh one never jumps above a menu.
 end
 
 local function frameAfterWindows(_, escapeClosed)
     -- after the menus, so their windows already own the mouse this frame
     local okEditor, editorErr = pcall(editorM.render)
     if not okEditor then logs.hud.error("element editor failed: %s", removeScriptPath(tostring(editorErr))) end
-    -- Escape is resolved after ImGui refreshes which root window is focused.
-    -- Refresh cursor ownership immediately so it drops on the closing frame.
+    -- Escape resolved after ImGui refreshed the focused root window; cursor
+    -- ownership refreshed at once, so it drops on the closing frame.
     if escapeClosed then cursorM.update() end
     if perfStats.enabled and perfT0 then
         perfStats.frameMs = perfStats.frameMs * 0.9 + (os.clock() - perfT0) * 1000 * 0.1
@@ -3064,8 +2718,7 @@ local function frameAfterWindows(_, escapeClosed)
         if delta < 0 then perfStats.gcDrops = perfStats.gcDrops + 1 end
         renderPerfOverlay()
     end
-    -- Modal content is intentionally submitted last. Unlike passive toasts it
-    -- is an interactive window and should sit above every Autobind surface.
+    -- Modals last: interactive, above every autobind surface.
 end
 
 local function frameAfterModals()
@@ -3073,12 +2726,10 @@ local function frameAfterModals()
 end
 
 -- ---------------------------------------------------------------------------
--- Start the frame: akacross.app hands it to akacross.cursor (which owns
--- HideCursor/LockPlayer and re-derives them from the open windows every
--- frame), registers every window as a consumer, joins the overlay host's
--- layers and attaches the toasts. The SAMPFUNCS console / dialog / scoreboard
--- guards drop OUR pointer so there are never two on screen, while the menus
--- keep rendering and taking clicks.
+-- Start the frame: akacross.app hands it to akacross.cursor, registers every
+-- window as a consumer, joins the overlay host's layers and attaches the toasts.
+-- The console / dialog / scoreboard guards drop our pointer only; the menus keep
+-- rendering and taking clicks.
 -- ---------------------------------------------------------------------------
 updateUiM.attach(release, app)
 app:start{
@@ -3088,20 +2739,17 @@ app:start{
     afterModals = frameAfterModals,
 }
 
--- The shared roleplay facts are derived independently in every Lua state
--- (SPLIT_RP.md A3). Log what THIS state derived, so it can be compared against
--- autobind's own identity handling while the extracted mods are being built -
--- the two must always agree, since they read the same chat lines.
--- Registered once here rather than in the connect block, which runs again on
--- every reconnect and would stack duplicate listeners.
+-- Log what THIS state derived from the shared roleplay facts (SPLIT_RP.md A3), to
+-- compare with the extracted mods'. Registered once here, not in the connect
+-- block (which runs on every reconnect).
 rpM.onIdentity(function(me)
     logs.rp.debug("identity: name=%s mode=%s org=%s rank=%s lawyer=%s",
         tostring(me.name), tostring(me.mode), tostring(me.org),
         tostring(me.rank), tostring(me.lawyer))
 end)
 
--- Every sampev handler (entry + modules) is now assigned; wrap them all so
--- a handler error is captured/reported instead of killing the script.
+-- Every sampev handler is assigned now: wrap them all so an error is captured
+-- instead of killing the script.
 errors.wrapSampEvents()
 
 startupStage("initialization complete - ready")
@@ -3110,46 +2758,23 @@ startup.ready = true
 end) -- End of init
 
 if not okScript then
-    -- whatever the logger was still holding for the config goes out now, at
-    -- the default levels, or the errors that led here would never be seen
+    -- Release what the logger held for the config, at the default levels, or the
+    -- errors that led here are never seen.
     if logger and logger.load then pcall(logger.load, {}) end
     print(("[ERROR] startup: %s"):format(tostring(resultScript)))  -- print: init failed - the logger may be what broke
 end
 
 --[[
-    A FAILED INIT MUST NOT STAY RESIDENT, AND MUST NOT STAY SILENT.
+    A failed init must not stay resident or silent:
 
-    Three things went wrong the first time this was needed, and each is handled
-    below.
-
-    1. THE HANDLERS OUTLIVE THE FAILURE. autobind.features registers
-       sampev.onSendCommand / onTogglePlayerSpectating / onCreate3DText, and
-       autobind.chat registers onServerMessage, all at REQUIRE time - near the
-       top of init, long before the state they read (`Settings`, `timers`, the
-       window registry) exists. Everything after that runs inside the pcall
-       above, so a throw leaves live handlers over a half-built script, and the
-       next chat line or /command dies inside one of them with no visible
-       connection to what actually broke. Two separate crash reports came in
-       that way, each pointing at a different innocent file.
-
-       So the handlers are stripped here rather than left to fire. Removing
-       them by name would be a list that drifts as handlers are added; every
-       `on*` function on the table goes instead. samp.events is per Lua state,
-       and MoonLoader gives each script its own, so this is autobind's copy and
-       touches no other script.
-
-    2. THE FAILURE WAS INVISIBLE IN THE LOG. The message went to
-       sampAddChatMessage when SA-MP was up and to print() otherwise - so a
-       reload while in-game reported the failure to chat only, and
-       moonloader.log showed the error followed by MoonLoader's own "Loaded
-       successfully" with nothing in between. It now always prints, and
-       additionally goes to chat when there is a chat to go to.
-
-    3. unload() ALONE DID NOT TAKE. Called straight from the main chunk it did
-       not stop the handlers firing 13 seconds later. scriptHelper already hit
-       this and defers its self-unload through a thread; the same is done here.
-       Stripping the handlers above is what actually makes the script inert, so
-       the unload is cleanup rather than the fix.
+    1. Handlers registered at require time (autobind.features, autobind.chat)
+       would fire over a half-built script, so every `on*` function on this
+       state's samp.events table is stripped.
+    2. The failure is always printed (moonloader.log), and also sent to chat
+       when there is a chat.
+    3. unload() straight from the main chunk did not stop the handlers; it is
+       deferred through a thread (as scriptHelper does). Stripping the
+       handlers is what makes the script inert.
 ]]
 if not okScript then
     local message = ("%s %s failed to load."):format(scriptName, scriptVersion)

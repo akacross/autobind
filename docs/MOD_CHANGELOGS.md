@@ -37,6 +37,212 @@ runtime change does not automatically mean a mod's own version should be
 bumped; bump the entry only when that mod's published behavior or release
 payload changes.
 
+## 2026-10-24: a changed overlay frame costs a tenth of the garbage (not yet released)
+
+Every animated HUD overlay (hitinformer's hit numbers, the HUD's clock and
+stats) resends its frame to the overlay host when it changes. In the
+2026-10-24 /perf run that was 71 packets a second, and the host made about
+23 KB of garbage per packet: it rebuilt and re-sorted every stream's rows
+(the HUD's 26 commands too) and prepared all of them again. Measured on a
+HUD-plus-hitinformer frame, per changed packet:
+
+| | before | after, one of three lines moved | after, all three moved |
+| --- | --- | --- | --- |
+| host collect + prepare | 14.9 us, 22.7 KB | 4.0 us, 1.4 KB | 4.3 us, 2.2 KB |
+| producer send, with the host's decode | 7.5 us, 3.9 KB | 3.0 us, 1.2 KB | 4.5 us, 2.9 KB |
+
+- overlay_client 0.2.0 sends only the changed commands (a patch of the last
+  packet), and every packet in a flat text format: encoding it is about five
+  times faster than JSON. An older host gets JSON and full packets, as before.
+- overlay_host 0.7.0 / overlay_queue 0.4.0 keep one row per command until it
+  changes and merge the streams in paint order instead of sorting them.
+  JSON from an older client is still read.
+- overlay_painter 0.4.0 reuses what it prepared for an unchanged row.
+
+In game (/perf in a fight, 12:58 against 13:48, per packet): the host's collect
+went from 19.8 KB to 1.5 KB and its prepare from 11.3 KB to 5.1 KB, and
+hitinformer's send from 2.4 KB and 0.14 ms to 1.1 KB and 0.08 ms. The overlay
+host's garbage fell from 2673 to 1132 KB/s while it took 1.8 times the
+packets.
+
+What is drawn is unchanged: moondev screenshots of two overlapping producers
+are pixel-identical before and after.
+
+## 2026-10-24: hitinformer's hit numbers sit on whole pixels (not yet released)
+
+hitinformer.effects 0.2.2. Damage numbers and hitmarkers (and their settings
+template) are drawn at whole-pixel positions. The overlay resends a frame only
+when something changed. The camera's sub-pixel drift and the 0.28 px a frame
+the numbers rise at 214 fps used to count as a change every time: in the
+2026-10-24 /perf run, 71 packets a second for a few lines of text, each one
+JSON-encoded here and decoded into new tables by the overlay host (most of
+its 1.8 MB/s of garbage). Text on a pixel is also sharper.
+
+## 2026-10-23: "cannot resume non-suspended coroutine" no longer loses the mod (not yet released)
+
+MoonLoader sometimes kills a script from its own C code with `cannot resume
+non-suspended coroutine`. No pcall in the script can catch it. Seen three
+times, each inside an unrelated C call (`script.find`, `imgui.GetIO`,
+`lfs.attributes` in autobind's integrity check on 2026-10-22).
+
+- perf_host 0.5.0: when a script dies that way (and the game is not
+  quitting), it is loaded again from its own path half a second later, at
+  most three times per script per session. Ordinary errors and unloads are
+  left alone. Each restart is a warning in akacross.log (area perf).
+- akacross.perf 0.2.4, the thread probe: every `wait()` return and every event
+  handler checks the OS thread. The first time a script runs on a thread
+  other than the game's, it logs `thread probe:` with that thread's start
+  module. That tests the working theory that another thread is driving
+  MoonLoader's script loop.
+
+## 2026-10-21: fastmap minimap does less per draw (not yet released)
+
+`/perf` (2026-10-21 13:42) put a minimap draw at about 0.42 ms of Lua and
+12.7 KB allocated, at 77 draws a second.
+
+- `fastmap.lua` (lib) 0.6.5: the radar-trace passes (icons, coordBlips,
+  off-stream players) decode a blip's display/type/appearance without the
+  table of flag names each call built and dropped.
+- Gang zones wholly outside the map's clip rect, or outside the round
+  minimap's disc, are skipped before their colour is worked out.
+- The rotating minimap skips tiles whose centre lies farther from the pivot
+  than the farthest visible point plus half a tile diagonal, instead of
+  clipping them away.
+- The entry stays 0.2.7 until the release: a script_version without a
+  matching local manifest makes deps fetch one that is not published yet.
+- `/perf` 2026-10-22 07:32: 0.27 ms and 1.8 KB a draw (tiles 0.104 -> 0.060
+  ms, gang zones 0.104 -> 0.039 ms).
+
+## 2026-10-21: one updater thread and one message handler per script (not yet released)
+
+`/perf` (2026-10-21 01:37, 23 scripts) put each mod's cursor guard thread at
+7-14 us a frame (0.140 ms over 15 mods) and its `onWindowMessage` handler at
+about 2 us (668 messages/s), next to mimgui's updater thread and handler
+doing the same rounds in the same Lua state.
+
+- mimgui wrappers 1.7.8 / 1.92.8.6: `mimgui.OnUpdate(cb)` runs `cb` at the
+  start of the updater tick, before the Conditions; `mimgui.OnWindowMessage(cb)`
+  runs `cb` first in mimgui's message handler, registered when it is called.
+- `akacross.cursor` 0.2.12 uses both: `update()` runs in mimgui's updater,
+  so HideCursor/LockPlayer are fresh the tick mimgui reads them, and the
+  focus latch and `lastInput()` are fed from mimgui's handler. Its own thread
+  runs only until mimgui's updater starts (or for good with a mimgui without
+  `OnUpdate`, such as stock).
+- `akacross.mimgui.gate` 0.1.3 reads the cursor position only for wheel
+  messages.
+- Tests: `cursor_test.lua` (11 new checks), `mimgui_gate_runtime_test.lua`
+  (5 new per build: one handler per state, update before Conditions).
+
+## 2026-10-17: a lua_thread no longer outlives its creator (not yet released)
+
+Fixes a crash at `lua51.dll+0x77D6`/`+0x77D8`, seen twice on 2026-10-17
+about 15 s after autobind started. MoonLoader's thread object keeps the
+lua_State of the coroutine that called `lua_thread.create`, and it unrefs
+through that state when the object is collected. Autobind's startup thread
+made one through `deps.ensureAssets` ("nothing to fetch"). The startup thread
+finished first and was freed, so the unref read freed memory.
+
+- `deps.thread(fn, ...)`: `lua_thread.create` with a body that holds the
+  creating coroutine, so the registry keeps it alive until the unref. Every
+  thread in `deps.lua` uses it.
+- The same hold is in autobind's `safeThread` and `later`, `updater.fetch`'s
+  settle, cursor's update thread and `reconnectToServer`.
+- Threads made from `main()`, events, commands or render callbacks are safe
+  as they are: their creator lives as long as the script.
+
+## 2026-10-17: comments say what the code cannot (not yet released)
+
+Developer-only: no behaviour changes. Across our own Lua (vendored libraries
+excluded), comment lines went from 26,994 to 13,884 with the 60,327 code lines
+untouched. The rule is in `docs/runtime-master.prompt.json` (`style.comments`):
+short, present tense, about the code as it is - a constraint, a hazard, units,
+an address and its source. History lives in git, `changelog.json` and this
+page; `_VERSION` carries the version only; no commented-out code. A long design
+moves to the mod's page (the sensitivity camera math is now in
+[SENSITIVITY.md](SENSITIVITY.md)).
+
+- Every edit compiles to the same stripped bytecode (`string.dump(f, "sd")`),
+  checked per file before it was written. The boot block and generated files
+  (`signature_scanner/fields.lua`, manifests) are unchanged.
+- Each shipped lib file that changed has a patch bump over its last released
+  version, so the release check sees new bytes under a new version. The mods'
+  own versions are unchanged: the DRIFT each check reports is expected until
+  that mod's next release.
+- Removed dead code that only lived in comments: carbCrosshair's SF console
+  commands and recoil patch, a commented-out damage handler in
+  `autobind.features`, a `WM_SIZE` branch in `autobind.lua`.
+
+## 2026-10-16: the shared runtime is its own release (not yet released)
+
+Two fleet releases in three days (omp_browser 0.1.1, cursor 0.2.10) were each
+a one-file runtime fix: every mod's repo carried `lib/akacross`, its manifest
+pinned those files to the mod's own tag, so a runtime change was a new
+version of every mod. `lib/akacross` is now released on its own:
+`gitlab.com/akacross/runtime`, version = the newest entry of
+`lib/akacross/changelog.json` (**runtime 1.0.0**), tags `v<version>`, a
+manifest (mod `akacross`, no entry) and update.json.
+
+- **Mods** still list every akacross file they need, with its minimum
+  version, but at the runtime tag they were built against; their repos stop
+  carrying `lib/akacross` (sync_release.sh removes it). A mod gets a new
+  version only for its own files, or when it needs a newer runtime file.
+  Every mod ships `akacross/changelog.json`, which tells the runtime's
+  version on an install that never installed the runtime by itself.
+- **Players** get runtime releases from any mod's Interface tab > Updates
+  (Shared runtime, `updater` 0.4.0 / `update_ui` 0.2.0); installing one
+  reloads every akacross script. Offers stay quiet at startup.
+- **The bootstrap** finds `deps.lua` through the release's manifest (the
+  runtime's tag), since the mod's repo no longer has it - and is a stub now:
+  everything after that is one `deps.boot{...}` call (deps 0.11.0), which
+  builds the tag-pinned URLs, marker, reload and reinstall link the block
+  used to spell out in every entry. A change to booting is a runtime
+  release; the block keeps only the deps.lua fetch and the two lines a
+  library cannot do (park while repairing, end the chunk on a failed load).
+- `deps` 0.10.0 (the runtime's identity, entryless installs, fallback URLs),
+  `manifest.lua akacross` (82 files: the union of every mod's akacross
+  closure), `release.py` (a mod's zip adds its runtime files from the
+  runtime clone), `release_check.py` (a runtime row), a shared-runtime stage
+  in autobind's check.
+- **Publishing order** from now on: the runtime first, then any mod built
+  against it (RELEASE.md, gitlab-sync prompt 1.3.0). The first publish
+  creates `akacross/runtime` and releases every mod once more, with
+  manifests pointing at runtime v1.0.0.
+
+## 2026-10-16: entries list no files and carry no changelog (not yet released)
+
+A one-file runtime fix touched every entry twice over: each entry listed every
+file its release ships (`OWN_FILES`, 270 lines across 16 entries; adding
+`omp_browser.lua` meant editing all of them) and carried its in-game
+changelog as a table (487 lines), so every release edited the entry beyond
+its version line.
+
+- **No `OWN_FILES`.** It was only the no-manifest fallback of `deps.sync`, and
+  the manifest generator read it. What ships now comes from the code: the
+  require closure, plus `local SHIPS = {...}` in the module that loads a file
+  the scan cannot see - `perf.lua` (0.2.3) -> `perf_host.lua`,
+  `overlay_client.lua` (0.1.8) -> `overlay_host.lua`, `chat_gate_client.lua`
+  (0.2.1) -> `chat_gate.lua` (each `import()`s it), and
+  `lib/autobind/core.lua` (0.5.2) -> the third-party libraries autobind
+  serves. Every mod's shipped list is a superset of what it was (checked per
+  mod against HEAD): nine mods (autofps, autologin, badge, gamesettings,
+  hitinformer, radio, scriptHelper, sensitivity, snipertoys) require
+  `overlay_client` but never shipped the host it imports, and now do.
+- **`deps` 0.9.8**: without a manifest for the running version, selfHeal's
+  list is `deps.fallbackFiles` - a stale manifest's files, else the
+  akacross/<mod> modules `DEPENDENCIES` names. A `changelog.json` is
+  versioned by its newest entry, so an update fetches the new one.
+- **In-game changelogs are `lib/<mod>/changelog.json`** (15 mods), in the
+  shape autobind publishes, newest first. `updater` 0.3.2 reads it when no
+  `changeLog` table is passed. keybinds had two tables and passed both to
+  `release{}` (the later key won, so `/keybinds version` showed nothing for
+  0.2.3/0.2.4); they are merged, and its unreachable `version` branch is gone.
+- `entry_check.lua`: an entry with `OWN_FILES` fails; META-4 reads the file
+  and wants the running version as its first entry. The bootstrap block
+  (`boot_block.lua`) loses its `files = OWN_FILES` line - the last edit it
+  needed for this.
+- A release prep now changes one line of an entry (`script_version`) and adds
+  one entry to `lib/<mod>/changelog.json`.
+
 ## 2026-10-16 releases
 
 Published to GitLab from the workspace: autobind 1.8.32b70 (beta), autofps

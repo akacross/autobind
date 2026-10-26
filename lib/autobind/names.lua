@@ -1,17 +1,11 @@
 --[[
-    autobind.names - per-username name profiles for the "Use Names" vest rule.
+    autobind.names - per-username name profiles for the "Use Names" vest rule,
+    on akacross.profiles like autobind.skins. A profile is URL (fetched,
+    read-only) or Manual; persisted in config/autobind/nameprofiles.json under
+    `names`. Names match exactly as SA-MP reports them.
 
-    Same machinery as autobind.skins (akacross.profiles): every SA-MP nickname
-    owns its own profile list and active profile, a profile is URL (fetched,
-    read-only) or Manual (typed, or picked from the players online). Persisted
-    in config/autobind/nameprofiles.json; profiles keep their set under `names`.
-
-    Names are matched exactly as SA-MP reports them, the same as the old
-    AutoVest.names table was.
-
-    A new username gets two profiles: "My names" (Manual, empty) and "Shared
-    list" (URL, the release branch's names.json, auto-fetch off). There is no
-    akacross.com names API, so unlike skins there are no numbered sets.
+    A new username gets "My names" (Manual, empty) and "Shared list" (URL, the
+    release branch's names.json, auto-fetch off).
 ]]
 
 local profiles = require('akacross.profiles')
@@ -19,8 +13,7 @@ local profiles = require('akacross.profiles')
 local MAX_NAME = 24
 -- The characters SA-MP accepts in a nickname.
 local NAME_PATTERN = '^[%w_%[%]%(%)%$@%.=]+$'
--- The pre-profile defaults, used to tell an untouched legacy config from one
--- worth migrating.
+-- Pre-profile defaults: tell an untouched legacy config from one worth migrating.
 local LEGACY_DEFAULT_NAMES = {Cross_Lynch = true, Allen_Lynch = true}
 
 local defaultUrl = 'https://gitlab.com/akacross/autobind/-/raw/beta/names.json'
@@ -95,9 +88,8 @@ local N = profiles.new({
         shared.autoFetch = false
         return {new('My names', 'manual'), shared}
     end,
-    -- The old single list goes into "My names" (auto-fetched names were merged
-    -- into it, so nothing is lost by keeping it active); a custom URL and the
-    -- auto-fetch flag go to "Shared list".
+    -- The old list goes to "My names" (active); a custom URL and the auto-fetch
+    -- flag go to "Shared list".
     migrate = function(user, old)
         local names = old.names or {}
         local untouched = not old.autoFetch and (old.url == '' or tostring(old.url):find('/names%.json$') ~= nil)
@@ -120,11 +112,10 @@ local N = profiles.new({
     end,
 })
 
-N._VERSION = '0.1.0'
+N._VERSION = '0.1.1'
 
--- The profile API, bound by name. profiles.new() builds these fields at runtime;
--- spelling them out keeps this module's surface readable here and visible to
--- the static export audit (lib/akacross/test/exports.lua).
+-- The profile API, spelled out for readability and the static export audit
+-- (lib/akacross/test/exports.lua).
 N.init = N.init
 N.poll = N.poll
 N.currentUser = N.currentUser

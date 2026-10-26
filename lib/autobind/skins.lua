@@ -1,13 +1,8 @@
 --[[
-    autobind.skins - per-username skin profiles for Family/Civilian vesting.
-
-    The profile machinery (users, sources, fetching, persistence) is the shared
-    akacross.profiles; this file is what makes the list a list of SKINS.
-
-    The default five profiles point at the akacross.com skin editor's five
-    lists (entry_number 1-5), each stored as its OWN full URL, so any one can be
-    swapped for a user's own share URL without touching the rest. Persisted in
-    config/autobind/skinprofiles.json; profiles keep their set under `skins`.
+    autobind.skins - per-username skin profiles for Family/Civilian vesting, on
+    akacross.profiles. The default five profiles are the akacross.com skin
+    editor's lists (entry_number 1-5), each a full URL so any one can be swapped
+    for a share URL. Persisted in config/autobind/skinprofiles.json under `skins`.
 ]]
 
 local profiles = require('akacross.profiles')
@@ -16,8 +11,7 @@ local MIN_SKIN, MAX_SKIN = 0, 311
 local SET_COUNT = 5
 local DEFAULT_ACCOUNT = '3e8289af-7728-465f-aad6-0e1a4d2ee9f7'
 local URL_FORMAT = 'https://akacross.com/api/skins?user_id=%s&entry_number=%d&format=json'
--- The pre-profile default list, used to tell an untouched legacy config from
--- one worth migrating.
+-- Pre-profile default: tell an untouched legacy config from one worth migrating.
 local LEGACY_DEFAULT_SKINS = {['123'] = true, ['124'] = true}
 
 local function defaultUrl(entry)
@@ -126,11 +120,10 @@ local S = profiles.new({
     end,
 })
 
-S._VERSION = '0.2.0'
+S._VERSION = '0.2.1'
 
--- The profile API, bound by name. profiles.new() builds these fields at runtime;
--- spelling them out keeps this module's surface readable here and visible to
--- the static export audit (lib/akacross/test/exports.lua).
+-- The profile API, spelled out for readability and the static export audit
+-- (lib/akacross/test/exports.lua).
 S.init = S.init
 S.poll = S.poll
 S.currentUser = S.currentUser

@@ -1,35 +1,23 @@
 --[[
-    autobind.errors - centralized error capture, local crash logs, and
-    optional remote reporting to a Sentry-compatible API (Sentry, GlitchTip,
-    or anything speaking the /api/<project>/envelope/ ingestion protocol).
+    autobind.errors - error capture, local crash logs, and optional reporting
+    to a Sentry-compatible API (/api/<project>/envelope/).
 
-    What it does:
-      - safeCall/wrap route errors through one place: full traceback is
-        written to logs/autobind/errors-YYYY-MM-DD.log, duplicates are
-        counted (not re-reported), and - when a DSN is configured - an
-        event is queued and POSTed from a background lanes worker so the
-        game thread never blocks on HTTP.
-      - Unsent events persist to errors_pending.json and are retried on
-        the next script start (survives hard crashes and offline play).
-      - On init, moonloader.log is scanned for a hard crash of this script
-        (errors that escaped every handler) and reports it once.
+      - safeCall/wrap: full traceback to logs/autobind/errors-YYYY-MM-DD.log;
+        duplicates are counted, not re-reported; with a DSN, events are POSTed
+        from a lanes worker so the game thread never blocks.
+      - Unsent events persist to errors_pending.json and retry next start.
+      - init scans moonloader.log for a hard crash of this script, reported once.
 
     Config: config/autobind/errors.json
-      { "enabled": true, "dsn": "", "includeNickname": false,
-        "maxPerSession": 20 }
-      Reporting is a no-op until a DSN is set (either in the config file
-      or the DEFAULT_DSN constant below). Local logging always happens.
+      { "enabled": true, "dsn": "", "includeNickname": false, "maxPerSession": 20 }
 
-    Self-sufficient at load time; lanes is required lazily at runtime so
-    the require-chain smoke (plain luajit, no lanes.core dll) still works
-    and so akacross.downloads keeps the first lanes.configure() call.
+    lanes is required lazily: the plain-luajit require smoke has no lanes.core,
+    and akacross.downloads must make the first lanes.configure() call.
 ]]
 
-local M = { _VERSION = '0.1.3' }  -- 0.1.3: the server-name read is tagged display-only (CO-4)
+local M = { _VERSION = '0.1.4' }
 
--- Distribution default: set your project's public DSN here (or per-install
--- in config/autobind/errors.json). Example:
--- "https://publickey@o12345.ingest.sentry.io/67890"
+-- Public DSN; config/autobind/errors.json overrides it per install.
 local DEFAULT_DSN = ""
 
 local core
@@ -38,8 +26,7 @@ local cfg = {
     dsn = DEFAULT_DSN,
     includeNickname = false,
     maxPerSession = 20,
-    -- Hold back remote reports from a published build whose code has been
-    -- edited locally. See the integrity block below for what that is worth.
+    -- report from a locally edited build (see the integrity block below)
     reportModified = false,
     lastCrashHash = ""
 }
@@ -76,9 +63,8 @@ local function writeFile(path, content)
 end
 
 local function jsonDecode(text)
-    -- CJSON logs a moonloader "(exception) ... T_END at character 1" line
-    -- for empty input even under pcall - never hand it empty/blank text
-    -- (first run: the config/pending files don't exist yet)
+    -- CJSON logs an "(exception) ... T_END" line for empty input even under
+    -- pcall, and on first run the config/pending files don't exist yet.
     if type(text) ~= "string" or text:match("^%s*$") then return nil end
     local ok, decoded = pcall(decodeJson, text)
     if ok and type(decoded) == "table" then return decoded end
@@ -96,8 +82,8 @@ local function saveConfig()
     if encoded then writeFile(configPath(), encoded) end
 end
 
--- persists queue AND in-flight events: if the lane dies or the game hard
--- crashes mid-send, the event must survive to the next session
+-- Persists the queue and in-flight events, so a dead lane or a hard crash
+-- doesn't lose them.
 local function savePending()
     local capped = {}
     for _, event in pairs(inFlight) do
@@ -133,10 +119,8 @@ local function newEventId()
     return id
 end
 
--- DSN format: https://<public_key>@<host>/<project_id> (the CURRENT one on
--- Sentry's Client Keys page - not the "Deprecated DSN", which embeds a
--- secret key; protocol v7 needs only the public key). A legacy
--- public:secret DSN still parses here; the secret is simply ignored.
+-- DSN: https://<public_key>@<host>/<project_id>. A legacy public:secret DSN
+-- still parses; the secret is ignored.
 local function parseDsn(dsn)
     if type(dsn) ~= "string" or dsn == "" then return nil end
     local scheme, key, host, rest = dsn:match("^(https?)://([^:@]+):?[^@]*@([^/]+)/(.+)$")
@@ -199,34 +183,14 @@ local function parseTracebackFrames(traceback)
 end
 
 --[[
-    A MODIFIED BUILD DOES NOT REPORT.
+    A modified build does not report. core.integrity() compares this install
+    with its release manifest: "modified" means a file at the release's
+    version with different bytes, so its tracebacks describe unpublished code.
+    "unverified" (a working copy) reports. Local logging is unaffected.
 
-    core.integrity() compares this install against the release manifest that
-    shipped with it: "modified" means a file whose version is exactly what the
-    release names has different bytes, which is somebody editing code in place
-    (this repo is also a game folder). A traceback from that build describes
-    code that was never published - line numbers that match nothing, a stack
-    through a function that does not exist upstream - so it is noise at best
-    and a wrong bug report at worst. Local logging is untouched: the person
-    doing the editing still gets their full traceback in logs/autobind/.
-
-    A working copy reports "unverified" and is NOT held back: a development
-    build is the author's own, and its reports are wanted.
-
-    WHAT THIS IS AND IS NOT. It is tamper EVIDENCE - it catches a half-applied
-    hand edit, a stale hand-copied library, someone patching a file and then
-    reporting a bug that is not the author's. It is not tamper-proofing, and
-    it cannot be: hash.lua, deps.lua, the manifest and this check are all
-    plaintext Lua in the user's own folder, and anyone willing to edit core
-    code is one line from deleting the gate. Set reportModified = true in
-    errors.json to report anyway - the event is tagged either way, so a report
-    that does arrive from an edited build says so.
-
-    Primed from the pump rather than from an error handler: the first pass
-    hashes every file in the manifest, and that belongs on an ordinary frame,
-    not inside the handler for the error someone is already having. It is one
-    stat per file on every launch after the first (deps caches hashes against
-    size and mtime).
+    Tamper evidence, not tamper-proofing. reportModified = true in errors.json
+    reports anyway; the event is tagged either way. Primed from the pump, not
+    an error handler, because the first pass hashes every manifest file.
 ]]
 local integrity  -- {state, own, runtime} from core.integrity(), once
 
@@ -239,9 +203,7 @@ local function integrityState()
     return integrity
 end
 
---- "unverified" / "clean" / "own" / "runtime" / "own+runtime" - one string,
---- because a Sentry tag is one string and the two scopes are different
---- arguments about a build.
+--- "unverified" / "clean" / "own" / "runtime" / "own+runtime" (one Sentry tag)
 local function integrityTag()
     local r = integrityState()
     if r.state ~= "modified" then return r.state end
@@ -255,8 +217,7 @@ local function gameContext()
     local tags = {
         moonloader = tostring(getMoonloaderVersion and getMoonloaderVersion() or "?"),
         branch = core.getBranchFile and core.getBranchFile() or "?",
-        -- searchable in Sentry: a report from an edited build is a different
-        -- population from a report about the published one
+        -- an edited build's reports are a separate population
         integrity = integrityTag()
     }
     local okAvail, avail = pcall(isSampAvailable)
@@ -381,8 +342,7 @@ end
 
 -- ---------------------------------------------------------------- capture
 
--- capture never throws: it runs inside error handlers, so a bug here must
--- not replace the original error.
+-- Never throws: it runs inside error handlers.
 function captureError(err, context)
     pcall(function()
         context = type(context) == "table" and context or { component = tostring(context or "unknown") }
@@ -399,9 +359,8 @@ function captureError(err, context)
         end
         seen[key] = 1
 
-        -- One line in logs\akacross.log the first time, pointing at the full
-        -- traceback. File only: most call sites report their own failure to
-        -- the player, and this must not say it twice.
+        -- One file-only line in logs\akacross.log the first time; call sites
+        -- tell the player themselves.
         local okLog, logM = pcall(require, 'akacross.log')
         if okLog and logM.get then
             local logger = logM.get()
@@ -417,12 +376,9 @@ function captureError(err, context)
     end)
 end
 
--- pcall-compatible: returns ok, err-message (traceback goes to the log and
--- the remote report, not to the caller - call sites put err in chat).
--- Handlers are memoized per component: safeCall runs in per-frame paths
--- (listenToFunctions, drawElements, render), so it must not allocate a
--- fresh closure on every call. The component set is bounded (loop:*,
--- render:*, cmd:*, sampev.*, dialog:*, init:*), so the cache is too.
+-- pcall-compatible: returns ok, err (the traceback goes to the log and the
+-- report). Handlers are memoized per component, since safeCall runs per frame
+-- and the component set is bounded.
 local handlerCache = {}
 local function handlerFor(component)
     local handler = handlerCache[component]
@@ -440,12 +396,14 @@ function safeCall(component, fn, ...)
     return xpcall(fn, handlerFor(component), ...)
 end
 
--- lua_thread.create with a protected body: an unhandled error inside a
--- MoonLoader thread otherwise terminates the whole script. Drop-in
--- compatible (same arg forwarding, returns the thread handle, works with
--- wait() - LuaJIT allows yielding across xpcall).
+-- lua_thread.create with a protected body: an unhandled thread error would end
+-- the script. Same args and return value; wait() works (LuaJIT yields across xpcall).
+-- The body holds the creating coroutine: MoonLoader unrefs through its
+-- lua_State when the thread object is collected (see deps.thread).
 function safeThread(component, fn, ...)
+    local creator = coroutine.running()
     return lua_thread.create(function(...)
+        local _ = creator
         safeCall(component, fn, ...)
     end, ...)
 end
@@ -459,9 +417,8 @@ function M.wrap(component, fn)
     end
 end
 
--- Wrap every installed samp.events handler (entry + modules) so a handler
--- error is captured instead of killing the script. Call once, after every
--- module and the entry have assigned their handlers.
+-- Wraps every installed samp.events handler. Call once, after all handlers
+-- are assigned.
 function M.wrapSampEvents()
     local ok, sampev = pcall(require, 'samp.events')
     if not ok then return end
@@ -474,8 +431,7 @@ end
 
 -- ------------------------------------------------------------- crash scan
 
--- A hard crash (error that escaped every handler) ends up only in
--- moonloader.log. Report the most recent one once per unique crash.
+-- A hard crash appears only in moonloader.log; report the latest one once.
 local function scanMoonloaderLog()
     -- tail only: the log can grow to many MB with verbose scripts
     local f = io.open(core.workingDir .. "\\moonloader.log", "r")
@@ -533,8 +489,7 @@ function M.update()
                 tostring(val.id):sub(1, 8),
                 val.code == -1 and ("FAILED: " .. tostring(val.err)) or ("HTTP " .. val.code),
                 (val.code >= 300 and detail ~= "") and (" | " .. detail) or ""))
-            -- 2xx = delivered, 4xx = permanent (bad DSN/payload) - drop both;
-            -- anything else (network error, 5xx) is retried next session
+            -- 2xx delivered, 4xx permanent: drop. Network error or 5xx: retry next session.
             if event and (val.code < 200 or val.code >= 500) then
                 table.insert(queue, event)
             end
@@ -599,15 +554,13 @@ function M.getStats()
         sent = sentCount,
         lastResult = lastResult,
         integrity = edited.state,
-        -- the reason `remote` is false when a DSN IS configured and reporting
-        -- IS enabled, so /ab errors never reads as "silently broken"
+        -- why `remote` is false with a DSN set, so /ab errors doesn't read as broken
         heldBack = edited.state == "modified" and not cfg.reportModified,
         modifiedCount = #(edited.own or {}) + #(edited.runtime or {})
     }
 end
 
--- Queue a uniquely-tagged test event and send it on the next pump tick
--- (bypasses dedup via the timestamp in the message).
+-- Queues a timestamped test event (bypasses dedup), sent on the next pump.
 function M.sendTest()
     if not remoteReady() then
         if integrityState().state == "modified" and not cfg.reportModified then

@@ -1,32 +1,16 @@
 --[[
-    autobind.keybinds - what autobind's binds DO, and where they are edited.
-    Loaded with require() into the same Lua state as the main script.
-
-    The binds themselves go through the bind set every mod shares
-    (akacross.hotkeys, made in the entry over Keybinds): one poll, the same
-    gate, the shared row editor. This module owns the keyFunctions dispatch
-    table (file-local: the per-bind actions, including dynamically registered
-    locker kits), the editor rows, getKeybindKeys for chat lines, and the
-    one-row kit editor the lockers menu draws.
-
-    Until 1.8.32b68 autobind had an editor of its own (a card grid with a
-    Tap/Hold chip per key, ghost slots and a capture thread polling every key
-    each frame) and a dispatch loop of its own; both are the shared ones now.
-    A saved chord keeps its per-key types: the shared editor only rewrites
-    them when a bind is captured again.
-
-    lockersM: the lockers module is required here (loads it slightly before
-    the entry's own require - safe: lockers has no eager global reads at
-    load; entry still calls its .init(core) afterwards). Named lockersM
-    because `lockers` is the entry's runtime state table.
+    autobind.keybinds - what autobind's binds do. The binds go through the
+    shared akacross.hotkeys set (made in the entry over Keybinds); this module
+    owns the keyFunctions dispatch (including locker kits), the editor rows,
+    getKeybindKeys for chat lines and the lockers menu's kit editor row.
+    lockersM is not `lockers`: that is the entry's runtime state table.
 ]]
 
 local lockersM = require('autobind.lockers')
 
-local M = { _VERSION = '0.4.0', _COMPAT = '0.4.0' }  -- 0.4.0: dispatch and editor through the shared bind set (akacross.hotkeys)
+local M = { _VERSION = '0.4.1', _COMPAT = '0.4.0' }
 
--- autobind.vest loads after this module; the Accept/Offer keyFunctions
--- resolve it on first press (a cache hit - binds fire long after load)
+-- autobind.vest loads after this module: resolved on first press
 local vestM
 local function vest()
     vestM = vestM or require('autobind.vest')
@@ -177,7 +161,7 @@ local keyFunctions = {
     end,
 }
 
-local setLockerKeyFunctions -- forward declaration: setupLockerKeyFunctions calls it, defined below
+local setLockerKeyFunctions -- forward declaration
 
 local function setupLockerKeyFunctions()
     for name, _ in pairs(lockers) do
@@ -245,12 +229,8 @@ local function getKeybindKeys(bind)
     return table.concat(keys, " + ")
 end
 
---[[
-    The editor rows (akacross.keybinds): label, description, and the trigger
-    the last key gets when a chord is captured. Bike-Bind is a HOLD - it acts
-    for as long as the chord is down - so its trigger is KeyDown. The Menu row
-    is the set's own.
-]]
+-- Editor rows: label, description, and the last key's trigger on capture.
+-- Bike-Bind is a hold (KeyDown). The Menu row is the set's own.
 M.ROWS = {
     {label = "Accept", key = "Accept", desc = "Accepts a vest from someone. (Options are in Bodyguard Tab)"},
     {label = "Offer", key = "Offer", desc = "Offers a vest to someone. (Options are in Bodyguard Tab)"},
@@ -296,9 +276,7 @@ function M.renderKit(index)
     bindSet:render(kitRow)
 end
 
--- Wiring points: features (poll), entry (useSet, setupLockerKeyFunctions,
--- resetLockerKeyFunctions, renderKeybinds), chat (getKeybindKeys), lockers
--- (renderKit). keyFunctions and setLockerKeyFunctions are internal-only.
+-- Wiring: features (poll), entry, chat (getKeybindKeys), lockers (renderKit).
 M.setupLockerKeyFunctions = setupLockerKeyFunctions
 M.resetLockerKeyFunctions = resetLockerKeyFunctions
 M.getKeybindKeys = getKeybindKeys

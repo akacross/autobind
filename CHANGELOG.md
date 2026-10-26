@@ -5,6 +5,20 @@ Autobind versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b71] - 2026-10-26 - the shared runtime updates on its own
+
+### Changed
+- The akacross libraries autobind shares with the other akacross mods are
+  their own release (`gitlab.com/akacross/runtime`, 1.0.0): a fix to them
+  arrives as Shared runtime in Interface > Updates, without a new autobind.
+- The SetSpawnInfo memory patch at `0x460773` is no longer applied by
+  autobind: fixes.lua applies it (CRestart::AddHospitalRestartPoint
+  overflow), so keep fixes.lua installed for it.
+
+### Fixed
+- A rare crash in lua51.dll when a background task was cleaned up after the
+  task that started it had finished: `safeThread` keeps its creator alive.
+
 ## [1.8.32b70] - 2026-10-16 - out of the way of open.mp launcher 1.7's server browser
 
 ### Fixed

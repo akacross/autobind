@@ -1,17 +1,10 @@
 --[[
-    autobind.capture - turf/point capture helpers split out of autobind.lua.
-    Loaded with require() into the same Lua state as the main script.
-
-    De-globalized: all functions are module-local and exported on M
-    (features' functionsToRun captures captureM.createAutoCapture/
-    createGangZoneBounds, chat calls captureM.handleCapture, the entry calls
-    captureM.refreshGangZonePool). akacross.gangzones owns the pool cache;
-    fastmap.capture is a compatibility adapter over that same implementation.
-    Shared config state (autoCapture, Faction/Family, timers) still lives
-    in autobind.lua.
+    autobind.capture - turf/point capture helpers. akacross.gangzones owns the
+    pool cache; fastmap.capture is an adapter over the same implementation.
+    Shared config state (autoCapture, Faction/Family, timers) is the entry's.
 ]]
 
-local M = { _VERSION = '0.3.1' }
+local M = { _VERSION = '0.3.2' }
 
 local logM = require('akacross.log')
 local logCapture = logM.scope('capture')
@@ -31,12 +24,9 @@ local function createAutoCapture()
     ::skipAutoCapture::
 end
 
--- The SA-MP gangzone pool is freed/reallocated across (re)connects, so a
--- pointer captured once dangles after a reconnect and reading it faults
--- (crash on reconnect/quit). Re-fetch under a live gamestate check before
--- every read; drop the cache whenever we are not fully connected.
--- Module-owned cache; returns (gangZoneData, gangZonePoolPtr) so readers
--- (fastmap's overlay, the entry's startup log) never touch the raw state.
+-- The gangzone pool is reallocated across reconnects, so a cached pointer
+-- dangles: re-fetch under a live gamestate check before every read, and drop
+-- the cache when not connected. Returns (gangZoneData, gangZonePoolPtr).
 local gangZoneData
 
 local function refreshGangZonePool()
@@ -177,8 +167,7 @@ local function updateFaction(name, clear)
     factions.badges[factionData[name].color] = clear and nil or name
 end
 
--- Wiring points: features (createAutoCapture/createGangZoneBounds), chat
--- (handleCapture), entry (refreshGangZonePool, updateFaction).
+-- Wiring: features, chat (handleCapture), entry (refreshGangZonePool, updateFaction).
 M.createAutoCapture = createAutoCapture
 M.createGangZoneBounds = createGangZoneBounds
 M.refreshGangZonePool = refreshGangZonePool

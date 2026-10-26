@@ -1,23 +1,13 @@
 --[[
-    autobind.chat - server-message dispatch split out of autobind.lua.
-    Loaded with require() into the same Lua state as the main script.
-
-    Owns the per-server pattern/action tables (messageHandlersHRP/URP/LRP), the
-    setMessageHandlers selector, and the sampev.onServerMessage handler.
-    samp.events allows ONE handler per event per Lua state - this module is
-    now the single owner of onServerMessage; the entry must not define it.
-    sampev is required directly here (same cached instance the dependency
-    loop later injects as the _G.sampev global).
-
-    Self-sufficient at load time: this module owns clrRGBA (built below from
-    the colors lib) and requires its libs directly - the same cached
-    instances the dependency loop later injects as globals.
+    autobind.chat - server-message dispatch: the per-server pattern/action
+    tables, setMessageHandlers, and the single sampev.onServerMessage handler
+    (samp.events allows one per event per Lua state; the entry must not define it).
 ]]
 
 local sampev = require('samp.events')
 local colors = require('akacross.colors')
-local lockersM = require('autobind.lockers') -- cached (entry loads it earlier); NOT `lockers` - that's the entry's state table
-local featuresM = require('autobind.features') -- cached (entry loads it earlier); dialogIds + markDialogForResponse
+local lockersM = require('autobind.lockers') -- NOT `lockers`: that is the entry's state table
+local featuresM = require('autobind.features') -- dialogIds + markDialogForResponse
 local captureM = require('autobind.capture') -- cached (entry loads it earlier); handleCapture
 local vestM = require('autobind.vest') -- cached (entry loads it earlier); setDonorGuardTime
 local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); getKeybindKeys
@@ -26,7 +16,7 @@ local loginM = require('akacross.login')
 local rpM = require('akacross.rp') -- shared roleplay facts; observes the stream, never suppresses
 local pad = require('akacross.pad')
 
-local M = { _VERSION = '0.4.12' }  -- 0.4.12: game keys pressed through akacross.pad; 0.4.11: Unity Roleplay's (empty) table replaces Paraiso's; 0.4.10: chat gate from the entry's row; handlers follow rpM.onProfile
+local M = { _VERSION = '0.4.13' }
 
 local logM = require('akacross.log')
 local logChat = logM.scope('chat')
@@ -39,22 +29,10 @@ function M.init(core)
     shortName = core.shortName
 end
 
---[[
-    Login /stats: which replies autobind HIDES, and which it only READS.
-
-    A line one script returns false for never reaches the scripts loaded after
-    it, and autobind loads before PE-MENU, vstorage and wanted. Hiding from the
-    welcome line onward therefore swallowed whichever reply came first - PE-MENU
-    asks the moment the player spawns, before the login schedule sends - and
-    starved those scripts of the org line they authorise and identify from.
-
-    So statsCmdSent (hide) is armed only by a request autobind itself sent:
-    its own automatic send here, or /ab detectmode. The welcome only arms a
-    read, so mode is still detected from the first reply after login, whoever
-    asked for it, and that reply is left in chat for the scripts after us.
-    With the chat gate running, even our own reply reaches them: the hide is
-    applied for the client only (gate:route, below).
-]]
+-- Login /stats: statsCmdSent (hide) is armed only by a request autobind sent
+-- itself (the login send or /ab detectmode). The welcome arms a read only, so
+-- the reply stays in chat for PE-MENU, vstorage and wanted, which load after
+-- us and identify from it. With the chat gate, even our own reply reaches them.
 local statsAwaitingMode = false
 
 function M.onLoginStats(event)
@@ -70,8 +48,6 @@ function M.onLoginStats(event)
     -- The reply parser owns its delayed clear, including trailing lines.
 end
 
--- Chat-message color table. Module-local: only the handler tables below
--- (constructed at load) read it; nothing outside chat.lua uses it.
 local clrRGBA = {} -- onServerMessage color table
 for name, color in pairs(colors.list()) do
     local clrs = colors.convertColor(color, false, true, false)
@@ -132,13 +108,8 @@ local messageHandlersHRP = {
 
                 safeThread("thread:chat:2", function()
                     wait(0)
-                    --[[
-                        Welcome identifies the player; it does not mean the
-                        interior has streamed. loginM owns the pending request
-                        and waits for readiness, preventing the old collision
-                        with storage and wanted. Every state parses the reply
-                        whoever asked; autobind hides only its own (onLoginStats).
-                    ]]
+                    -- Welcome identifies the player, not that the interior has
+                    -- streamed: loginM owns the request and waits for readiness.
 
                     wait(500)
                     CurrentPlayerInfo.welcomeMessage[0] = true
@@ -151,13 +122,8 @@ local messageHandlersHRP = {
     },
     {
         name = "MOTD",
-        -- NOTE: factions.names is a string-keyed map, so table.concat over it
-        -- always yields "" (concat only reads the array part) - the old
-        -- dynamic concat contributed nothing. Written as the equivalent
-        -- literal so this table has no load-time dependency on entry state.
-        -- ([...] is a character CLASS in Lua patterns, not alternation; if
-        -- real faction-name matching is ever wanted, build the pattern inside
-        -- setMessageHandlers instead.)
+        -- factions.names is string-keyed, hence a literal. [...] is a
+        -- character class in Lua patterns, not alternation.
         pattern = "^([Family||LSFMD].+) MOTD: (.+)",
         color = clrRGBA["YELLOW"],
         action = function(type, motdMsg)
@@ -362,8 +328,7 @@ local messageHandlersHRP = {
 
             -- Format and return the modified radio chat message
             if playerName then
-                -- id is only formatted (%d), never passed to a native here;
-                -- -1 fallback preserves the prior display for unstreamed
+                -- -1 when unstreamed: the id is only formatted, never passed to a native
                 local playerId = resolvePlayerId(playerName:gsub("%s+", "_")) or -1
                 local divOrRank = skipDiv and rank or string.format("%s %s", div, rank)
                 return {
@@ -553,23 +518,7 @@ local messageHandlersHRP = {
                     return
                 end
 
-                --[[
-                    `family.enteredPoint[0]`, not a bare `enteredPoint`.
-
-                    That name has never been a global. It is a FIELD of the
-                    entry's `family` table (autobind.lua) and every other reader
-                    of it says so - capture.lua sets `family.enteredPoint[0]` on
-                    the way in and out of a point. This one site was written
-                    unqualified in the original upload and copied forward
-                    through every refactor since, so the second half of this
-                    condition read nil and was permanently FALSE: standing on a
-                    family point never accepted a vest, only the heal timer
-                    expiring did. Nothing threw, which is why it survived.
-
-                    The `[0]` is not optional. It is `new.bool(false)` cdata
-                    now, and a bare cdata is ALWAYS TRUTHY - dropping the index
-                    would swap this from never firing to always firing.
-                ]]
+                -- family.enteredPoint is cdata: index [0], a bare cdata is always truthy
                 if getCharArmour(ped) < 49 and sampGetPlayerAnimationId(ped) ~= 746 and ((accepter.enable[0] and not checkTimer(timers.Heal)) or (accepter.enable[0] and family.enteredPoint[0])) and not checkTimer(timers.Muted) then
                     sampSendChat("/accept bodyguard")
                     wait(1000)
@@ -882,8 +831,7 @@ local messageHandlersHRP = {
         color = clrRGBA["TEAM_BLUE_COLOR"],
         action = function(nickname, location)
             local cleanLocation = location:match("^%s*(.-)%s*$") or ""
-            -- resolvePlayerId -> nil when the requester isn't streamed (the
-            -- HQ-dispatch case); safeGetPlayerColor never touches a bad id
+            -- nil when the requester isn't streamed (HQ dispatch)
             local playerId = resolvePlayerId(nickname:gsub("%s+", "_"))
             local playerColor = safeGetPlayerColor(playerId)
             if playerId then
@@ -896,8 +844,7 @@ local messageHandlersHRP = {
                     setBuffer(backup.location, location)
                 end
             end
-            -- always render the line (streamed or not); only show the id
-            -- when known
+            -- show the id only when known
             local idText = playerId and string.format(" (%d)", playerId) or ""
             return {clrRGBA["WHITE"], string.format("{%06x}%s%s {%06x}is requesting immediate backup %s.", colors.stripAlpha(playerColor), nickname, idText, clr_GREY, (cleanLocation == "" and "out of the map or no location was provided" or string.format("at {%06x}%s", clr_YELLOW, cleanLocation)))}
         end
@@ -1426,13 +1373,8 @@ local messageHandlersHRP = {
     }
 }
 
---[[
-    Unity Roleplay: EMPTY, deliberately - a mock until its lines are captured.
-    Unity runs NGG's script, not Horizon Gaming's, so not one of Horizon's
-    patterns above is assumed to hold there (Horizon's own script started from
-    NGG, which is exactly what makes a borrowed pattern look plausible). Each
-    handler goes in when its line has been seen on the live server.
-]]
+-- Unity RP: empty until its lines are captured live. Unity runs NGG's script,
+-- so no Horizon pattern is assumed to hold.
 local messageHandlersURP = {
 
 }
@@ -1442,10 +1384,8 @@ local messageHandlersLRP = {
 }
 
 local messageHandlers = {}
--- Handlers bucketed by exact message color (altColor entries appear in both
--- buckets). onServerMessage fires for every chat line, so this avoids
--- scanning all ~120 handlers per message; order within a bucket matches the
--- original table order, preserving first-match semantics.
+-- Handlers bucketed by exact message color (altColor entries in both buckets);
+-- order within a bucket keeps first-match semantics.
 local handlersByColor = {}
 
 local function indexMessageHandlers()
@@ -1470,16 +1410,8 @@ local function indexMessageHandlers()
     end
 end
 
---[[
-    Which handler table belongs to which server, keyed by the profile id
-    akacross.rp reports.
-
-    The mapping is all that is autobind's here. "Which server am I on" used to
-    be answered in this function for a SECOND time - a list of names matched
-    independently of the entry's own `find("Paraiso")` a few hundred lines
-    away, and of every other mod on the runtime. Three answers to one question,
-    free to disagree after any server rename.
-]]
+-- Handler table per akacross.rp profile id. Which server this is belongs to
+-- akacross.rp; only the mapping is autobind's.
 local HANDLERS_BY_PROFILE = {
     hrp = function() return messageHandlersHRP end,
     urp = function() return messageHandlersURP end,
@@ -1489,9 +1421,8 @@ local HANDLERS_BY_PROFILE = {
 --- Called from rpM.onProfile: the handlers for the server akacross.rp attached.
 local function setMessageHandlers(profile)
     local pick = profile and HANDLERS_BY_PROFILE[profile.id]
-    -- Unknown server: leave whatever is loaded alone, exactly as before. There
-    -- is no sensible default - running one server's 109 patterns against
-    -- another's chat is worse than running none.
+    -- Unknown server: keep what is loaded. One server's patterns against
+    -- another's chat is worse than none.
     if not pick then return end
 
     messageHandlers = deepCopy(pick())
@@ -1499,25 +1430,15 @@ local function setMessageHandlers(profile)
     logChat.debug("message handlers set for %s", profile.name)
 end
 
---[[
-    Hiding a line (false) or rewriting it (a table) from here would also hide
-    or rewrite it for every script loaded after autobind - PE-MENU, vstorage,
-    wanted - since MoonLoader stops at the first false and later scripts read
-    the rewritten text. The chat gate applies it last instead, so they see the
-    line as the server sent it. When the gate cannot take a line, the handler's
-    own result is returned exactly as before. See akacross.chat_gate_core.
-]]
--- The entry's optional DEPENDENCIES row (akacross.chat_gate_client), the same
--- two lines as every mod's: no gate, the old return.
+-- Hiding (false) or rewriting (a table) here would do it for every script
+-- loaded after autobind too, so the chat gate applies the result last. Without
+-- the gate, the handler's result is returned directly. See akacross.chat_gate_core.
 local chatGateM = package.loaded['akacross.chat_gate_client']
 local chatGate = chatGateM and chatGateM.new() or nil
 
 function sampev.onServerMessage(color, text)
-    -- Shared roleplay facts (SPLIT_RP.md A3). Every Lua state sees this same
-    -- stream, so each mod split out of autobind derives mute/identity/org/mode
-    -- for itself instead of reaching for the entry's globals. This only
-    -- observes: it never returns and never suppresses, and it contains its own
-    -- errors so a bad profile pattern cannot break the chat pipeline.
+    -- Shared roleplay facts (SPLIT_RP.md A3): observes only, never suppresses,
+    -- and contains its own errors.
     loginM.feedRp(rpM.feed(color, text))
 
     local bucket = handlersByColor[color]
@@ -1528,7 +1449,7 @@ function sampev.onServerMessage(color, text)
         if #captures > 0 then
             local ok, result = safeCall(handler.label, handler.action, table.unpack(captures))
             if not ok then
-                -- matches the old behavior: a failing handler ends processing
+                -- a failing handler ends processing
                 logChat.error("handler %s failed: %s", handler.name, removeScriptPath(result))
                 return
             end
