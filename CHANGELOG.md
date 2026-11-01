@@ -5,6 +5,33 @@ Autobind versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b74] - 2026-11-01 - the time and weather overrides apply again
+
+### Fixed
+- Modify Time and Modify Weather did nothing: the server's time and weather
+  went through unchanged. Its SetPlayerTime and SetWeather handlers return
+  the replacement values as the table `samp.events` writes back.
+- Modify Time also holds against the server's SetWorldTime, which set the
+  hour on its own.
+
+## [1.8.32b73] - 2026-11-01 - its screen text joins the layout edit with the menu closed
+
+### Fixed
+- In a layout edit (/layout, or Edit all mods in any akacross mod), autobind's
+  screen text (Offered To/From, Peds, Auto Find, Last Backup, Badge) could
+  only be moved while autobind's menu was open: with it closed the text
+  showed its preview but had no outline and could not be grabbed. It is
+  outlined and editable in layout mode whether the menu is open or not.
+
+## [1.8.32b72] - 2026-11-01 - one notice while editing every mod's layout
+
+### Fixed
+- Edit all mods (Interface > Display > Layout) showed two notices at the top
+  of the screen: autobind's Done bar and the overlay host's /layout banner.
+  An edit of every mod's layout now has the banner alone, however it was
+  started; the Done bar is for editing autobind's layout by itself
+  (shared `window` 0.10.6).
+
 ## [1.8.32b71] - 2026-10-26 - the shared runtime updates on its own
 
 ### Changed

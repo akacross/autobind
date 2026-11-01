@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 script_name("autobind")
 script_description("Faction and family automation for SA-MP roleplay: vest offers, locker kits, capture timing, keybinds and a full settings UI.")
-script_version("1.8.32b71")
+script_version("1.8.32b74")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind")
 
@@ -1613,9 +1613,9 @@ editorM.init{
 -- selected element before it closes the settings window.
 windowM.addEscape(editorM.escapeArmed, editorM.escape)
 -- The editor draws into autobind's frame without being a registered window: keep
--- that frame composited when no menu is open.
+-- that frame composited when no menu is open, standalone or in layout mode.
 if windowM.addContent then
-    windowM.addContent(function() return editorM.standalone() and windowM.LAYER_WINDOW or nil end)
+    windowM.addContent(function() return editorM.editing() and windowM.LAYER_WINDOW or nil end)
 end
 
 -- Resolution-aware window sizes (docs/RESPONSIVE_UI_PLAN.md): the default sizes
@@ -2092,6 +2092,15 @@ function sampev.onSetPlayerTime(hour, minute)
         TimeAndWeather.serverMinute[0] = minute
         if TimeAndWeather.modifyTime[0] then
             return {TimeAndWeather.hour[0], TimeAndWeather.minute[0]}
+        end
+    end
+end
+
+function sampev.onSetWorldTime(hour)
+    if TimeAndWeather then
+        TimeAndWeather.serverHour[0] = hour
+        if TimeAndWeather.modifyTime[0] then
+            return {TimeAndWeather.hour[0]}
         end
     end
 end

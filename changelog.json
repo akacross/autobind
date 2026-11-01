@@ -1,6 +1,28 @@
 {
     "entries": [
         {
+            "version": "1.8.32b74",
+            "date": "11/01/26",
+            "changes": [
+                "Modify Time and Modify Weather work again: the server's time and weather no longer replace the ones you set.",
+                "Modify Time also holds when the server sets the world time."
+            ]
+        },
+        {
+            "version": "1.8.32b73",
+            "date": "11/01/26",
+            "changes": [
+                "Its screen text can be moved and edited in layout mode (/layout, or Edit all mods) without opening its menu first."
+            ]
+        },
+        {
+            "version": "1.8.32b72",
+            "date": "11/01/26",
+            "changes": [
+                "Edit all mods no longer shows two notices at the top of the screen: editing every mod's layout shows only the banner (Escape or /layout finishes), and the Done bar is for editing this mod's layout alone."
+            ]
+        },
+        {
             "version": "1.8.32b71",
             "date": "10/26/26",
             "changes": [
