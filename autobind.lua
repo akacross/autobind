@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 script_name("autobind")
 script_description("Faction and family automation for SA-MP roleplay: vest offers, locker kits, capture timing, keybinds and a full settings UI.")
-script_version("1.8.32b74")
+script_version("1.8.32b75")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind")
 
@@ -635,7 +635,10 @@ Settings = {
     uiScale = new.float(1.0), -- the user's UI-scale multiplier; 1.0 = resolution scaling only
     -- Whether a menu left open at quit reopens next launch. windows.json records
     -- the open state either way; this decides whether it is applied.
-    restoreOpenWindows = new.bool(true)
+    restoreOpenWindows = new.bool(true),
+    -- The screen text through ImGui instead of the game renderer, while the
+    -- overlay host draws it; without the host it is always the game's.
+    imguiText = new.bool(false)
 }
 
 -- Radio and audio: /gameradio, /playerradio, /hzradio, /loginmusic.
@@ -1593,7 +1596,8 @@ hudM.init{
     mousePos = mousePos,
     log = function(msg) logs.hud.warn(msg) end,
     -- the on-screen editor can run without the settings window open
-    editing = function() return editorM.editing() end
+    editing = function() return editorM.editing() end,
+    renderer = function() return Settings.imguiText[0] and 'imgui' or 'native' end
 }
 
 -- The text elements are edited on screen (autobind.ui.element_editor); the boxes

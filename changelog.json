@@ -1,6 +1,13 @@
 {
     "entries": [
         {
+            "version": "1.8.32b75",
+            "date": "11/06/26",
+            "changes": [
+                "Settings > Display > Screen text > ImGui renderer draws the screen text through ImGui instead of the game renderer: smoothed edges and proper transparency, as hud's ImGui renderer."
+            ]
+        },
+        {
             "version": "1.8.32b74",
             "date": "11/01/26",
             "changes": [

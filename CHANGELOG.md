@@ -5,6 +5,14 @@ Autobind versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b75] - 2026-11-06 - its screen text can be drawn through ImGui
+
+### Added
+- Settings > Display > Screen text > ImGui renderer: the screen text
+  (Offered To/From, Peds, Auto Find, Last Backup, Badge) is drawn through
+  ImGui instead of the game renderer, as hud's ImGui renderer does. It needs
+  the shared overlay host; without it the game renderer draws the text.
+
 ## [1.8.32b74] - 2026-11-01 - the time and weather overrides apply again
 
 ### Fixed

@@ -16,7 +16,7 @@
     newer hud.lua works under an older autobind.lua.
 ]]
 
-local M = { _VERSION = '0.7.4', _COMPAT = '0.7.0' }
+local M = { _VERSION = '0.8.0', _COMPAT = '0.7.0' }
 
 local render = require('akacross.render')
 local badgesM = require('akacross.badges')   -- the colour -> badge map every badge drawer shares
@@ -75,7 +75,15 @@ function M.init(opts)
     injected.mousePos = opts.mousePos or injected.mousePos
     injected.log = opts.log or injected.log
     injected.editing = opts.editing or injected.editing
+    injected.renderer = opts.renderer or injected.renderer
     return M
+end
+
+-- What the overlay host draws the text with: 'native' (the game renderer) or
+-- 'imgui'. Drawn here, without the host, it is always the game's.
+local function hostRenderer()
+    local r = injected.renderer and injected.renderer()
+    return r == 'imgui' and 'imgui' or 'native'
 end
 
 elementsConfig = function() return injected.elements or Elements end
@@ -424,8 +432,9 @@ local function drawElements()
     end
     -- send(): unchanged elements are kept, not resubmitted (an older client:
     -- plain submit).
-    local submitted = central and (overlay.send and overlay:send('native', commands)
-        or (not overlay.send and overlay:submit('native', commands)))
+    local backend = central and hostRenderer()
+    local submitted = central and (overlay.send and overlay:send(backend, commands)
+        or (not overlay.send and overlay:submit(backend, commands)))
     if central and not submitted then
         for _, args in ipairs(fallback) do render.draw(unpack(args)) end
     end
