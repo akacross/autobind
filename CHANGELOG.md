@@ -5,6 +5,12 @@ Autobind versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b77] - 2026-11-19 - built on runtime 1.2.0
+
+### Changed
+- Built on shared runtime 1.2.0, so it runs on the shared runtime again
+  instead of a pinned copy of 1.1.0.
+
 ## [1.8.32b76] - 2026-11-18 - built on runtime 1.1.0
 
 ### Changed

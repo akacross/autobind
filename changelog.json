@@ -1,6 +1,13 @@
 {
     "entries": [
         {
+            "version": "1.8.32b77",
+            "date": "11/19/26",
+            "changes": [
+                "Built on shared runtime 1.2.0, so it runs on the shared runtime again instead of a pinned copy of 1.1.0."
+            ]
+        },
+        {
             "version": "1.8.32b76",
             "date": "11/18/26",
             "changes": [
