@@ -1,5 +1,5 @@
 -- AutoBind's cdata/config adapter for the shared on-screen text editor.
-local M = { _VERSION = '0.2.3' }
+local M = { _VERSION = '0.2.4' }
 local shared = require('akacross.element_editor')
 local scaleM = require('akacross.scale')
 local ffi = require('ffi')
@@ -26,31 +26,48 @@ end
 local editor
 function M.init(opts)
     local hud, boxes = opts.hud, {}
+    -- items() runs every frame of an edit: each element keeps one table, refilled
+    local byKey, items, kept, NO_COLORS = {}, {}, {}, {}
+    local function keptFor(key)
+        local s = kept[key]
+        if s then return s end
+        -- shown: hud draws a switched-off element's text in preview mode
+        s = {key = key, label = TITLES[key] or key, shown = true, position = {}, box = {}, flags = {},
+             colorList = {{key = 'text', label = 'Label'}, {key = 'value', label = 'Value'}}}
+        for i, f in ipairs(FLAGS) do s.flags[i] = {key = f[1], label = f[2]} end
+        kept[key] = s
+        return s
+    end
     editor = shared.new{
         items = function()
             hud.boxes(boxes)
-            local byKey, items = {}, {}
+            for k in pairs(byKey) do byKey[k] = nil end
             for _, b in ipairs(boxes) do byKey[b.key] = b end
+            local n = 0
             for _, key in ipairs(hud.keys()) do
                 local c, b = hud.config(key), byKey[key]
                 if c then
-                    local flags, colors = {}, {}
-                    for _, f in ipairs(FLAGS) do
-                        flags[#flags + 1] = {key = f[1], label = f[2], value = c.flags[f[1]][0]}
-                    end
+                    local s = keptFor(key)
+                    n = n + 1
+                    items[n] = s
+                    for i, f in ipairs(FLAGS) do s.flags[i].value = c.flags[f[1]][0] end
                     if key ~= 'FactionBadge' and c.colors then
-                        colors = {{key = 'text', label = 'Label', value = c.colors.text},
-                                  {key = 'value', label = 'Value', value = c.colors.value}}
+                        s.colors = s.colorList
+                        s.colorList[1].value, s.colorList[2].value = c.colors.text, c.colors.value
+                    else
+                        s.colors = NO_COLORS
                     end
-                    items[#items + 1] = {
-                        key = key, label = TITLES[key] or key, text = b and b.text or '',
-                        -- shown: hud draws a switched-off element's text in preview mode
-                        enabled = c.enable[0], shown = true, position = {x = c.pos.x, y = c.pos.y},
-                        bounds = b and {left = b.left, top = b.top, width = b.w, height = b.h},
-                        align = str(c.align), font = str(c.font), size = c.size[0], flags = flags, colors = colors,
-                    }
+                    s.text, s.enabled, s.size = b and b.text or '', c.enable[0], c.size[0]
+                    s.position.x, s.position.y = c.pos.x, c.pos.y
+                    s.bounds = b and s.box or nil
+                    if b then s.box.left, s.box.top, s.box.width, s.box.height = b.left, b.top, b.w, b.h end
+                    -- the conversion allocates: only when the text changes
+                    local align, font = ffi.string(c.align), ffi.string(c.font)
+                    if align ~= s.rawAlign then s.rawAlign, s.align = align, str(c.align) end
+                    if font ~= s.rawFont then s.rawFont, s.font = font, str(c.font) end
                 end
             end
+            for i = n + 1, #items do items[i] = nil end
             return items
         end,
         setField = function(key, path, value)
@@ -103,4 +120,5 @@ M.selected    = forward('selected')
 M.escapeArmed = forward('escapeArmed')
 M.escape      = forward('escape')
 M.render      = forward('render')
+M.busyAt      = forward('busyAt')
 return M

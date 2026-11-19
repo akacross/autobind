@@ -31,11 +31,86 @@ per-mod version bumps.
 | snipertoys | `snipertoys.lua` | `0.1.7` | this file |
 | vstorage | `vstorage.lua` | `0.1.9` | this file |
 | wanted | `wanted.lua` | `0.2.9` | this file |
+| admintools | `admintools.lua` | `1.3.0` | `lib/admintools/changelog.json` |
 
 Versions are the values declared by each entry script on 2026-10-16. A shared
 runtime change does not automatically mean a mod's own version should be
 bumped; bump the entry only when that mod's published behavior or release
 payload changes.
+
+## 2026-11-15: a modifier key can be a bind by itself (not yet released)
+
+`akacross.keybinds` 0.4.4 and `akacross.hotkeys` 0.3.2. Rebinding used to
+wait forever on Shift, Ctrl or Alt, because a modifier only counted once
+another key followed it. Releasing the modifier with nothing else held now
+saves that key. Holding it and pressing another key is still a chord.
+Left and right are separate: the scan code tells the two Shifts apart, and
+the extended bit tells the two Ctrls and the two Alts apart.
+
+## 2026-11-15: runtime helpers from admintools (not yet released)
+
+- `akacross.player.timestep()` (CTimer::ms_fTimeStep) and
+  `akacross.player.bonePosition(ped, bone)` (CPed::GetBonePosition, one
+  reused buffer).
+- `akacross.hotkeys.repeatSteps(key)` / `clearRepeat(key)`: a held key's
+  repeat, one step on the press, a pause, then a ramp; a list of keys
+  shares one state.
+
+admintools uses them, and MoonLoader's `game.weapons` for weapon names;
+`utils/memory`, `utils/math`, `utils/strings` and `utils/tables` are gone.
+
+## 2026-11-15: mimgui is the only renderer (not yet released)
+
+MoonLoader's native drawing is gone; everything draws through mimgui
+(`akacross.draw` and its ImDrawList backend). Without mimgui nothing is
+drawn and the error is logged once; there is no native fallback.
+
+**Native functions no longer called anywhere:** `renderDrawBox`,
+`renderDrawBoxWithBorder`, `renderDrawLine`, `renderDrawPolygon`,
+`renderDrawTexture`, `renderLoadTextureFromFile`, `renderReleaseTexture`,
+`renderCreateFont`, `renderReleaseFont`, `renderFontDrawText`,
+`renderGetFontDrawTextLength`, `renderGetFontDrawHeight`.
+
+**Removed from the runtime:**
+- `akacross.draw`'s native backend; `draw.use('native')` is refused.
+  New primitives `draw.line` and `draw.circle` (laser aim, the GPS ribbon),
+  `draw.describeFont`, and text takes an optional `align`.
+- `akacross.render`'s font cache and drawing (`acquire`, `release`, `swap`,
+  `releaseAll`, `stats`, `describe`, `measure`, `height`, `draw`,
+  `drawAligned`). Flags, `plain` and alignment helpers stay.
+- draw_imgui sizes text from GDI directly (what MoonLoader's fonts were
+  built on), so text keeps its size without `renderCreateFont`.
+- The overlay host paints every stream with ImGui (a producer that still says
+  `native` is drawn the same way, with square corners); its `/layout` banner
+  and the `/perf` overlay draw with mimgui.
+
+**Removed options** (an old config that still has the key loads without an
+error and the key is dropped):
+- hud: `renderer` in `settings.json`, and the "ImGui renderer" checkbox.
+  `/hud render` reports the mimgui metrics only.
+- hitinformer: `Renderer` in the damage config, and its "ImGui renderer"
+  checkbox.
+- autobind: `imguiText` in the settings, and its "ImGui renderer" toggle.
+  Screen text goes to the overlay host as ImGui; without the host it is not
+  drawn.
+
+**Other scripts:** admintools' laser aim and fastmap's GPS world ribbon draw
+with mimgui.
+
+**Files:** `lib/akacross/{draw, draw_imgui, render, overlay_host,
+overlay_painter, overlay_queue, perf_host}.lua`; `hud.lua`,
+`lib/hud/settings.lua`; `hitinformer.lua`, `lib/hitinformer/settings.lua`;
+`autobind.lua`, `lib/autobind/{hud, ui/menus}.lua`; `fastmap.lua`,
+`lib/fastmap/gps/{init, render_map}.lua`; `admintools.lua`,
+`admintools/hacks/{laseraim}.lua`, `admintools/hacks.lua`; tests, with a
+shared stand-in backend in `lib/akacross/test/fake_draw.lua`.
+
+## 2026-11-15: admintools 1.3.0 on the shared runtime
+
+`admintools.lua` now boots, logs, saves and draws the way the other mods do:
+`deps.boot`, `akacross.config` (with a one-time copy of `config/pgrpadmin.ini`),
+the window registry, shared keybinds, and the offer-only updater. Duty still
+comes from the server's on-duty and off-duty SUCCESS lines. Not published.
 
 ## 2026-10-24: a changed overlay frame costs a tenth of the garbage (not yet released)
 

@@ -5,6 +5,22 @@ Autobind versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b76] - 2026-11-18 - built on runtime 1.1.0
+
+### Changed
+- Screen text (Offered To/From, Peds, Auto Find, Last Backup, Badge) always
+  draws through ImGui. The renderer setting is gone; a saved choice is dropped.
+- Unchanged screen text costs nothing per frame, and the slower main-loop
+  steps run 20 times a second instead of every frame.
+- Editing the screen text layout no longer allocates memory every frame.
+- Keybinds: left and right Shift, Ctrl and Alt are separate keys, and a
+  modifier on its own can be a bind.
+- Built on shared runtime 1.1.0: if a later runtime drops something this
+  version needs, it keeps running on its own copy of the older files.
+
+### Fixed
+- Textdraws with a model preview read their colors correctly.
+
 ## [1.8.32b75] - 2026-11-06 - its screen text can be drawn through ImGui
 
 ### Added

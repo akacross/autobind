@@ -3,9 +3,10 @@
     The entry's onD3DPresent calls drawElements/dragElements, settings code
     createFonts, ui/widgets createFont.
 
-    Fonts are refcounted and deduped through akacross.render (a widget firing
-    per keystroke never leaks a D3D font; elements on the same spec share
-    one). Text, visibility, width and alignment refresh on a 250 ms tick; the
+    Fonts are refcounted and deduped through akacross.draw (a widget firing
+    per keystroke never leaks a font; elements on the same spec share one).
+    The overlay host draws the text with mimgui; without the host nothing is
+    drawn. Text, visibility, width and alignment refresh on a 250 ms tick; the
     width is re-measured only when the text changes; position is never
     cached (dragging stays live). Dragging is one slot, hit-tested in reverse
     draw order (the element on top is the one grabbed). Each element's
@@ -16,9 +17,10 @@
     newer hud.lua works under an older autobind.lua.
 ]]
 
-local M = { _VERSION = '0.8.0', _COMPAT = '0.7.0' }
+local M = { _VERSION = '0.10.0', _COMPAT = '0.7.0' }
 
-local render = require('akacross.render')
+local render = require('akacross.render')   -- flags, plain, alignFactor
+local drawM = require('akacross.draw')
 local badgesM = require('akacross.badges')   -- the colour -> badge map every badge drawer shares
 local rpM = require('akacross.rp')           -- which server's map (cached: the entry set it up)
 local overlayClient = require('akacross.overlay_client')
@@ -67,7 +69,9 @@ end
 -- Wiring
 -- ---------------------------------------------------------------------------
 -- init{elements =, screenRes =, mousePos =, log =}, all optional: anything
--- omitted resolves from _G at use time.
+-- omitted resolves from _G at use time. hides = true: the entry calls
+-- hideElements() on every present it does not draw, so unchanged elements
+-- can stand on the overlay host without a call per frame.
 function M.init(opts)
     if type(opts) ~= 'table' then return M end
     injected.elements = opts.elements or injected.elements
@@ -75,16 +79,11 @@ function M.init(opts)
     injected.mousePos = opts.mousePos or injected.mousePos
     injected.log = opts.log or injected.log
     injected.editing = opts.editing or injected.editing
-    injected.renderer = opts.renderer or injected.renderer
+    injected.hides = opts.hides or injected.hides
+    if injected.hides and overlay and overlay.sticky then overlay:sticky(true) end
     return M
 end
 
--- What the overlay host draws the text with: 'native' (the game renderer) or
--- 'imgui'. Drawn here, without the host, it is always the game's.
-local function hostRenderer()
-    local r = injected.renderer and injected.renderer()
-    return r == 'imgui' and 'imgui' or 'native'
-end
 
 elementsConfig = function() return injected.elements or Elements end
 local function screenVec() return injected.screenRes or screenRes end
@@ -297,10 +296,10 @@ local function syncFont(slot)
     local key = name .. '\0' .. size .. '\0' .. flags
     if slot.font ~= nil and slot.fontKey == key then return slot.font end
 
-    local font = render.swap(slot.font, name, size, flags)
+    local font = drawM.swapFont(slot.font, name, size, flags)
     slot.font = font
     slot.fontKey = (font ~= nil) and key or nil
-    slot.height = render.height(font)
+    slot.height = drawM.height(font)
 
     -- A full refresh, text included: a new size keeps the string, so without it
     -- the width (alignment, drag box) would stay the old face's.
@@ -368,35 +367,47 @@ local function refresh(slot, now, preview)
 
     if text ~= slot.text then
         slot.text = text
-        slot.width = render.measure(slot.font, render.plain(text))
+        slot.width = drawM.measure(slot.font, text)
     end
-    -- Some builds answer 0 for the height at init; a zero height is a drag box
-    -- nobody can hit, so ask again here (a read, rate-limited by REFRESH).
-    if slot.height <= 0 then slot.height = render.height(slot.font) end
+    -- A font is measured once it is baked (the next mimgui frame); a zero
+    -- width or height is asked again here (a read, rate-limited by REFRESH).
+    if slot.width <= 0 then slot.width = drawM.measure(slot.font, text) end
+    if slot.height <= 0 then slot.height = drawM.height(slot.font) end
     slot.visible = true
 end
 
 -- ---------------------------------------------------------------------------
 -- Draw
 -- ---------------------------------------------------------------------------
--- `slot.width` is a GDI measurement, but the overlay host may draw with ImGui,
--- whose glyphs differ. With a host that supports it the element sends its
--- ANCHOR and alignment and the host aligns with its own measurement; while the
--- editor is open the host's widths come back for hit testing and clamping.
+-- With a host that supports it the element sends its ANCHOR and alignment and
+-- the host aligns with its own measurement; while the editor is open the
+-- host's widths come back for hit testing and clamping.
 local STREAM = 'autobind:elements'
 
 local function hitWidth(slot)
     return slot.drawnWidth or slot.width
 end
 
+-- shown: the host holds elements from this script, which a skipped present
+-- must take down (a stuck stream would stay).
+local shown = false
+
+--- This present draws no elements (paused, hidden chat, F10).
+local function hideElements()
+    if not shown then return end
+    shown = false
+    if overlay and overlay.releaseStream then overlay:releaseStream() end
+end
+
 local function drawElements()
-    if not bindElements() then return end
+    if not bindElements() then return hideElements() end
     if not overlay and type(import) == 'function' then
         overlay = overlayClient.new(STREAM, 200)
+        if injected.hides and overlay.sticky then overlay:sticky(true) end
     end
     local central = overlay and overlay:ready()
     local hostAligns = central and overlay.supports and overlay:supports('widths')
-    local commands, fallback = {}, {}
+    local commands = {}
 
     local preview = previewMode()
     local now
@@ -417,14 +428,11 @@ local function drawElements()
                     if central then
                         if hostAligns then
                             commands[#commands + 1] = {op = 'text', align = slot.factor, tag = i,
-                                args = {render.describe(font), slot.text, pos.x, pos.y, -1}}
+                                args = {drawM.describeFont(font), slot.text, pos.x, pos.y, -1}}
                         else
                             commands[#commands + 1] = {op = 'text',
-                                args = {render.describe(font), slot.text, x, pos.y, -1}}
+                                args = {drawM.describeFont(font), slot.text, x, pos.y, -1}}
                         end
-                        fallback[#fallback + 1] = {font, slot.text, x, pos.y, -1}
-                    else
-                        render.draw(font, slot.text, x, pos.y, -1)
                     end
                 end
             end
@@ -432,12 +440,9 @@ local function drawElements()
     end
     -- send(): unchanged elements are kept, not resubmitted (an older client:
     -- plain submit).
-    local backend = central and hostRenderer()
-    local submitted = central and (overlay.send and overlay:send(backend, commands)
-        or (not overlay.send and overlay:submit(backend, commands)))
-    if central and not submitted then
-        for _, args in ipairs(fallback) do render.draw(unpack(args)) end
-    end
+    local submitted = central and (overlay.send and overlay:send('imgui', commands)
+        or (not overlay.send and overlay:submit('imgui', commands)))
+    shown = submitted and true or false
 
     -- the host's widths, only while someone can drag (cheap, but not free)
     local widths = submitted and hostAligns and preview and overlay:widths(STREAM)
@@ -602,6 +607,7 @@ end
 M.createFont = createFont
 M.createFonts = createFonts
 M.drawElements = drawElements
+M.hideElements = hideElements
 M.dragElements = dragElements
 
 --- left/center/right offset for a width (for outside callers).
@@ -614,7 +620,7 @@ function M.releaseFonts()
     for i = 1, #order do
         local slot = order[i]
         if slot.font ~= nil then
-            render.release(slot.font)
+            drawM.releaseFont(slot.font)
             slot.font, slot.fontKey, slot.height = nil, nil, 0
         end
     end
@@ -628,7 +634,8 @@ function M.stats()
         if slot.cfg.enable[0] then enabled = enabled + 1 end
         if slot.visible then visible = visible + 1 end
     end
-    return {elements = #order, enabled = enabled, visible = visible, fonts = render.stats()}
+    local okStats, fonts = pcall(function() return require('akacross.draw_imgui').stats() end)
+    return {elements = #order, enabled = enabled, visible = visible, fonts = okStats and fonts or {}}
 end
 
 return M

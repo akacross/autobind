@@ -5,7 +5,7 @@
     state comes through M.init(core).
 ]]
 
-local M = { _VERSION = '0.4.2', _COMPAT = '0.4.0' }
+local M = { _VERSION = '0.4.3', _COMPAT = '0.4.0' }
 
 -- Bound once: these renderers run every frame their window is open.
 local imgui = require('akacross.mimgui')
@@ -257,9 +257,6 @@ local function renderDisplay()
     imgui.TextWrapped("Click any text on screen while this window is open to edit it, or drag it to move it.")
     if imgui.Button("Edit screen text") then editorM.open() end
     imgui_funcs.CustomTooltip("Hides this window while you edit, so it cannot cover the text. Done or Esc brings it back.")
-
-    sharedStyleM.toggle("ImGui renderer", "abImguiText", Settings.imguiText)
-    imgui_funcs.CustomTooltip("Draws the screen text through ImGui instead of the game renderer:\nsmoothed edges and proper transparency, as hud's ImGui renderer.\nNeeds the shared overlay, which every akacross mod brings; without\nit the text is drawn by the game renderer.")
 
     imgui.PopFont()
 end

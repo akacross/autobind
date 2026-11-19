@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 script_name("autobind")
 script_description("Faction and family automation for SA-MP roleplay: vest offers, locker kits, capture timing, keybinds and a full settings UI.")
-script_version("1.8.32b75")
+script_version("1.8.32b76")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind")
 
@@ -636,9 +636,6 @@ Settings = {
     -- Whether a menu left open at quit reopens next launch. windows.json records
     -- the open state either way; this decides whether it is applied.
     restoreOpenWindows = new.bool(true),
-    -- The screen text through ImGui instead of the game renderer, while the
-    -- overlay host draws it; without the host it is always the game's.
-    imguiText = new.bool(false)
 }
 
 -- Radio and audio: /gameradio, /playerradio, /hzradio, /loginmusic.
@@ -936,7 +933,9 @@ do
         dir = Paths.settings,
         log = function(msg) logs.config.warn(msg) end,
     })
-    cfg:register('settings', Settings, {schema = {version = 1, ranges = {uiScale = {0.5, 5.0}}}})
+    cfg:register('settings', Settings, {schema = {version = 1, ranges = {uiScale = {0.5, 5.0}},
+        -- the old renderer switch: mimgui is the only renderer
+        conform = function(t) t.imguiText = nil end}})
     cfg:register('radio', Radio, {schema = {version = 1}})
     cfg:register('automation', Automation, {schema = {version = 1}})
     cfg:register('family', Family, {schema = {version = 1}})
@@ -1597,7 +1596,7 @@ hudM.init{
     log = function(msg) logs.hud.warn(msg) end,
     -- the on-screen editor can run without the settings window open
     editing = function() return editorM.editing() end,
-    renderer = function() return Settings.imguiText[0] and 'imgui' or 'native' end
+    hides = true   -- d3dPresentTick calls hideElements when it skips the draw
 }
 
 -- The text elements are edited on screen (autobind.ui.element_editor); the boxes
@@ -1619,7 +1618,11 @@ windowM.addEscape(editorM.escapeArmed, editorM.escape)
 -- The editor draws into autobind's frame without being a registered window: keep
 -- that frame composited when no menu is open, standalone or in layout mode.
 if windowM.addContent then
-    windowM.addContent(function() return editorM.editing() and windowM.LAYER_WINDOW or nil end)
+    windowM.addContent(function() return editorM.editing() and windowM.LAYER_WINDOW or nil end,
+        function()   -- held away from the outlines
+            local x, y = getCursorPos()
+            if not editorM.busyAt(x, y, 16) then return windowM.IDLE_HZ end
+        end)
 end
 
 -- Resolution-aware window sizes (docs/RESPONSIVE_UI_PLAN.md): the default sizes
@@ -1834,34 +1837,48 @@ startup.runMain = function()
     local function claimsTick() claimSet:tick() end
     local function configPoll() cfg:poll(getGameTimer()) end
 
-    local function mainTick()
+    -- `slow`: the steps whose clocks count seconds (login, /stats, the claims,
+    -- errors, config) run 20 times a second, not every frame; input and the
+    -- feature timers (keybinds) stay every frame.
+    local SLOW_EVERY, slowAt = 0.05, -math.huge
+
+    local function mainTick(slow)
         -- Input is injected from the game thread, before GTA processes vehicle
         -- controls (D3D present is a frame late).
         timed('thread:autobind/bikeBind', bikeBindTick)
-        rpM.tick()   -- server detection, once a second until a profile is known
         timed('thread:autobind/chatGate', chatM.pumpGate)
-        timed('thread:autobind/login', loginM.tick)
-        isLoadingObjects[0] = loginM.loadingObjects() and true or false
-        timed('thread:autobind/stats', loginM.tickStats)
+        if slow then
+            rpM.tick()   -- server detection, once a second until a profile is known
+            timed('thread:autobind/login', loginM.tick)
+            isLoadingObjects[0] = loginM.loadingObjects() and true or false
+            timed('thread:autobind/stats', loginM.tickStats)
+        end
         local ok, result = timed('thread:autobind/features', safeCall, "main:listenToFunctions", featuresM.listenToFunctions)
         if not ok then
             logs.features.error("feature tick failed: %s", removeScriptPath(result))
         end
 
-        -- The badge and radio claims follow their settings at once (radio's
-        -- patch is rewritten when radio hands it back); the set re-reads the
-        -- registry every 2 s.
-        timed('thread:autobind/badgeClaim', hudM.syncBadgeClaim)
-        if radioSetUp then timed('thread:autobind/radio', core.setNoRadio, Radio.noRadio[0]) end
-        timed('thread:autobind/claims', claimsTick)
+        -- The badge and radio claims follow their settings within a slow step
+        -- (radio's patch is rewritten when radio hands it back); the set
+        -- re-reads the registry every 2 s.
+        if slow then
+            timed('thread:autobind/badgeClaim', hudM.syncBadgeClaim)
+            if radioSetUp then timed('thread:autobind/radio', core.setNoRadio, Radio.noRadio[0]) end
+            timed('thread:autobind/claims', claimsTick)
+            timed('thread:autobind/errors', errors.update)
+        end
 
         timed('thread:autobind/textures', pumpTextureLoader)
-        timed('thread:autobind/errors', errors.update)
     end
 
     while true do wait(0)
-        timed('thread:autobind/config', configPoll)
-        safeCall("main:tick", mainTick)
+        local now = os.clock()
+        local slow = now - slowAt >= SLOW_EVERY
+        if slow then
+            slowAt = now
+            timed('thread:autobind/config', configPoll)
+        end
+        safeCall("main:tick", mainTick, slow)
     end
 end
 
@@ -2174,15 +2191,19 @@ end
 
 -- Run protected: an error in onD3DPresent kills the whole script.
 local function d3dPresentTick()
-    if not isSampLoaded() or not isSampAvailable() or not isSampfuncsLoaded() then return end
+    if not isSampLoaded() or not isSampAvailable() or not isSampfuncsLoaded() then
+        return hudM.hideElements()
+    end
 
     if isPauseMenuActive() or sampIsScoreboardOpen() or sampGetChatDisplayMode() == 0 or isKeyDown(VK_F10) then
+        hudM.hideElements()
         goto skipOnD3DPresent
     end
 
     local ok, result = safeCall("d3d:drawElements", hudM.drawElements)
     if not ok then
         logs.hud.error("drawing the elements failed: %s", removeScriptPath(result))
+        safeCall("d3d:hideElements", hudM.hideElements)
         goto skipOnD3DPresent
     end
 
@@ -2233,7 +2254,7 @@ end
 
 function onWindowMessage(msg, wparam, lparam)
     -- An armed rebind takes the key first (Escape cancels it).
-    if bindSet:message(msg, wparam) then return end
+    if bindSet:message(msg, wparam, lparam) then return end
     safeCall("callback:onWindowMessage", windowMessageTick, msg, wparam, lparam)
 end
 
