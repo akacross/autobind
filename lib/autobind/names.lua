@@ -16,7 +16,7 @@ local NAME_PATTERN = '^[%w_%[%]%(%)%$@%.=]+$'
 -- Pre-profile defaults: tell an untouched legacy config from one worth migrating.
 local LEGACY_DEFAULT_NAMES = {Cross_Lynch = true, Allen_Lynch = true}
 
-local defaultUrl = 'https://gitlab.com/akacross/autobind/-/raw/beta/names.json'
+local defaultUrl = 'https://updates.akacross.com/akacross/autobind/-/raw/beta/names.json'
 
 local function normalize(name)
     if type(name) ~= 'string' then return nil end
@@ -112,7 +112,7 @@ local N = profiles.new({
     end,
 })
 
-N._VERSION = '0.1.1'
+N._VERSION = '0.1.2'
 
 -- The profile API, spelled out for readability and the static export audit
 -- (lib/akacross/test/exports.lua).

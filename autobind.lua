@@ -1,9 +1,9 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 script_name("autobind")
 script_description("Faction and family automation for SA-MP roleplay: vest offers, locker kits, capture timing, keybinds and a full settings UI.")
-script_version("1.8.32b78")
+script_version("1.8.32b79")
 script_authors("akacross")
-script_url("https://gitlab.com/akacross/autobind")
+script_url("https://github.com/akacross/autobind")
 
 -- Profiler first (akacross.perf): it has to see every wait() and event handler
 -- this script registers. Inert until /perf turns it on for every mod at once.
@@ -37,11 +37,11 @@ local scriptPath = thisScriptRef.path
 local scriptName = thisScriptRef.name
 local scriptVersion = thisScriptRef.version
 local scriptDesc = thisScriptRef.description
-local scriptUrl = (tostring(thisScriptRef.url or '')):gsub('/*$', '/')   -- script_url is the bare repo URL; branch URLs append to it
+local scriptUrl = 'https://updates.akacross.com/akacross/autobind/'   -- branch URLs append to it
 local defaultBranch = "beta"
 local shortName = "ab"
 local MOD_ID = 'autobind'
-local REPO_URL = 'https://gitlab.com/akacross/autobind'
+local REPO_URL = 'https://updates.akacross.com/akacross/autobind'
 local RELEASE_REF = scriptVersion   -- autobind's tags carry no 'v' (1.8.32b67)
 
 -- Exit gate: set in onScriptTerminate so the draw callback stops before the D3D
@@ -174,7 +174,7 @@ local function setBranch(branch)
     updateBranchUrls()
 end
 
-local assetsUrl = getBranchUrl("https://gitlab.com/akacross/assets/", "main")
+local assetsUrl = getBranchUrl("https://updates.akacross.com/akacross/assets/", "main")
 
 --[[
     The assets this release draws with, for the release manifest. Paths are
@@ -188,22 +188,22 @@ local ASSETS = {
     {
         -- Literal paths and URLs: the generator reads this table from the file.
         path = 'autobind/sa_skins.dds',
-        url = 'https://gitlab.com/akacross/assets/-/raw/main/sa_skins.dds',
+        url = 'https://updates.akacross.com/akacross/assets/-/raw/main/sa_skins.dds',
         lazy = true,
         fallback = {
             path = 'autobind/sa_skins.png',
-            url = 'https://gitlab.com/akacross/assets/-/raw/main/sa_skins.png',
+            url = 'https://updates.akacross.com/akacross/assets/-/raw/main/sa_skins.png',
         },
     },
     -- fAwesome5's icons and the UI face, synced at startup with every non-lazy
     -- asset (core.downloadImageFiles, by the manifest's hash).
     {
         path = 'fonts/fa-solid-900.ttf',
-        url = 'https://gitlab.com/akacross/autobind/-/raw/main/resource/fonts/fa-solid-900.ttf',
+        url = 'https://updates.akacross.com/akacross/autobind/-/raw/main/resource/fonts/fa-solid-900.ttf',
     },
     {
         path = 'fonts/SamsungSans-Medium.ttf',
-        url = 'https://gitlab.com/akacross/autobind/-/raw/main/resource/fonts/SamsungSans-Medium.ttf',
+        url = 'https://updates.akacross.com/akacross/autobind/-/raw/main/resource/fonts/SamsungSans-Medium.ttf',
     },
 }
 local Urls = {

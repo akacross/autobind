@@ -5,6 +5,13 @@ Autobind versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b79] - 2026-11-29 - updates from updates.akacross.com
+
+### Changed
+- Updates and repairs now come from updates.akacross.com, with GitHub as
+  the fallback when it is down; GitLab is no longer used. Built on shared
+  runtime 1.4.0.
+
 ## [1.8.32b78] - 2026-11-29 - built on runtime 1.3.0
 
 ### Changed

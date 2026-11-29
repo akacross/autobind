@@ -1,6 +1,13 @@
 {
     "entries": [
         {
+            "version": "1.8.32b79",
+            "date": "11/29/26",
+            "changes": [
+                "Updates and repairs now come from updates.akacross.com, with GitHub as the fallback when it is down; GitLab is no longer used. Built on shared runtime 1.4.0."
+            ]
+        },
+        {
             "version": "1.8.32b78",
             "date": "11/29/26",
             "changes": [
