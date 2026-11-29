@@ -5,7 +5,7 @@
     state comes through M.init(core).
 ]]
 
-local M = { _VERSION = '0.4.3', _COMPAT = '0.4.0' }
+local M = { _VERSION = '0.4.4', _COMPAT = '0.4.0' }
 
 -- Bound once: these renderers run every frame their window is open.
 local imgui = require('akacross.mimgui')
@@ -83,6 +83,7 @@ local SKINS_ATLAS = {
 local skinImageSizeVec = imgui.ImVec2(0, 0)
 local skinUv0 = imgui.ImVec2(0, 0)
 local skinUv1 = imgui.ImVec2(1, 1)
+local skinNoBg = imgui.ImVec4(0, 0, 0, 0)
 
 -- tint nil draws the skin at full colour.
 local function drawSkinImage(id, tint)
@@ -99,7 +100,7 @@ local function drawSkinImage(id, tint)
     skinImageSizeVec.x, skinImageSizeVec.y = skinImageSize.x, skinImageSize.y
     skinUv0.x, skinUv0.y = u0, v0
     skinUv1.x, skinUv1.y = u1, v1
-    imgui.Image(imguiTextures.skins, skinImageSizeVec, skinUv0, skinUv1, tint)
+    imgui.ImageWithBg(imguiTextures.skins, skinImageSizeVec, skinUv0, skinUv1, skinNoBg, tint)
 end
 
 local function skinGridColumns()
@@ -648,7 +649,7 @@ local function renderMainSettings()
                     -- The bar owns the selection; pageId follows it.
                     menu.Settings.pageId = button.id
                     lastDrawnPage = button.id
-                    if imgui.BeginChild('##abBody' .. button.id, bodySize(), false) then
+                    if imgui.BeginChild('##abBody' .. button.id, bodySize()) then
                         if button.render then
                             local okPage, result = pcall(button.render, mode)
                             if not okPage then
@@ -860,7 +861,7 @@ local function drawSkinGrid(ids, selected, onToggle)
     local stepX = skinImageSize.x + scaleM.f(6)
     local stepY = skinImageSize.y + (skinSpacing[0] / 4) + scaleM.f(5)
     local dl = imgui.GetWindowDrawList()
-    local accent = imgui.GetColorU32Vec4(Windows.colors.main)
+    local accent = imgui.GetColorU32_Vec4(Windows.colors.main)
     for index, skinId in ipairs(ids) do
         local posX = startPos.x + ((index - 1) % columns) * stepX
         local posY = startPos.y + math.floor((index - 1) / columns) * stepY
@@ -868,7 +869,7 @@ local function drawSkinGrid(ids, selected, onToggle)
         if imgui.IsRectVisible(skinImageSize) then
             if onToggle then
                 local isSelected = selected[tostring(skinId)] == true
-                imgui.PushIDInt(skinId)
+                imgui.PushID(skinId)
                 if imgui.InvisibleButton('##skincell', skinImageSize) then onToggle(skinId) end
                 imgui.PopID()
                 local hovered = imgui.IsItemHovered()
@@ -882,7 +883,7 @@ local function drawSkinGrid(ids, selected, onToggle)
                     local a, b = imgui.GetItemRectMin(), imgui.GetItemRectMax()
                     skinCellMin.x, skinCellMin.y = a.x - 1, a.y - 1
                     skinCellMax.x, skinCellMax.y = b.x + 1, b.y + 1
-                    dl:AddRect(skinCellMin, skinCellMax, accent, scaleM.f(4), 15, scaleM.f(2))
+                    dl:AddRect(skinCellMin, skinCellMax, accent, scaleM.f(4), scaleM.f(2))
                 end
             else
                 drawSkinImage(skinId)
@@ -916,7 +917,7 @@ local function drawNameChips(names, opts)
         else
             x = total
         end
-        imgui.PushIDStr(name)
+        imgui.PushID(name)
         chipSize.x, chipSize.y = w, 0
         if opts.onToggle then
             local isSelected = opts.selected[name] == true
@@ -1123,7 +1124,7 @@ local function renderProfileSidebar(K, user, viewing)
     for index, p in ipairs(user.profiles) do
         local isActive = index == user.active
         profFullSize.x, profFullSize.y = width, rowH
-        imgui.PushIDInt(index)
+        imgui.PushID(index)
         local rowY = imgui.GetCursorPosY()
         if imgui.Selectable('##profile', isActive, 0, profFullSize) then
             mod.setActive(index, viewing)
@@ -1285,7 +1286,7 @@ local function renderProfileEditor(K, user, viewing)
     imgui_funcs.CustomTooltip('Copy the ' .. K.words)
 
     imgui.Separator()
-    if imgui.BeginChild('##proflist', imgui.ImVec2(0, 0), false) then
+    if imgui.BeginChild('##proflist', imgui.ImVec2(0, 0)) then
         local items = profileItems(K, p)
         if p.source == 'manual' and ui.showPicker then
             K.drawPicker(K, p)
@@ -1309,12 +1310,12 @@ local function renderProfileWindow(K)
     end
     imgui.Spacing()
 
-    if imgui.BeginChild('##profsidebar', imgui.ImVec2(scaleM.f(PROFILE_SIDEBAR_W), 0), false) then
+    if imgui.BeginChild('##profsidebar', imgui.ImVec2(scaleM.f(PROFILE_SIDEBAR_W), 0)) then
         renderProfileSidebar(K, user, viewing)
     end
     imgui.EndChild()
     imgui.SameLine()
-    if imgui.BeginChild('##profeditor', imgui.ImVec2(0, 0), false, imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
+    if imgui.BeginChild('##profeditor', imgui.ImVec2(0, 0), imgui.ChildFlags.None, imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
         renderProfileEditor(K, user, viewing)
     end
     imgui.EndChild()
@@ -1339,7 +1340,7 @@ local function renderFactionSkins()
     imgui.TextDisabled('%s', 'These are the skins the factions you guard use. They are built into autobind and are only checked when "Use Skins" is on; otherwise guarding goes by player colour.')
     imgui.PopTextWrapPos()
     imgui.Separator()
-    if imgui.BeginChild('##factionskins', imgui.ImVec2(0, 0), false) then
+    if imgui.BeginChild('##factionskins', imgui.ImVec2(0, 0)) then
         if #skinList.list == 0 then
             emptyHint('No faction is being guarded right now.')
         else
@@ -1354,7 +1355,7 @@ local function renderSkins()
     local mode = _str(Settings.mode)
     imgui.PushFont(fontData.medium.ptr)
     imgui.SetCursorPos(cursorMenuPos)
-    if imgui.BeginChild('##skinsbody', imgui.ImVec2(0, 0), false, imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
+    if imgui.BeginChild('##skinsbody', imgui.ImVec2(0, 0), imgui.ChildFlags.None, imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
         if mode == "Faction" then
             renderFactionSkins()
         else
@@ -1370,7 +1371,7 @@ end
 local function renderNames()
     imgui.PushFont(fontData.medium.ptr)
     imgui.SetCursorPos(cursorMenuPos)
-    if imgui.BeginChild('##namesbody', imgui.ImVec2(0, 0), false, imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
+    if imgui.BeginChild('##namesbody', imgui.ImVec2(0, 0), imgui.ChildFlags.None, imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
         renderProfileWindow(namesKind)
         renderProfileConfirm(namesKind)
     end
@@ -1439,7 +1440,7 @@ end
 -- it returns), and both fonts are pushed and popped wholly inside the child
 -- (ImGui 1.92 checks stack sizes across Begin*/End*).
 local function renderATM()
-    local shown = imgui.BeginChild("##atm_content", atmChildSize, false,
+    local shown = imgui.BeginChild("##atm_content", atmChildSize, imgui.ChildFlags.None,
         imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse)
     if shown then
         imgui.PushFont(fontData.large.ptr)

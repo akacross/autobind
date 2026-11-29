@@ -4,7 +4,7 @@
     keybinds load earlier and bind it on first render.
 ]]
 
-local M = { _VERSION = '0.2.2' }
+local M = { _VERSION = '0.2.3' }
 
 -- render-path locals: these run per widget per frame
 local imgui = require('akacross.mimgui')
@@ -90,7 +90,7 @@ local function createFontMenuElement(name, title, element, disableColor)
 
     local ids = fontMenuIdsFor(title)
 
-    imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, fontMenuPadding)
+    imgui.PushStyleVar(imgui.StyleVar.WindowPadding, fontMenuPadding)
 
     imgui.Columns(7, ids.columns, false)
 
@@ -124,7 +124,7 @@ local function createFontMenuElement(name, title, element, disableColor)
     imgui.PushItemWidth(scaleM.f(68))
     if imgui.BeginCombo(ids.flags, "Flags") then
         for i = 1, #FONT_FLAG_NAMES do
-            imgui.PushStyleVarVec2(imgui.StyleVar.ItemSpacing, fontMenuItemSpacing)
+            imgui.PushStyleVar(imgui.StyleVar.ItemSpacing, fontMenuItemSpacing)
             if imgui.Checkbox(FONT_FLAG_NAMES[i], element.flags[FONT_FLAG_KEYS[i]]) then
                 hudM.createFont(name, element)
             end

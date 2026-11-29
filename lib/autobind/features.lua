@@ -13,7 +13,7 @@ local captureM = require('autobind.capture') -- loop bodies for functionsToRun
 local vestM = require('autobind.vest') -- vest send/accept loop bodies
 local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); createKeybinds loop body
 
-local M = { _VERSION = '0.2.12' }
+local M = { _VERSION = '0.2.13' }
 local loginM = require('akacross.login')
 
 local logM = require('akacross.log')
@@ -477,29 +477,46 @@ for _, item in ipairs(functionsToRun) do
     item.label = "loop:" .. item.name -- precomputed: this loop runs every frame
 end
 
+-- The soonest an enabled item can be due. The list was walked on every game
+-- frame to notice a 50 ms chat check; nothing in it is finer than that.
+local nextListen = 0
+
 local function listenToFunctions()
     local currentTime = os.clock()
+    if currentTime < nextListen then return end
     local onServer = sampGetGamestate() == 3
+    local soonest = currentTime + 0.5
     for _, item in ipairs(functionsToRun) do
-        if item.enabled and (onServer or not item.serverOnly) and (currentTime - item.lastRun >= item.interval) then
-            local ok = safeCall(item.label, item.func)
-            if not ok then
-                item.errorCount = (item.errorCount or 0) + 1
-                if item.errorCount >= 5 then
-                    logFeatures.error("%s disabled after repeated errors", item.name)
-                    item.enabled = false
+        if item.enabled then
+            local runs = onServer or not item.serverOnly
+            local due = item.lastRun + item.interval
+            if runs and currentTime >= due then
+                local ok = safeCall(item.label, item.func)
+                if not ok then
+                    item.errorCount = (item.errorCount or 0) + 1
+                    if item.errorCount >= 5 then
+                        logFeatures.error("%s disabled after repeated errors", item.name)
+                        item.enabled = false
+                    end
+                else
+                    item.errorCount = 0
                 end
-            else
-                item.errorCount = 0
-            end
 
-            if not item.didFirstRun then
-                item.didFirstRun = true
-                logFeatures.trace("%s started", item.name)
+                if not item.didFirstRun then
+                    item.didFirstRun = true
+                    logFeatures.trace("%s started", item.name)
+                end
+                item.lastRun = currentTime
+                due = currentTime + item.interval
+            elseif not runs then
+                -- Off the server this item does not run, and a due time in the
+                -- past would make the scan happen on every frame.
+                due = currentTime + item.interval
             end
-            item.lastRun = currentTime
+            if item.enabled and due < soonest then soonest = due end
         end
     end
+    nextListen = soonest
 end
 
 function sampev.onSendCommand(command)

@@ -5,7 +5,7 @@
     module to a local named `lockers`. updateLockersPrices has no callers.
 ]]
 
-local M = { _VERSION = '0.4.3' }
+local M = { _VERSION = '0.4.4' }
 
 local logM = require('akacross.log')
 local logLockers = logM.scope('lockers')
@@ -634,8 +634,8 @@ local function renderReservedPanel(name, w, h)
     reservedChildSize.y = h
 
     imgui.PushStyleColor(imgui.Col.ChildBg, imgui.ImVec4(1, 1, 1, 0.03))
-    imgui.PushStyleVarFloat(imgui.StyleVar.ChildRounding, scaleM.f(6))
-    if imgui.BeginChild("##locker_reserved_" .. name, reservedChildSize, true) then
+    imgui.PushStyleVar(imgui.StyleVar.ChildRounding, scaleM.f(6))
+    if imgui.BeginChild("##locker_reserved_" .. name, reservedChildSize, imgui.ChildFlags.Borders) then
         local innerW = w - imgui.GetStyle().WindowPadding.x * 2
         local heading = name == "BlackMarket" and "Spawn-inside" or "More features"
         imgui.SetCursorPosY(imgui.GetCursorPosY() + math.max((h - scaleM.f(52)) * 0.5, 0))
@@ -713,7 +713,7 @@ function createLockerMenu(name) -- assigns the forward-declared local above
     weaponChildSize = weaponChildSize or imgui.ImVec2(0, 0)
     weaponChildSize.x = weaponW
     weaponChildSize.y = panelH
-    if imgui.BeginChild("##locker_weapon_panel", weaponChildSize, false) then
+    if imgui.BeginChild("##locker_weapon_panel", weaponChildSize) then
         renderWeaponGrid(locker.Items, kit, locker.ExclusiveGroups, locker.maxSelections, locker.combineGroups)
     end
     imgui.EndChild()
@@ -729,8 +729,8 @@ function renderWipLocker(tab) -- assigns the forward-declared local above
     wipChildSize.y = imgui.GetContentRegionAvail().y - lockerEdgePad
 
     imgui.PushStyleColor(imgui.Col.ChildBg, imgui.ImVec4(1, 1, 1, 0.03))
-    imgui.PushStyleVarFloat(imgui.StyleVar.ChildRounding, scaleM.f(6))
-    if imgui.BeginChild("##locker_wip_" .. tab.key, wipChildSize, true) then
+    imgui.PushStyleVar(imgui.StyleVar.ChildRounding, scaleM.f(6))
+    if imgui.BeginChild("##locker_wip_" .. tab.key, wipChildSize, imgui.ChildFlags.Borders) then
         local innerW = wipChildSize.x - imgui.GetStyle().WindowPadding.x * 2
         imgui.SetCursorPosY(imgui.GetCursorPosY() + math.max((wipChildSize.y - scaleM.f(90)) * 0.5, 0))
 

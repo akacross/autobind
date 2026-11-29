@@ -5,6 +5,16 @@ Autobind versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b78] - 2026-11-29 - built on runtime 1.3.0
+
+### Changed
+- Error reports go through the shared runtime's HTTPS client instead of a
+  lane of their own.
+- The feature scan skips items that run every 50 ms or slower between their
+  turns, and deathtrace no longer allocates memory every frame.
+- Built on shared runtime 1.3.0: the interface code uses the Dear ImGui
+  1.93.1 API and runs on whichever mimgui build you picked.
+
 ## [1.8.32b77] - 2026-11-19 - built on runtime 1.2.0
 
 ### Changed

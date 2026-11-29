@@ -7,33 +7,107 @@ workspace's runtime and do not have separate release-history files, so this
 page records the current version inventory and shared changes without inventing
 per-mod version bumps.
 
+## 2026-11-29 releases: runtime 1.3.0 and every mod on the 1.93.1 API
+
+Runtime 1.3.0 ships `akacross.net` (net.dll: static libcurl over Schannel,
+then LuaSocket lanes, then `downloadUrlToFile`) under `downloads` 1.2.0, and
+`mimgui/compat193`, which runs code written for the Dear ImGui 1.93.1 API on
+the 1.72 and 1.92.8 builds. The 1.93.1 build itself (`mimgui/v1_93_1`) ships
+as a third choice in `mimgui/settings.lua`; the default stays 1.72. The 1.92.8 cdefs
+pack `ImGuiBoxSelectState.KeyMods` as MS bitfields now, so later
+`ImGuiContext` fields line up.
+
+Released on it, each with its UI code ported to the 1.93.1 API:
+autobind 1.8.32b78 (error reports through `akacross.net`, feature scan and
+deathtrace without per-frame allocation), autologin 0.3.9, badge 0.4.11
+(the label redraws only when it changes), driving 0.1.16, fastmap 0.2.12
+(the minimap holds unless a 3D GPS route draws), hitinformer 2.1.4, hud
+1.4.57, keybinds 0.2.7, Script-Helper 1.12, sensitivity 0.5.6, radio 2.2.6,
+vstorage 0.1.12 and wanted 0.2.12.
+
+## fixes 0.27.6, and the work on top of it (2026-11-24)
+
+`fixes.lua` is `script_version("0.27.6")`. There is no 0.26.2 through 0.26.7
+in this tree: 0.26.1 is followed by 0.27.0. The four commits after 0.27.6 are
+not a new version yet. Detail of the patches is in
+[MEMORY_FIXES.md](MEMORY_FIXES.md). The frame-cost notes are in
+[PERF.md](PERF.md).
+
+**0.27.6.** Car glass stays. A car that found the 200-link alpha list full
+was drawn at once and lost its glass and light covers. `glasslist` grows
+that list (`alpha7`, `alpha8`). `glassdepth` draws the opaque meshes, then
+the blended ones without depth writes. `glasssort` keys each part by its own
+distance. `farsideparts` stops cars past 20 m from skipping the far-side
+parts. `widesky` widens the sky quads with the field of view. `mirroraa`
+builds the mirror buffer without multisampling. `lightslot` moves the
+car-paint specular light to slot 7, and stands down when SilentPatch already
+moved it to slot 8.
+
+**Not versioned yet.**
+
+- The single-player wasted respawn does not run. Three seconds after a fall
+  death the game teleported the player to the closest hospital. That list is
+  kept empty, so the point was unset and the next life started at 0, 0,
+  falling from the sky, with health refilled (2026-11-24 16:38, after a death
+  at 1288.6, -1399.5). A dead ped (`0x442CEF`) and a dying ped that is stuck
+  (`0x442CFD`) jump to the arrest test instead. The server's respawn stands.
+- A known player teleport is kept. The position guard was storing 0, 0, 0,
+  where a ped is born, and putting the ped back there over a `SetPlayerPos`
+  or `SetPlayerPosFindZ` that had passed the range check. That origin is not
+  stored over a real position. The teleport is written into the slot before
+  SA-MP applies it.
+- A NaN ped is put back to its last finite position before the follow camera
+  runs, including after a respawn replaces the ped. The camera is placed
+  behind that position.
+- Deathtrace reads the player ped from a cached pointer and no longer
+  allocates a timer cast every frame.
+
+**0.27.0 through 0.27.5.**
+
+- **0.27.5.** `rollwheels` scales the push that puts a slow car back onto its
+  wheels, so a car on its side does not flip over at a high frame rate.
+- **0.27.4.** `poollimits` raises the object-instance list from 12000 to 90000.
+- **0.27.3.** `misc39` follows a mod's hook inside `FindTextureCB`, so wheels
+  textured from `vehicle2.txd` and the like keep their textures. The square
+  weapon icon ships off.
+- **0.27.2.** `poollimits.asi` raises 23 pool sizes before the game builds
+  them, and again inside `CPools::Initialise` where SA-MP writes its own
+  smaller sizes. Anisotropic textures magnify linearly. Widescreen modes are
+  the `widemodes` option.
+- **0.27.1.** `planesteer4` hooks only the rudder's `fmul`, so it no longer
+  covers a jump target and faults every plane but the Vortex.
+- **0.27.0.** HighFpsFixes' frame-rate rows (timers, vehicles, cameras,
+  weapons, effects), standing down when that ASI already fixes the same
+  thing. The spectate camera does not fault when the followed ped has no
+  primary task.
+
 ## Current versions
 
 | Mod | Entry file | Current version | Changelog source |
 | --- | --- | --- | --- |
-| autobind | `autobind.lua` | `1.8.32b70` | [CHANGELOG.md](../CHANGELOG.md) |
-| autofps | `autofps.lua` | `0.5.5` | this file |
-| autologin | `autologin.lua` | `0.3.6` | this file |
-| badge | `badge.lua` | `0.4.7` | this file |
+| autobind | `autobind.lua` | `1.8.32b78` | [CHANGELOG.md](../CHANGELOG.md) |
+| autofps | `autofps.lua` | `0.5.7` | this file |
+| autologin | `autologin.lua` | `0.3.9` | this file |
+| badge | `badge.lua` | `0.4.11` | this file |
 | camera | `camera.lua` | `0.1.3` | this file |
 | carbCrosshair | `carbCrosshair.lua` | `1.2.1` | this file |
 | litefoot | `csgo.lua` | `3.0` | this file |
-| driving | `driving.lua` | `0.1.11` | this file |
-| fastmap | `fastmap.lua` | `0.2.7` | this file |
+| driving | `driving.lua` | `0.1.16` | this file |
+| fastmap | `fastmap.lua` | `0.2.12` | this file |
 | gamesettings | `gamesettings.lua` | `0.2.1` | this file |
-| hud | `hud.lua` | `1.4.52` | this file |
-| hitinformer | `hitinformer.lua` | `2.0.3` | this file |
-| keybinds | `keybinds.lua` | `0.2.4` | this file |
-| radio | `radio.lua` | `2.2.3` | [CHANGELOG.md](../CHANGELOG.md) |
-| scriptHelper | `!scriptHelper.lua` | `1.9` | this file |
-| sensitivity | `sensitivity.lua` | `0.5.3` | this file |
+| hud | `hud.lua` | `1.4.57` | this file |
+| hitinformer | `hitinformer.lua` | `2.1.4` | this file |
+| keybinds | `keybinds.lua` | `0.2.7` | this file |
+| radio | `radio.lua` | `2.2.6` | [CHANGELOG.md](../CHANGELOG.md) |
+| scriptHelper | `!scriptHelper.lua` | `1.12` | this file |
+| sensitivity | `sensitivity.lua` | `0.5.6` | this file |
 | sprint | `sprint.lua` | `1.3` | this file |
-| snipertoys | `snipertoys.lua` | `0.1.7` | this file |
-| vstorage | `vstorage.lua` | `0.1.9` | this file |
-| wanted | `wanted.lua` | `0.2.9` | this file |
-| admintools | `admintools.lua` | `1.3.0` | `lib/admintools/changelog.json` |
+| snipertoys | `snipertoys.lua` | `0.2.0` | this file |
+| vstorage | `vstorage.lua` | `0.1.12` | this file |
+| wanted | `wanted.lua` | `0.2.12` | this file |
+| admintools | `admintools.lua` | `1.5.2` | `/mnt/data/Projects/samp/admintools` |
 
-Versions are the values declared by each entry script on 2026-10-16. A shared
+Versions are the values declared by each entry script on 2026-11-29. A shared
 runtime change does not automatically mean a mod's own version should be
 bumped; bump the entry only when that mod's published behavior or release
 payload changes.

@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 script_name("autobind")
 script_description("Faction and family automation for SA-MP roleplay: vest offers, locker kits, capture timing, keybinds and a full settings UI.")
-script_version("1.8.32b77")
+script_version("1.8.32b78")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/autobind")
 
@@ -2644,7 +2644,7 @@ perfStats = {
 -- GetDrawData in the draw callback would be invalid. Context-wide counts.
 local function perfTextureStatus(counts)
     for i = 1, 5 do counts[i] = 0 end
-    if imgui._IMGUI_VERSION ~= '1.92.8' then return end
+    if (imgui._IMGUI_VERSION or '1.72') == '1.72' then return end
     local textures = imgui.GetPlatformIO().Textures
     for i = 0, textures.Size - 1 do
         local status = tonumber(textures.Data[i].Status) + 1
@@ -2655,9 +2655,9 @@ end
 local function perfDrawData()
     local data = imgui.GetDrawData()
     if data == nil or not data.Valid then return end
-    local modern = imgui._IMGUI_VERSION == '1.92.8'
+    local modern = (imgui._IMGUI_VERSION or '1.72') ~= '1.72'
     local commands, vertexCapacity, indexCapacity = 0, 0, 0
-    for i = 0, data.CmdListsCount - 1 do
+    for i = 0, (modern and data.CmdLists.Size or data.CmdListsCount) - 1 do
         local list = modern and data.CmdLists.Data[i] or data.CmdLists[i]
         commands = commands + list.CmdBuffer.Size
         vertexCapacity = vertexCapacity + list.VtxBuffer.Capacity

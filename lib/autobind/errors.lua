@@ -4,18 +4,18 @@
 
       - safeCall/wrap: full traceback to logs/autobind/errors-YYYY-MM-DD.log;
         duplicates are counted, not re-reported; with a DSN, events are POSTed
-        from a lanes worker so the game thread never blocks.
+        through akacross.net (net.dll, else LuaSocket in a lane), polled from
+        the main loop so the game thread never blocks.
       - Unsent events persist to errors_pending.json and retry next start.
       - init scans moonloader.log for a hard crash of this script, reported once.
 
     Config: config/autobind/errors.json
       { "enabled": true, "dsn": "", "includeNickname": false, "maxPerSession": 20 }
 
-    lanes is required lazily: the plain-luajit require smoke has no lanes.core,
-    and akacross.downloads must make the first lanes.configure() call.
+    akacross.net is required lazily, on the first send.
 ]]
 
-local M = { _VERSION = '0.1.4' }
+local M = { _VERSION = '0.2.0' }
 
 -- Public DSN; config/autobind/errors.json overrides it per install.
 local DEFAULT_DSN = ""
@@ -34,12 +34,13 @@ local cfg = {
 local sessionStart = os.clock()
 local seen = {}          -- dedup: key -> count
 local queue = {}         -- events awaiting send
-local inFlight = {}      -- id -> event (sent, awaiting worker result)
+local inFlight = {}      -- id -> event (sent, awaiting its result)
+local requests = {}      -- id -> akacross.net request
 local sentCount = 0
 local nextPump = 0
 local lastResult = nil   -- {code, err, when} of the most recent delivery attempt
 local dsnInfo = nil
-local lanes = nil        -- lazy; see header
+local net = nil          -- lazy; see header
 
 local function configPath()  return core.Paths.settings .. "errors.json" end
 local function pendingPath() return core.Paths.settings .. "errors_pending.json" end
@@ -82,8 +83,7 @@ local function saveConfig()
     if encoded then writeFile(configPath(), encoded) end
 end
 
--- Persists the queue and in-flight events, so a dead lane or a hard crash
--- doesn't lose them.
+-- Persists the queue and in-flight events, so a hard crash doesn't lose them.
 local function savePending()
     local capped = {}
     for _, event in pairs(inFlight) do
@@ -267,71 +267,14 @@ local function buildEvent(component, message, traceback, level)
     return event
 end
 
--- ------------------------------------------------------ background worker
+-- ------------------------------------------------------------- transport
 
-local function ensureWorker()
-    if _G['lanes.error_reporter'] then return _G['lanes.error_reporter'] end
-
-    local okLanes, lanesMod = pcall(require, 'lanes')
-    if not okLanes then return nil end
-    lanes = lanesMod
-    if lanes.configure then pcall(lanes.configure) end
-
-    local okLinda, linda = pcall(lanes.linda)
-    if not okLinda then return nil end
-
-    local reporter_gen = lanes.gen('*', {
-        package = {
-            path = package.path,
-            cpath = package.cpath,
-        },
-    },
-    function(linda)
-        local http = require('socket.http')
-        local https = require('ssl.https')
-        local ltn12 = require('ltn12')
-        -- a hung POST must never block the lane forever: shutdown joins it
-        http.TIMEOUT = 10
-        https.TIMEOUT = 10
-        while true do
-            local key, val = linda:receive(0.5, 'report', 'shutdown')
-            if key == 'shutdown' then break end
-            if key == 'report' and val then
-                local request = (val.url:find("^https") and https or http).request
-                local response = {}
-                -- luasocket: returns (1, code, headers, status) or (nil, errmsg)
-                local okReq, res, code = pcall(request, {
-                    url = val.url,
-                    method = "POST",
-                    headers = {
-                        ["Content-Type"] = "application/x-sentry-envelope",
-                        ["Content-Length"] = tostring(#val.body),
-                        ["X-Sentry-Auth"] = val.auth
-                    },
-                    source = ltn12.source.string(val.body),
-                    sink = ltn12.sink.table(response)
-                })
-                local numCode = okReq and tonumber(code) or nil
-                local errText = nil
-                if not okReq then
-                    errText = tostring(res)
-                elseif not res then
-                    errText = tostring(code) -- request-level failure (dns, tls, timeout)
-                end
-                linda:send('report_result', {
-                    id = val.id,
-                    code = numCode or -1,
-                    err = errText,
-                    body = table.concat(response):sub(1, 300)
-                })
-            end
-        end
-    end)
-
-    local ok, laneOrErr = pcall(reporter_gen, linda)
-    if not ok then return nil end
-    _G['lanes.error_reporter'] = { lane = laneOrErr, linda = linda }
-    return _G['lanes.error_reporter']
+local function transport()
+    if net == nil then
+        local ok, mod = pcall(require, 'akacross.net')
+        net = (ok and type(mod) == 'table' and type(mod.request) == 'function') and mod or false
+    end
+    return net or nil
 end
 
 local function remoteReady()
@@ -474,23 +417,25 @@ function M.update()
 
     integrityState() -- first tick pays for the hashing; every later one is free
 
-    local worker = _G['lanes.error_reporter']
-
     -- drain results
-    if worker then
-        while true do
-            local ok, key, val = pcall(worker.linda.receive, worker.linda, 0, 'report_result')
-            if not ok or not key or not val then break end
-            local event = inFlight[val.id]
-            inFlight[val.id] = nil
-            lastResult = { code = val.code, err = val.err, when = os.date("%H:%M:%S") }
-            local detail = val.err or (val.body ~= "" and val.body) or ""
+    for id, req in pairs(requests) do
+        local state, info = req:poll()
+        if state ~= 'pending' then
+            requests[id] = nil
+            local event = inFlight[id]
+            inFlight[id] = nil
+            info = info or {}
+            local code = (state == 'done' and tonumber(info.code)) or -1
+            local err = state ~= 'done' and tostring(info.error or 'failed') or nil
+            local body = (req.body or ''):sub(1, 300)
+            lastResult = { code = code, err = err, when = os.date("%H:%M:%S") }
+            local detail = err or body
             logError("delivery", string.format("event %s -> %s%s",
-                tostring(val.id):sub(1, 8),
-                val.code == -1 and ("FAILED: " .. tostring(val.err)) or ("HTTP " .. val.code),
-                (val.code >= 300 and detail ~= "") and (" | " .. detail) or ""))
+                tostring(id):sub(1, 8),
+                code == -1 and ("FAILED: " .. tostring(err)) or ("HTTP " .. code),
+                (code >= 300 and detail ~= "") and (" | " .. detail) or ""))
             -- 2xx delivered, 4xx permanent: drop. Network error or 5xx: retry next session.
-            if event and (val.code < 200 or val.code >= 500) then
+            if event and (code < 200 or code >= 500) then
                 table.insert(queue, event)
             end
             savePending()
@@ -499,35 +444,44 @@ function M.update()
 
     -- send one event per tick
     if #queue > 0 and remoteReady() and sentCount < cfg.maxPerSession then
-        worker = worker or ensureWorker()
-        if worker then
+        local http = transport()
+        if http then
             local event = table.remove(queue, 1)
             local eventJson = jsonEncode(event)
             local body = eventJson and buildEnvelope(event, eventJson)
             if body then
-                inFlight[event.event_id] = event
-                sentCount = sentCount + 1
-                worker.linda:send('report', {
-                    id = event.event_id,
+                local ok, req = pcall(http.request, {
                     url = dsnInfo.envelopeUrl,
-                    auth = dsnInfo.auth,
-                    body = body
+                    method = "POST",
+                    headers = {
+                        ["Content-Type"] = "application/x-sentry-envelope",
+                        ["X-Sentry-Auth"] = dsnInfo.auth
+                    },
+                    body = body,
+                    timeout = 10,
+                    maxRetries = 1,
+                    anyStatus = true
                 })
+                if ok and req then
+                    inFlight[event.event_id] = event
+                    requests[event.event_id] = req
+                    sentCount = sentCount + 1
+                else
+                    table.insert(queue, 1, event) -- no transport now; kept for next session
+                end
             end
             savePending()
         end
     end
 end
 
+-- In-flight events stay in errors_pending.json and go again next session
+-- (Sentry drops a repeated event_id).
 function M.shutdown()
     savePending()
-    local worker = _G['lanes.error_reporter']
-    if worker then
-        pcall(function() worker.linda:send('shutdown', true) end)
-        if worker.lane and type(worker.lane.join) == "function" then
-            pcall(function() worker.lane:join(2) end) -- bounded: never hang script unload on a stuck request
-        end
-        _G['lanes.error_reporter'] = nil
+    for id, req in pairs(requests) do
+        pcall(req.cancel, req)
+        requests[id] = nil
     end
 end
 
