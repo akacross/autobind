@@ -1,6 +1,14 @@
 {
     "entries": [
         {
+            "version": "1.8.32b80",
+            "date": "11/30/26",
+            "changes": [
+                "/ab errors on shares error reports with akacross.com so they can be fixed; /ab errors off stops it, and /ab errors test sends a test report. Reports are off until you turn them on, and the choice covers every akacross mod.",
+                "Error reporting moved into the shared runtime (1.4.2); errors are still written to logs\\autobind\\ either way."
+            ]
+        },
+        {
             "version": "1.8.32b79",
             "date": "11/29/26",
             "changes": [

@@ -5,7 +5,7 @@
     injects the entry locals /version needs.
 ]]
 
-local M = { _VERSION = '0.4.10' }
+local M = { _VERSION = '0.4.11' }
 
 local logM = require('akacross.log')
 local cmdM = require('akacross.commands')   -- cached: the entry's DEPENDENCIES row loads it first
@@ -678,7 +678,7 @@ local autobindCommands = {
                 {cmd = "detectmode", desc = "Delects the mode"},
                 {cmd = "saveall", desc = "Saves all configs"},
                 {cmd = "loadall", desc = "Loads all configs"},
-                {cmd = "errors", desc = "Shows error stats; 'toggle' switches remote reporting"},
+                {cmd = "errors", desc = "Error stats; 'on'/'off' shares error reports with akacross.com (all mods)"},
                 {cmd = "perf", desc = "Toggles the UI performance overlay (frame ms, allocations, per-window cost)"},
                 {cmd = "cursor", desc = "Shows cursor/input refcounts and which guard is suppressing the cursor"}
             }
@@ -974,43 +974,19 @@ local autobindCommands = {
         end
     end,
     ["errors"] = function(newParams, cmd, alias)
+        -- akacross.errors: /ab errors [on|off|test]. Reporting is off until the
+        -- player turns it on, and the choice covers every akacross mod.
         local errors = require('autobind.errors')
-        if newParams:match("^toggle$") then
+        errors.command(newParams, function(text) formattedAddChatMessage(text, clr_GREY) end,
+            "/" .. alias .. " " .. cmd)
+        if #newParams < 1 then
             local stats = errors.getStats()
-            errors.setEnabled(not stats.enabled)
-            formattedAddChatMessage(string.format("Error reporting is now %s.", not stats.enabled and "enabled" or "disabled"))
-        elseif newParams:match("^test$") then
-            local ok, reason = errors.sendTest()
-            formattedAddChatMessage(ok
-                and "Test event queued - check '/" .. alias .. " " .. cmd .. "' in a few seconds for the delivery result."
-                or "Cannot send test: " .. reason)
-        elseif #newParams < 1 then
-            local stats = errors.getStats()
-            formattedAddChatMessage(string.format(
-                "Errors this session: %d unique (%d total) | queued: %d, sent: %d | reporting: %s%s",
-                stats.unique, stats.total, stats.queued, stats.sent,
-                stats.enabled and "enabled" or "disabled",
-                -- name which cause leaves `remote` false
-                stats.remote and "" or (stats.heldBack and " (held back)" or " (no DSN configured)")
-            ), clr_GREY)
             if stats.integrity == "modified" then
                 formattedAddChatMessage(string.format(
-                    "{%06x}%d file(s) of this build were edited locally. Remote reports are %s: a traceback from edited code does not describe the release. Reinstall from the update window puts the published copies back.",
+                    "{%06x}%d file(s) of this build were edited locally. Reports are %s: a traceback from edited code does not describe the release. Reinstall from the update window puts the published copies back.",
                     clr_YELLOW, stats.modifiedCount,
                     stats.heldBack and "held back" or "tagged"), clr_GREY)
             end
-            if stats.lastResult then
-                local r = stats.lastResult
-                formattedAddChatMessage(string.format("Last delivery (%s): %s", r.when,
-                    r.code == -1 and ("FAILED - " .. tostring(r.err))
-                    or (r.code >= 200 and r.code < 300) and ("HTTP " .. r.code .. " (accepted)")
-                    or ("HTTP " .. r.code .. (r.err and (" - " .. r.err) or ""))
-                ), clr_GREY)
-            elseif stats.sent > 0 then
-                formattedAddChatMessage("Last delivery: result not received yet (worker still posting).", clr_GREY)
-            end
-        else
-            formattedAddChatMessage(string.format("USAGE: '/%s %s [toggle|test]'", alias, cmd))
         end
     end,
 }

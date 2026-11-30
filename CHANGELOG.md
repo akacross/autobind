@@ -5,6 +5,18 @@ Autobind versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b80] - 2026-11-30 - opt-in error reports to akacross.com
+
+### Added
+- `/ab errors on` shares error reports with akacross.com so they can be
+  fixed; `/ab errors off` stops it and `/ab errors test` sends a test report.
+  Reports are off until you turn them on, and the choice covers every
+  akacross mod.
+
+### Changed
+- Error reporting moved into the shared runtime (1.4.2); errors are still
+  written to `logs\autobind\` either way.
+
 ## [1.8.32b79] - 2026-11-29 - updates from updates.akacross.com
 
 ### Changed
