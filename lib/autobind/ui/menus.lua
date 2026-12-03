@@ -5,7 +5,7 @@
     state comes through M.init(core).
 ]]
 
-local M = { _VERSION = '0.4.4', _COMPAT = '0.4.0' }
+local M = { _VERSION = '0.4.5', _COMPAT = '0.4.0' }
 
 -- Bound once: these renderers run every frame their window is open.
 local imgui = require('akacross.mimgui')
@@ -268,12 +268,16 @@ end
     theme when it returns true: `main` IS the accent the window is themed
     from.
 ]]
-local function renderColors()
-    imgui.PushFont(fontData.medium.ptr)
-
-    sharedStyleM.section("Colors")
-
-    local COLORS = {
+-- The rows are built once and again only when one of the six colour buffers
+-- is a different object (they are globals a reload may replace); the ids too.
+local colorRows
+local function colorRowsCurrent()
+    local r = colorRows
+    if r and r[1].buf == mainWindowColor and r[2].buf == titleBarWindowColor and r[3].buf == mainAltWindowColor
+        and r[4].buf == hoveredWindowColor and r[5].buf == activeWindowColor and r[6].buf == textWindowColor then
+        return r
+    end
+    r = {
         {buf = mainWindowColor,     key = "main",     label = "Accent",
          tip = "The colour the whole window theme is built from."},
         {buf = titleBarWindowColor, key = "titleBar", label = "Title bar",
@@ -287,7 +291,17 @@ local function renderColors()
         {buf = textWindowColor,     key = "text",     label = "Text",
          tip = "Caption colour on the chrome above."},
     }
+    for i = 1, #r do r[i].id = "##abClr_" .. r[i].key end
+    colorRows = r
+    return r
+end
 
+local function renderColors()
+    imgui.PushFont(fontData.medium.ptr)
+
+    sharedStyleM.section("Colors")
+
+    local COLORS = colorRowsCurrent()
     for i = 1, #COLORS do
         local c = COLORS[i]
         -- Caption in the gutter, swatch at SWATCH_X; AlignTextToFramePadding, or
@@ -296,7 +310,7 @@ local function renderColors()
         imgui.Text(c.label)
         imgui_funcs.CustomTooltip(c.tip)
         imgui.SameLine(scaleM.f(SWATCH_X))
-        if editColor("##abClr_" .. c.key, c.buf, Windows.colors[c.key], "", true) then
+        if editColor(c.id, c.buf, Windows.colors[c.key], "", true) then
             apply_custom_style(Windows.colors.main)
         end
         imgui_funcs.CustomTooltip(c.tip)
@@ -326,7 +340,7 @@ local function renderGuard()
     imgui_funcs.CustomTooltip("When this is disabled all features related to accepting vest requests will be disabled.")
 
     imgui.Text(string.format("Current Mode: %s", mode))
-    imgui_funcs.CustomTooltip(string.format("Mode is automatically detected but you can use /%s to switch the current mode.", clientCommands.changemode.cmd))
+    if imgui.IsItemHovered() then imgui_funcs.CustomTooltip(string.format("Mode is automatically detected but you can use /%s to switch the current mode.", clientCommands.changemode.cmd)) end   -- built only when shown
 
     if isFaction then
         imgui.SameLine()
@@ -568,8 +582,10 @@ local function watermarkWidth()
     return width + imgui.GetStyle().ItemSpacing.x * 2
 end
 
+local watermarkPos   -- one ImVec2 for the lines' positions (one per line per frame before)
 local function watermark()
     local lines = watermarkText()
+    watermarkPos = watermarkPos or imgui.ImVec2(0, 0)
     imgui.PushFont(fontData.small.ptr)
     local line = imgui.GetTextLineHeight()
     -- ContentRegionMax is in cursor coordinates and excludes a visible scrollbar;
@@ -579,7 +595,8 @@ local function watermark()
     local top = bottom - line * #lines
     for i = 1, #lines do
         local text = lines[i]
-        imgui.SetCursorPos(imgui.ImVec2(right - imgui.CalcTextSize(text).x, top + line * (i - 1)))
+        watermarkPos.x, watermarkPos.y = right - imgui.CalcTextSize(text).x, top + line * (i - 1)
+        imgui.SetCursorPos(watermarkPos)
         imgui.TextDisabled('%s', text)
     end
     imgui.PopFont()
@@ -873,7 +890,7 @@ local function drawSkinGrid(ids, selected, onToggle)
                 if imgui.InvisibleButton('##skincell', skinImageSize) then onToggle(skinId) end
                 imgui.PopID()
                 local hovered = imgui.IsItemHovered()
-                imgui_funcs.CustomTooltip(('Skin %d - click to %s'):format(skinId, isSelected and 'remove' or 'add'))
+                if imgui.IsItemHovered() then imgui_funcs.CustomTooltip(('Skin %d - click to %s'):format(skinId, isSelected and 'remove' or 'add')) end   -- built only when shown
                 imgui.SetCursorPosX(posX)
                 imgui.SetCursorPosY(posY)
                 local tint = nil
@@ -887,7 +904,7 @@ local function drawSkinGrid(ids, selected, onToggle)
                 end
             else
                 drawSkinImage(skinId)
-                imgui_funcs.CustomTooltip('Skin ' .. skinId)
+                if imgui.IsItemHovered() then imgui_funcs.CustomTooltip('Skin ' .. skinId) end   -- built only when shown
             end
         end
     end
@@ -933,7 +950,7 @@ local function drawNameChips(names, opts)
                 if imgui_funcs.CustomButton('x', Windows.colors.mainAlt, imguiRGBA['RED'], imguiRGBA['RED'], Windows.colors.text, nil) then
                     opts.onRemove(name)
                 end
-                imgui_funcs.CustomTooltip('Remove ' .. name)
+                if imgui.IsItemHovered() then imgui_funcs.CustomTooltip('Remove ' .. name) end   -- built only when shown
             end
         end
         imgui.PopID()
@@ -1066,7 +1083,7 @@ local function renderProfileUserRow(K, current, viewing)
     local mod, ui = K.mod, K.ui
     imgui.AlignTextToFramePadding()
     imgui.Text('%s', getImGuiFontIcon('USER'))
-    imgui_funcs.CustomTooltip(K.Words .. ' profiles are stored per username.\nThe one you are logged in as is marked (you).')
+    if imgui.IsItemHovered() then imgui_funcs.CustomTooltip(K.Words .. ' profiles are stored per username.\nThe one you are logged in as is marked (you).') end   -- built only when shown
     imgui.SameLine()
     imgui.PushItemWidth(scaleM.f(190))
     if imgui.BeginCombo('##profuser', viewing == current and (viewing .. ' (you)') or viewing) then
@@ -1118,7 +1135,7 @@ end
 local function renderProfileSidebar(K, user, viewing)
     local mod, ui = K.mod, K.ui
     sharedStyleM.section('Profiles')
-    imgui_funcs.CustomTooltip(('The highlighted profile is the list autobind uses while you play as %s.'):format(viewing))
+    if imgui.IsItemHovered() then imgui_funcs.CustomTooltip(('The highlighted profile is the list autobind uses while you play as %s.'):format(viewing)) end   -- built only when shown
     local rowH = scaleM.f(24)
     local width = imgui.GetContentRegionAvail().x
     for index, p in ipairs(user.profiles) do
@@ -1204,7 +1221,7 @@ local function renderProfileEditor(K, user, viewing)
         mod.setSource(p, 'manual')
         ui.showPicker = true
     end
-    imgui_funcs.CustomTooltip(('Pick %s yourself. The current list is kept as the starting point.'):format(K.words))
+    if imgui.IsItemHovered() then imgui_funcs.CustomTooltip(('Pick %s yourself. The current list is kept as the starting point.'):format(K.words)) end   -- built only when shown
 
     if p.source == 'url' then
         local label = getImGuiFontIcon('DOWNLOAD') .. ' Fetch'
@@ -1283,7 +1300,7 @@ local function renderProfileEditor(K, user, viewing)
         setClipboardText(text)
         profileNote(K, K.Words .. ' copied.')
     end
-    imgui_funcs.CustomTooltip('Copy the ' .. K.words)
+    if imgui.IsItemHovered() then imgui_funcs.CustomTooltip('Copy the ' .. K.words) end   -- built only when shown
 
     imgui.Separator()
     if imgui.BeginChild('##proflist', imgui.ImVec2(0, 0)) then

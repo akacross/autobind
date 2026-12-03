@@ -16,7 +16,7 @@ local loginM = require('akacross.login')
 local rpM = require('akacross.rp') -- shared roleplay facts; observes the stream, never suppresses
 local pad = require('akacross.pad')
 
-local M = { _VERSION = '0.4.13' }
+local M = { _VERSION = '0.4.14' }
 
 local logM = require('akacross.log')
 local logChat = logM.scope('chat')
@@ -1436,6 +1436,9 @@ end
 local chatGateM = package.loaded['akacross.chat_gate_client']
 local chatGate = chatGateM and chatGateM.new() or nil
 
+-- What a non-matching handler sees: nothing captured. Never written to.
+local EMPTY_CAPTURES = {}
+
 function sampev.onServerMessage(color, text)
     -- Shared roleplay facts (SPLIT_RP.md A3): observes only, never suppresses,
     -- and contains its own errors.
@@ -1445,7 +1448,9 @@ function sampev.onServerMessage(color, text)
     if not bucket then return end
 
     for _, handler in ipairs(bucket) do
-        local captures = {text:match(handler.pattern)}
+        -- find first: the capture table only for a line the pattern matches
+        -- (one table per handler per message before)
+        local captures = text:find(handler.pattern) and {text:match(handler.pattern)} or EMPTY_CAPTURES
         if #captures > 0 then
             local ok, result = safeCall(handler.label, handler.action, table.unpack(captures))
             if not ok then

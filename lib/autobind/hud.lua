@@ -17,7 +17,7 @@
     newer hud.lua works under an older autobind.lua.
 ]]
 
-local M = { _VERSION = '0.10.0', _COMPAT = '0.7.0' }
+local M = { _VERSION = '0.10.1', _COMPAT = '0.7.0' }
 
 local render = require('akacross.render')   -- flags, plain, alignFactor
 local drawM = require('akacross.draw')
@@ -399,6 +399,28 @@ local function hideElements()
     if overlay and overlay.releaseStream then overlay:releaseStream() end
 end
 
+-- The command lists are reused: two of them, filled in turn, because send()
+-- compares the next list against the last one it accepted (client:last()) and
+-- that one must not be written into. Each element's command and args tables
+-- stay in its list; its font spec is a new table only when its font changes
+-- (a spec in the accepted list is never edited). Before, every present built
+-- a list, a command, an args table and a font spec per element.
+local commandLists = {{}, {}}
+local function commandAt(list, n)
+    local c = list[n]
+    if not c then
+        c = {op = 'text', args = {false, '', 0, 0, -1}}
+        list[n] = c
+    end
+    return c
+end
+local function fontSpecOf(slot, font)
+    if slot.specFont ~= font or slot.spec == nil then
+        slot.spec, slot.specFont = drawM.describeFont(font), font
+    end
+    return slot.spec
+end
+
 local function drawElements()
     if not bindElements() then return hideElements() end
     if not overlay and type(import) == 'function' then
@@ -407,7 +429,14 @@ local function drawElements()
     end
     local central = overlay and overlay:ready()
     local hostAligns = central and overlay.supports and overlay:supports('widths')
-    local commands = {}
+    -- An older client without last() gets a new list, as before.
+    local commands
+    if central and overlay.last then
+        commands = commandLists[1] == overlay:last() and commandLists[2] or commandLists[1]
+    else
+        commands = {}
+    end
+    local n = 0
 
     local preview = previewMode()
     local now
@@ -426,18 +455,21 @@ local function drawElements()
                     local pos = cfg.pos
                     local x = pos.x - slot.width * slot.factor
                     if central then
+                        n = n + 1
+                        local c = commandAt(commands, n)
+                        local args = c.args
+                        args[1], args[2], args[4], args[5] = fontSpecOf(slot, font), slot.text, pos.y, -1
                         if hostAligns then
-                            commands[#commands + 1] = {op = 'text', align = slot.factor, tag = i,
-                                args = {drawM.describeFont(font), slot.text, pos.x, pos.y, -1}}
+                            c.align, c.tag, args[3] = slot.factor, i, pos.x
                         else
-                            commands[#commands + 1] = {op = 'text',
-                                args = {drawM.describeFont(font), slot.text, x, pos.y, -1}}
+                            c.align, c.tag, args[3] = nil, nil, x
                         end
                     end
                 end
             end
         end
     end
+    for k = n + 1, #commands do commands[k] = nil end
     -- send(): unchanged elements are kept, not resubmitted (an older client:
     -- plain submit).
     local submitted = central and (overlay.send and overlay:send('imgui', commands)

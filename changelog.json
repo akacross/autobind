@@ -1,6 +1,14 @@
 {
     "entries": [
         {
+            "version": "1.8.32b81",
+            "date": "12/03/26",
+            "changes": [
+                "The HUD elements, chat display, lockers and settings menus build far less garbage each frame, so there are fewer short stutters.",
+                "Built on shared runtime 1.4.3."
+            ]
+        },
+        {
             "version": "1.8.32b80",
             "date": "11/30/26",
             "changes": [

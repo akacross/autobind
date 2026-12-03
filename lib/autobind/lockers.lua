@@ -5,7 +5,7 @@
     module to a local named `lockers`. updateLockersPrices has no callers.
 ]]
 
-local M = { _VERSION = '0.4.4' }
+local M = { _VERSION = '0.4.5' }
 
 local logM = require('akacross.log')
 local logLockers = logM.scope('lockers')
@@ -459,7 +459,10 @@ local function renderLockers()
             imguiRGBA["ALTRED"], imguiRGBA["RED"], tab.wip and imguiRGBA["GREY"] or imguiRGBA["WHITE"], tabSizeScratch) then
             currentLockerType[0] = i
         end
-        if tab.wip then
+        -- (the text is built only while it is shown)
+        if not imgui.IsItemHovered() then
+            -- no tooltip
+        elseif tab.wip then
             imgui_funcs.CustomTooltip(string.format("%s {%06x}[work in progress]{%06x}\n%s",
                 tab.label, clr_YELLOW, clr_WHITE, tab.hint or ""))
         else
@@ -626,6 +629,8 @@ local function centeredGreyLine(text, w)
     imgui_funcs.TextColoredRGB(string.format("{%06x}%s", clr_GREY, text))
 end
 
+-- The panels' faint fill, made once (an ImVec4 per frame before).
+local panelTint
 -- Placeholder panel reserved for planned per-locker features.
 local reservedChildSize
 local function renderReservedPanel(name, w, h)
@@ -633,7 +638,8 @@ local function renderReservedPanel(name, w, h)
     reservedChildSize.x = w
     reservedChildSize.y = h
 
-    imgui.PushStyleColor(imgui.Col.ChildBg, imgui.ImVec4(1, 1, 1, 0.03))
+    panelTint = panelTint or imgui.ImVec4(1, 1, 1, 0.03)
+    imgui.PushStyleColor(imgui.Col.ChildBg, panelTint)
     imgui.PushStyleVar(imgui.StyleVar.ChildRounding, scaleM.f(6))
     if imgui.BeginChild("##locker_reserved_" .. name, reservedChildSize, imgui.ChildFlags.Borders) then
         local innerW = w - imgui.GetStyle().WindowPadding.x * 2
@@ -646,8 +652,10 @@ local function renderReservedPanel(name, w, h)
     imgui.EndChild()
     imgui.PopStyleVar()
     imgui.PopStyleColor()
-    imgui_funcs.CustomTooltip("Reserved for upcoming " ..
-        (name == "BlackMarket" and "Black Market spawn-inside features." or "kit features."))
+    if imgui.IsItemHovered() then   -- built only when shown
+        imgui_funcs.CustomTooltip("Reserved for upcoming " ..
+            (name == "BlackMarket" and "Black Market spawn-inside features." or "kit features."))
+    end
 end
 
 function createLockerMenu(name) -- assigns the forward-declared local above
@@ -687,7 +695,7 @@ function createLockerMenu(name) -- assigns the forward-declared local above
             Keybinds[name .. cfg.maxKits[0]] = {Toggle = new.bool(false), Keys = {VK_MENU, VK_V}, Types = {'KeyDown', 'KeyPressed'}}
         end
     end
-    imgui_funcs.CustomTooltip(string.format("Add another kit {%06x}(up to %d total).", clr_GREY, maxLockerKits))
+    if imgui.IsItemHovered() then imgui_funcs.CustomTooltip(string.format("Add another kit {%06x}(up to %d total).", clr_GREY, maxLockerKits)) end   -- built only when shown
 
     -- The kit's bind, as one row of the shared editor.
     renderKit(name .. pageId)
@@ -728,7 +736,8 @@ function renderWipLocker(tab) -- assigns the forward-declared local above
     wipChildSize.x = imgui.GetContentRegionAvail().x - lockerEdgePad
     wipChildSize.y = imgui.GetContentRegionAvail().y - lockerEdgePad
 
-    imgui.PushStyleColor(imgui.Col.ChildBg, imgui.ImVec4(1, 1, 1, 0.03))
+    panelTint = panelTint or imgui.ImVec4(1, 1, 1, 0.03)
+    imgui.PushStyleColor(imgui.Col.ChildBg, panelTint)
     imgui.PushStyleVar(imgui.StyleVar.ChildRounding, scaleM.f(6))
     if imgui.BeginChild("##locker_wip_" .. tab.key, wipChildSize, imgui.ChildFlags.Borders) then
         local innerW = wipChildSize.x - imgui.GetStyle().WindowPadding.x * 2

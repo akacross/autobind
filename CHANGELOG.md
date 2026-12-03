@@ -5,6 +5,13 @@ Autobind versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b81] - 2026-12-03 - fewer stutters
+
+### Changed
+- The HUD elements, chat display, lockers and settings menus build far less
+  garbage each frame, so there are fewer short stutters. Built on shared
+  runtime 1.4.3.
+
 ## [1.8.32b80] - 2026-11-30 - opt-in error reports to akacross.com
 
 ### Added
