@@ -22,17 +22,11 @@ in-place init, its own require loop) is gone; its history is in
   release's tag (`RELEASE_REF = scriptVersion` - autobind's tags carry no
   `v`), never from the beta or main branch. A repair can never install newer
   code than the version that is running; that would be an update.
-- **SAMP-API layer (b33)**: RakLua + SF.lua load at the **top of the
-  script**, but only when `SAMPFUNCS.asi` is NOT loaded - if SAMPFUNCS
-  (+ CLEO) is present it provides the SAMP API and the trio is skipped.
-  These libs (RakLua/SF.lua/sampapi) are an **end-user base-install
-  prerequisite**, NOT downloaded by autobind; a missing one prints a clear
-  message and stops. Loading them at the top only *defines* the SAMP API -
-  it makes no SAMP call - so the bootstrap stays SAMP-free. The block is
-  `lib/akacross/test/samp_layer.lua`, carried verbatim by autobind,
-  autologin and scriptHelper (entry_check BOOT-6). It is a fallback only:
-  SAMPFUNCS.asi + CLEO.asi are required, and main() stops without them
-  (decided 2026-10-08 - RakLua/SF.lua/sampapi is buggy and unmaintained).
+- **SA-MP API**: SAMPFUNCS.asi + CLEO.asi, or moonsamp, provides it, and
+  main() stops without one. `isSampfuncsLoaded()` is true under both. The
+  `lib/akacross/test/samp_layer.lua` block (autobind, autologin, scriptHelper;
+  entry_check BOOT-6) still tries RakLua + SF.lua when it is false; neither is
+  shipped or supported, so that path only ends in the main() error.
 - **Validate before trust**: no downloaded file is used until it is
   non-empty, not an HTML error page, and (for `.lua`) actually parses
   (`deps.validate`). When the release manifest supplies a hash, the SHA-256
@@ -43,8 +37,8 @@ in-place init, its own require loop) is gone; its history is in
 ```
 MoonLoader loads autobind.lua (top level runs)
 |
-+- SAMP-API layer (b33): if NOT isSampfuncsLoaded() -> require RakLua +
-|  SF.lua; else skip (SAMPFUNCS/CLEO provide it)
++- SAMP-API layer: skipped when isSampfuncsLoaded() (SAMPFUNCS+CLEO or
+|  moonsamp); otherwise the RakLua try, which main() then refuses
 +- identity (MOD_ID, REPO_URL, RELEASE_REF), paths/files/urls, branch file
 +- ASSETS (skin atlas, lazy; the two fonts) - read by the manifest generator
 +- DEPENDENCIES (what the entry requires, in order)
@@ -122,8 +116,8 @@ and `deps.installFile` falls back to a byte copy when the rename fails.
 - **Self-heal without a manifest**: `deps.fallbackFiles` - the files of a
   manifest still installed from another version, else the akacross/<mod>
   modules `DEPENDENCIES` names.
-- **Base-install prerequisite** (never downloaded): the SAMP-API compat trio
-  **RakLua / SF.lua / sampapi** (b33), and MoonLoader 27's external
+- **Base-install prerequisite** (never downloaded): the SA-MP API
+  (**SAMPFUNCS + CLEO** or **moonsamp**), and MoonLoader 27's external
   `memory.lua`.
 
 ## Failure modes & recovery

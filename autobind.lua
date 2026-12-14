@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 script_name("autobind")
 script_description("Faction and family automation for SA-MP roleplay: vest offers, locker kits, capture timing, keybinds and a full settings UI.")
-script_version("1.8.32b81")
+script_version("1.8.32b82")
 script_authors("akacross")
 script_url("https://github.com/akacross/autobind")
 
@@ -279,7 +279,7 @@ local DEPENDENCIES = {
     {name = 'akacross.ui',            },
     {name = 'akacross.textures',       var = 'textureLoaderM'},
     {name = 'akacross.font_atlas',     var = 'fontAtlasM'},
-    {name = 'akacross.player',        },
+    {name = 'akacross.player',         var = 'playerM'},
 }
 
 -- ---------------------------------------------------------------------------
@@ -438,6 +438,7 @@ local claimsM = modules.claimsM
 local updaterM = modules.updaterM
 local updateUiM = modules.updateUiM
 local pad = modules.pad -- game keys pressed for the player (bike binds)
+local playerM = modules.playerM -- the AFK timer
 local log = logM.setup{name = scriptName,   -- on each line of logs\akacross.log, which every mod shares
     -- The levels live in settings.json (syncLogSettings), not log.txt.
     state = false, buffer = true,
@@ -564,9 +565,7 @@ ped, h = playerPed, playerHandle
 
 hzrpHealth = new.int(5000000)
 isLoadingObjects = new.bool(false)
-chatInputActive = new.bool(false)
 isGameFocused = new.bool(true)
-isPlayerAFK = new.bool(false)
 isPlayerStoned = new.bool(false)
 isPlayerSpectating = new.bool(false)
 autoReboot_Script = new.bool(false)
@@ -577,7 +576,7 @@ loginM.setup{
     log = require('akacross.log').scope('commands'),
     allowed = function()
         return not checkTimer(timers.Muted)
-            and ((not isPlayerAFK[0] and isGameFocused[0]) or isPlayerSpectating[0])
+            and ((not playerM.isAfk() and isGameFocused[0]) or isPlayerSpectating[0])
     end,
     -- Which replies are hidden and which are only read: see chat.lua.
     onStats = chatM.onLoginStats,
@@ -1232,7 +1231,6 @@ timers = {
     Capture = {timer = 1.5, last = 0, sentTime = 0, timeOut = 5.0},
     Sprunk = {timer = 0.2, last = 0},
     Point = {timer = 180.0, last = 0},
-    AFK = {timer = 90.0, last = 0, sentTime = 0, timeOut = 5.0},
     Pause = {timer = 2.5, last = 0}
 }
 timersDefaults = deepCopyCdata(timers)
@@ -1709,7 +1707,7 @@ initFunctions = {
                 timer.last = currentTime
             end
 
-            if timer.timer and type(timer.last) == "number" and name ~= "AFK" then
+            if timer.timer and type(timer.last) == "number" then
                 timer.last = currentTime - timer.timer
             end
             if timer.sendTime and type(timer.sentTime) == "number" then
@@ -2237,11 +2235,7 @@ local function windowMessageTick(msg, wparam, lparam)
         PausedLength[0] = currentTime - timers.Pause.last   
         timers.Pause.last = currentTime
         isGameFocused[0] = true
-
-        if isPlayerAFK[0] or (currentTime - timers.AFK.last >= timers.AFK.timer) then
-            setTimer(timers.AFK.timer, timers.AFK)
-            isPlayerAFK[0] = false
-        end
+        playerM.markActive()
     elseif msg == wm.WM_KILLFOCUS then
         isGameFocused[0] = false
         timers.Pause.last = os.clock()
@@ -2256,33 +2250,6 @@ function onWindowMessage(msg, wparam, lparam)
     -- An armed rebind takes the key first (Escape cancels it).
     if bindSet:message(msg, wparam, lparam) then return end
     safeCall("callback:onWindowMessage", windowMessageTick, msg, wparam, lparam)
-end
-
-function computeAtlasRect(a, id)
-    local W, H = a.atlas_sizes[1][1], a.atlas_sizes[1][2]
-    local cw, ch = a.cell_size[1], a.cell_size[2]
-    local p = a.padding or 0
-    local cols = math.floor((W + p) / (cw + p))
-    local per = cols * math.floor((H + p) / (ch + p))
-    local base = a.first_id or 0
-    local rel = id - base
-    if rel < 0 then return nil end
-    local idx = rel % per
-    return { atlas = math.floor(rel / per), x = p + (idx % cols) * (cw + p), y = p + math.floor(idx / cols) * (ch + p), w = cw, h = ch }
-end
-
-function getTextureRect(a, id)
-    local rec = computeAtlasRect(a, id)
-    if not rec then return end
-    local page = (rec.atlas or 0) + 1
-
-    local sizes = a.atlas_sizes[page]
-    if not sizes then return end -- id beyond the last atlas page (out-of-range skin id)
-    local W, H = sizes[1], sizes[2]
-    local u0, v0 = rec.x / W, rec.y / H
-    local u1, v1 = (rec.x + rec.w) / W, (rec.y + rec.h) / H
-
-    return u0, v0, u1, v1
 end
 
 imguiTextures = {
@@ -2547,6 +2514,12 @@ topMenuButtons = {
         icon = getImGuiFontIcon("PALETTE") .. " Colors",
         tooltip = "The accent and the window chrome",
         render = function() menusM.renderColors() end
+    },
+    {
+        id = 8,
+        icon = getImGuiFontIcon("DOWNLOAD") .. " Updates",
+        tooltip = "Checking for updates, the channel, and the shared runtime",
+        render = function() updateUiM.tab(release) end
     },
 }
 

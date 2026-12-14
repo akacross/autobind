@@ -60,7 +60,7 @@ with `import()`. Versions are each file's `_VERSION` on 2026-10-10.
 | Toasts from different mods drawn over each other | One toast stack kept by the host (`overlay_toasts`). |
 | A mod hiding a chat line starves the mods after it | The chat gate (samp.dll `CChat::AddClientMessage` hook: 0.3.7-R1, R3-1, R5 and 0.3.DL-R1). Dispatch order is NOT load order, so nothing order-based works. |
 | Several mods sending `/stats` at login | `rp.stats` claim + `akacross.login` sequencing. |
-| The same 20 MB atlas loaded twice | Still open; measured as acceptable so far. |
+| The same atlas loaded by two mods | Gone: the maps moved from autobind to fastmap, so each atlas has one loader (fastmap the maps, autobind the skins). fastmap itself kept both overviews (2 x 11 MB) with HD on; since fastmap.textures 0.2.3 it loads the one in use and frees the other once a frame has drawn its replacement. |
 | Every mod building an ImGui frame every frame, visible or not (3.4 ms of a 7.8 ms frame, 2026-10-09) | `akacross.app` (no frame without content), mimgui HOLD with `akacross.window` `refresh`/`idle`, the overlay host keeping unchanged frames and drawing every window in one call: 6.5 -> 2.25 ms ([PERF.md](PERF.md)). |
 | A command a dead instance left registered blocking the next one | `akacross.commands` 0.2.0: holder recorded per command, taken over from a dead or older instance of the same mod. |
 
@@ -243,8 +243,8 @@ six-line header with a GPL-3.0-or-later SPDX line (radio and scriptHelper
 renamed to their mod ids), a changelog table for the running version behind
 `/<cmd> version`, one `ready` line, one SA-MP gate, and chat commands that
 go through `akacross.commands` so a script hands back exactly its own. Every
-mod requires SAMPFUNCS.asi + CLEO.asi, the SA-MP API (decided 2026-10-08;
-RakLua/SF.lua/sampapi is an unmaintained stand-in), and logs it when missing.
+mod requires the SA-MP Lua API (SAMPFUNCS.asi + CLEO.asi, or moonsamp) and
+logs it when missing.
 The last rows: every mod's `ASSETS` synced by hash through `deps.syncAssets`
 (BOOT-5), every badge drawer on `akacross.badges` (CO-8), badge's text through
 the overlay host (CO-7), and a host suite for each mod that had none - its
@@ -500,7 +500,7 @@ own resource X*. That is one mechanism, not four.
 | 3 | No reload token. `config/akacross/sync.lua` records the URL last tried per file, so each mod repairs at most once per problem and reloads once. |
 | 4-6 | `akacross.claims` (section 5) - commands (`vstorage.commands`), the map, the speedometer, the gearbox, the wanted refresh and overlay, the badge. |
 | 7, 7a | As planned (`cursor`, `window`). |
-| 8 | Open; not measured as a problem yet. |
+| 8 | Gone with the map's move to fastmap: no atlas has two loaders. |
 | 9 | Still `lib/signature_scanner`'s own file (used by fixes.lua). |
 
 Conflicts the split surfaced later, and what closed them: two mods answering
@@ -828,8 +828,8 @@ tracks which mod has each of them.
    (with a manifest) the whole install to `deps`. Policy since keybinds 0.2.1:
    a check only offers, the player installs.
 
-Decided 2026-10-08: every mod requires SAMPFUNCS.asi + CLEO.asi (the SA-MP
-Lua API; RakLua/SF.lua/sampapi is an unmaintained stand-in), and every entry
+Decided 2026-10-08: every mod requires the SA-MP Lua API (SAMPFUNCS.asi +
+CLEO.asi, or moonsamp since it has every opcode), and every entry
 carries `SPDX-License-Identifier: GPL-3.0-or-later`.
 Decided 2026-10-06: the "must load without lib" mods (autologin,
 scriptHelper) and the "deliberately plain" snipertoys carry the stage zero and

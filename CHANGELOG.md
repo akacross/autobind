@@ -5,6 +5,23 @@ Autobind versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b82] - 2026-12-05 - an Updates tab of its own
+
+### Changed
+- Checking for updates, the beta channel and the shared runtime moved out of
+  Display into an Updates tab of their own. It also says when autobind runs
+  on an older copy of the shared runtime until it updates. Built on shared
+  runtime 1.4.4.
+- Telling when you are AFK comes from the shared runtime (`akacross.player`),
+  the same timer wanted and vstorage use. It works as before: 90 seconds
+  without moving, firing, typing or driving.
+- The skin pictures in the settings come from a shared lookup
+  (`akacross.textures.atlasRect`) that makes no garbage per picture drawn.
+- The buttons under the settings are the shared row every mod uses
+  (`akacross.style.footer`): Save, Reload, Reset and a new Close button, then
+  Update, the mode and the leaf as before. Save and Reset still cover every
+  configuration file.
+
 ## [1.8.32b81] - 2026-12-03 - fewer stutters
 
 ### Changed

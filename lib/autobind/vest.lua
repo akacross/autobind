@@ -4,9 +4,10 @@
     resetAccepterAndBodyguard reassigns those globals.
 ]]
 
-local M = { _VERSION = '0.2.3' }
+local M = { _VERSION = '0.2.4' }
 
 local logM = require('akacross.log')
+local playerM = require('akacross.player')
 local logVest = logM.scope('vest')
 
 -- per-username skin profiles (pure module, safe to top-require)
@@ -56,7 +57,7 @@ local function checkAndSendVest(skipArmorCheck)
         return false, nil
     end
 
-    if isPlayerAFK[0] then
+    if playerM.isAfk() then
         return false, "You cannot send a vest while AFK, move your character."
     end
 
@@ -110,7 +111,7 @@ local function checkAndAcceptVest(allowAutoAccept)
 		return false, nil
 	end
 
-    if isPlayerAFK[0] then
+    if playerM.isAfk() then
         return false, "You cannot accept a vest while AFK, move your character."
     end
 

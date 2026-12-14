@@ -1,5 +1,5 @@
 --[[
-    autobind.features - autofind, sprunk spam, AFK check, dialog responses,
+    autobind.features - autofind, sprunk spam, the AFK tick, dialog responses,
     functionsToRun + listenToFunctions, and the single sampev
     onSendCommand/onTogglePlayerSpectating/onCreate3DText handlers (this module
     owns them). commands/lockers load earlier and resolve this module lazily.
@@ -13,8 +13,9 @@ local captureM = require('autobind.capture') -- loop bodies for functionsToRun
 local vestM = require('autobind.vest') -- vest send/accept loop bodies
 local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); createKeybinds loop body
 
-local M = { _VERSION = '0.2.13' }
+local M = { _VERSION = '0.2.14' }
 local loginM = require('akacross.login')
+local playerM = require('akacross.player')
 
 local logM = require('akacross.log')
 local logFeatures = logM.scope('features')
@@ -46,7 +47,7 @@ local function createAutoFind()
         goto skipAutoFind
     end
 
-    if not autofind.enable[0] or checkTimer(timers.Muted) or isPlayerAFK[0] then
+    if not autofind.enable[0] or checkTimer(timers.Muted) or playerM.isAfk() then
         goto skipAutoFind
     end
 
@@ -113,75 +114,6 @@ local function createSprunkSpam()
     end
 
     ::skipSprunkSpam::
-end
-
-local afkKeys = {
-    gkeys.player.GOLEFT_GORIGHT,
-    gkeys.player.GOFORWARD_GOBACK,
-    gkeys.player.ENTERVEHICLE,
-    gkeys.player.SPRINT,
-    gkeys.player.FIREWEAPON,
-    gkeys.player.CROUCH,
-    gkeys.player.LOOKBEHIND,
-    gkeys.player.WALK,
-    gkeys.player.JUMP
-}
-
-local initialAFKStart = true
-
-local function setAFKInactive(time)
-    isPlayerAFK[0] = false
-    timers.AFK.last = time
-    timers.AFK.sentTime = time
-end
-
-local function createAFKCheck()
-    local currentTime = os.clock()
-
-    if initialAFKStart then
-        setTimer(timers.AFK.timer, timers.AFK)
-        initialAFKStart = false
-        isPlayerAFK[0] = false
-        goto skipAFKCheck
-    end
-
-    if currentTime - timers.AFK.last >= timers.AFK.timer then
-        timers.AFK.last = currentTime
-        isPlayerAFK[0] = true
-        goto skipAFKCheck
-    end
-    
-    if currentTime - timers.AFK.sentTime <= timers.AFK.timeOut then
-        goto skipAFKCheck
-    end
-
-    if chatInputActive[0] then
-        if currentTime - timers.AFK.sentTime >= timers.AFK.timeOut then
-            setAFKInactive(currentTime)
-            goto skipAFKCheck
-        end
-    end
-
-    if isCharInAnyCar(ped) then
-        local vehid = storeCarCharIsInNoSave(ped)
-        if getCarSpeed(vehid) > 1.0 then
-            if currentTime - timers.AFK.sentTime >= timers.AFK.timeOut then
-                setAFKInactive(currentTime)
-                goto skipAFKCheck
-            end
-        end
-    end
-
-    for _, key in ipairs(afkKeys) do
-        if isButtonPressed(h, key) then
-            if currentTime - timers.AFK.sentTime >= timers.AFK.timeOut then
-                setAFKInactive(currentTime)
-                goto skipAFKCheck
-            end
-        end
-    end
-
-    ::skipAFKCheck::
 end
 
 local dialogConfigs = {
@@ -411,7 +343,7 @@ local functionsToRun = {
     {
         id = 9,
         name = "AFKCheck",
-        func = createAFKCheck,
+        func = playerM.afkTick,
         interval = 250 / 1000,
         lastRun = 0,
         enabled = true,
@@ -428,19 +360,6 @@ local functionsToRun = {
         -- not serverOnly: our dialogs can show while disconnected, and their
         -- responses must still be consumed
         serverOnly = false,
-        didFirstRun = false
-    },
-    {
-        id = 12,
-        -- only sets chatInputActive, which the AFK check reads
-        name = "ChatInput",
-        func = function()
-            chatInputActive[0] = sampIsChatInputActive()
-        end,
-        interval = 50 / 1000,
-        lastRun = 0,
-        enabled = true,
-        serverOnly = true,
         didFirstRun = false
     },
     {
@@ -539,7 +458,7 @@ function sampev.onSendCommand(command)
         end
     end
 
-    if isPlayerAFK[0] and not isPlayerSpectating[0] then
+    if playerM.isAfk() and not isPlayerSpectating[0] then
         logCommands.debug("AFK, not sending %s", command)
         loginM.blockStats()
         return false

@@ -5,7 +5,7 @@
     state comes through M.init(core).
 ]]
 
-local M = { _VERSION = '0.4.5', _COMPAT = '0.4.0' }
+local M = { _VERSION = '0.4.7', _COMPAT = '0.4.0' }
 
 -- Bound once: these renderers run every frame their window is open.
 local imgui = require('akacross.mimgui')
@@ -34,6 +34,7 @@ local setDonorGuardTime = require('autobind.vest').setDonorGuardTime -- cached (
 local sharedStyleM = require('akacross.style')
 local editorM = require('autobind.ui.element_editor') -- the text elements are edited on screen now
 local logM = require('akacross.log')
+local atlasRect = require('akacross.textures').atlasRect
 
 -- Short-TTL caches (250 ms) for lists rebuilt and sorted per frame: invisible in
 -- a settings window, and unlike dirty flags they cannot miss a mutation.
@@ -88,7 +89,7 @@ local skinNoBg = imgui.ImVec4(0, 0, 0, 0)
 -- tint nil draws the skin at full colour.
 local function drawSkinImage(id, tint)
     if imguiTextures.skins == nil then return end
-    local u0, v0, u1, v1 = getTextureRect(SKINS_ATLAS, tonumber(id))
+    local u0, v0, u1, v1 = atlasRect(SKINS_ATLAS, tonumber(id))
     if not (u0 and v0 and u1 and v1) then return end
     if perfStats and perfStats.enabled then
         if perfStats.skinImageLimit and perfStats.skinImages >= perfStats.skinImageLimit then
@@ -227,7 +228,6 @@ local function renderDisplay()
     -- on the render thread before the next frame. autobind keeps its wider range.
     INTERFACE_OPTS.uiScale = Settings.uiScale
     interfaceM.render(INTERFACE_OPTS)
-    updateUiM.section(coreM.release)
 
     -- Recenter the openable menu windows (overlays keep their HUD positions).
     if imgui.Button("Reset Windows") then
@@ -605,23 +605,6 @@ end
 --- Height for a tab body: measured (akacross.style).
 local bodySize = sharedStyleM.tabBodySize
 
--- The footer: captioned buttons in the order they are used; Update keeps its
--- status colour (the only sign an update is waiting).
-local FOOTER = {
-    {name = 'Save',   icon = 'SAVE',   label = 'Save',   tip = 'Write every configuration file.'},
-    {name = 'Reload', icon = 'SYNC',   label = 'Reload', tip = 'Re-read every configuration file, discarding unsaved changes.'},
-    {name = 'Reset',  icon = 'ERASER', label = 'Reset',  tip = 'Load the default configuration for every feature.'},
-}
-
-local footerCaptionCache = {}
-local function footerCaption(entry)
-    local cached = footerCaptionCache[entry.name]
-    if cached then return cached end
-    cached = ('%s %s'):format(getImGuiFontIcon(entry.icon), entry.label)
-    footerCaptionCache[entry.name] = cached
-    return cached
-end
-
 --- The side-button action of the same name, so the behaviour is not copied.
 local function sideAction(name)
     for _, button in ipairs(sideMenuButtons or {}) do
@@ -637,6 +620,22 @@ local function runAction(name)
         logToFile(('Error in %s action: %s'):format(name, removeScriptPath(result)), 'error')
     end
 end
+
+local reloadCaption
+-- Save / Reload / Reset / Close (akacross.style). Save and Reset cover every
+-- configuration file, not just the settings. "Reset" keeps the row clear of
+-- the watermark.
+local settingsFooter = sharedStyleM.footer{
+    save = function() runAction('Save') end,
+    extra = function()
+        reloadCaption = reloadCaption or (getImGuiFontIcon('SYNC') .. ' Reload')
+        if imgui.Button(reloadCaption) then runAction('Reload') end
+        imgui_funcs.CustomTooltip('Re-read every configuration file, discarding unsaved changes.')
+    end,
+    reset = function() runAction('Reset') end,
+    resetLabel = 'Reset',
+    close = function() menu.Settings.window[0] = false end,
+}
 
 local drawFails = 0
 
@@ -690,12 +689,7 @@ local function renderMainSettings()
     end
 
     -- Outside every child, so it cannot be scrolled away from.
-    imgui.Separator()
-    for i = 1, #FOOTER do
-        if i > 1 then imgui.SameLine() end
-        if imgui.Button(footerCaption(FOOTER[i])) then runAction(FOOTER[i].name) end
-        imgui_funcs.CustomTooltip(FOOTER[i].tip)
-    end
+    settingsFooter()
 
     -- The update button keeps its status colour.
     imgui.SameLine()
