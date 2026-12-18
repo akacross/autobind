@@ -1,17 +1,27 @@
 --[[
-    autobind.core - shared context and the config load/save/reset layer.
-    Loaded with require() into the same Lua state as the main script.
-
-    The entry script owns Paths/Files/Urls (its dependency bootstrap needs
-    them before any module can load); it hands them to this module once via
-    M.setup. Other modules read them from here (core.Paths, core.Files, ...).
-
-    De-globalized: every function is module-local and exported on M (the
-    entry uses core.*, commands/menus keep the core table their init
-    receives). The update check is the shared release's (M.useRelease).
+    autobind.core - shared context and the config load/save/reset layer. The
+    entry owns Paths/Files/Urls (its bootstrap needs them first) and hands
+    them over in M.setup; modules read core.Paths, core.Files, ... The
+    update check is the shared release's (M.useRelease).
 ]]
 
-local M = { _VERSION = '0.5.1', _COMPAT = '0.5.0' }  -- 0.5.1: assets through deps.syncAssets (the helper this module carried, shared)
+local M = { _VERSION = '0.5.2', _COMPAT = '0.5.0' }
+
+-- The third-party libraries autobind's release carries and repairs (lanes,
+-- socket, ssl, samp.events, ...); no other mod ships them. The manifest
+-- generator reads SHIPS from this file (literal paths); our own files are
+-- found through the requires.
+local SHIPS = { -- luacheck: ignore
+    'ltn12.lua', 'mime.lua', 'mime/core.dll', 'ssl.dll', 'ssl.lua', 'ssl/https.lua', 'socket.lua',
+    'socket/core.dll', 'socket/ftp.lua', 'socket/headers.lua', 'socket/http.lua', 'socket/smtp.lua',
+    'socket/tp.lua', 'socket/url.lua', 'lfs.dll', 'lanes.lua', 'lanes/core.dll', 'vector3d.lua',
+    'inicfg.lua', 'sampfuncs.lua', 'moonloader.lua', 'vkeys.lua', 'game/globals.lua',
+    'game/keys.lua', 'game/models.lua', 'game/weapons.lua', 'windows/init.lua',
+    'windows/message.lua', 'encoding.lua', 'iconv.dll', 'fAwesome5.lua',
+    'samp/events.lua', 'samp/raknet.lua', 'samp/synchronization.lua',
+    'samp/events/bitstream_io.lua', 'samp/events/core.lua', 'samp/events/extra_types.lua',
+    'samp/events/handlers.lua', 'samp/events/utils.lua',
+}
 
 local logM = require('akacross.log')
 local logConfig = logM.scope('config')
@@ -37,13 +47,9 @@ function M.setup(ctx)
     M.getBranchUrl = ctx.getBranchUrl -- per-branch raw URL prefix (for cross-branch manifest checks)
 end
 
---[[
-    THE RELEASE (akacross.updater 0.3.0) owns what this module used to: the
-    update check and its status, the main/beta channel, the plan, the install,
-    Reinstall, the downgrade, the integrity check and the changelog. The entry
-    makes it and hands it over; these delegates keep errors.lua and the menus
-    asking the same questions they always did.
-]]
+-- The release (akacross.updater) owns the update check, the channel, the plan,
+-- install, reinstall, downgrade, integrity and changelog; these delegates keep
+-- errors.lua and the menus asking what they always asked.
 local release
 function M.useRelease(r) release = r; M.release = r end
 
@@ -54,21 +60,9 @@ function M.integrity()
 end
 function M.integritySummary() return release and release:integritySummary() or 'not verified' end
 
---[[
-    Cross-script ownership (akacross.claims)
-
-    A feature extracted into its own mod claims the same name autobind claims,
-    declares `supersedes = {'autobind'}`, and wins while it is loaded - so
-    autobind's copy goes quiet with nothing deleted and no flag to remember to
-    flip back. That is what makes running both side by side a safe way to
-    verify an extraction (docs/SPLIT_RP.md phase B).
-
-    Soft by design, and it degrades to OWNED: a missing claims module, an
-    unreadable registry or a throwing call must never silently disable a
-    feature in the only script running. autobind claims nothing it does not
-    implement, so "I own it" is the correct answer when there is nobody to
-    arbitrate with.
-]]
+-- Cross-script ownership (akacross.claims): an extracted mod claims what autobind
+-- claims and supersedes it. Degrades to OWNED (no claims module, an unreadable
+-- registry, a throwing call): autobind claims only what it implements.
 local claimSet
 --- The entry's claim set (akacross.claims), handed over once it is made.
 function M.useClaims(set) claimSet = set end
@@ -86,17 +80,12 @@ local function owns(name)
 end
 
 --[[
-    autobind's NoRadio writes the instruction at 0x4EB9A0 (akacross.functions
-    toggleRadio); radio.lua's NoRadio patches the same one. Both claim
-    `game.radio` while their toggle is on, radio supersedes autobind, and only
-    the owner writes - two scripts restoring each other's bytes was the bug.
-
-    Reconciled every tick, not written once: autobind writes while the claim
-    is its own OR nobody's (turning NoRadio off releases the claim, and the
-    radio still has to come back), and stays out while radio holds it. When
-    radio lets go - unloaded, or its NoRadio off - the patch may no longer be
-    what this setting asks for, so radioWritten is forgotten while radio owns
-    it and the next tick writes it again.
+    NoRadio writes 0x4EB9A0 (akacross.functions toggleRadio), and so does
+    radio.lua's. Both claim `game.radio` while their toggle is on; radio
+    supersedes autobind, and only the owner writes. Reconciled every tick:
+    autobind writes while the claim is its own or nobody's, stays out while
+    radio holds it, and forgets radioWritten then, so the next tick after
+    radio lets go writes again.
 ]]
 local radioWritten = nil   -- what autobind last wrote to 0x4EB9A0 (nil: nothing since radio had it)
 function M.setNoRadio(on)
@@ -107,27 +96,10 @@ function M.setNoRadio(on)
     if radioWritten ~= on then toggleRadio(on); radioWritten = on end
 end
 
---[[
-    Config registry (akacross.config)
-
-    Was four hand-maintained lists of the same names - clear, load, save, reset -
-    where adding a config meant editing four places and forgetting one was
-    silent. The entry's own b49 note records exactly that failure (gearbox.json
-    and speedo.json "would silently never persist"). Now each config is
-    registered once and all four operations derive from the registry, which is
-    also what every mod split out of autobind will use over its own directory.
-
-    Paths are unchanged: the set is opened on Paths.settings (config/<script>/),
-    the same directory Files.* is built from, so every existing .json is picked
-    up in place.
-]]
---[[
-    The set itself is the ENTRY's since 0.4.6 (autobind.lua, `cfg`), built the
-    way every mod builds one - registrations with a schema each, autosave on -
-    and handed here with useConfigSet before the first loadAllConfigs. This
-    module keeps what is autobind's own: the cross-file migrations and the
-    load/save/reset entry points the commands and menus call.
-]]
+-- The config set is the entry's (`cfg`, handed over with useConfigSet before the
+-- first loadAllConfigs); this module keeps the cross-file migrations and the
+-- load/save/reset entry points the commands and menus call. Paths.settings is
+-- config/<script>/.
 local configSet
 
 function M.useConfigSet(set) configSet = set end
@@ -137,34 +109,20 @@ local function ensureSet()
     return configSet
 end
 
--- Kept as a no-op for call-site compatibility: clearing is now part of load(),
--- where it belongs (it must only run when the file exists, or the emptied table
--- is what gets written out as the initial config).
+-- A no-op for its callers: clearing is part of load() (only when the file
+-- exists).
 local function clearConfigs() end
 
 --[[
-    Config schema migrations (SPLIT_RP.md A2)
+    Config schema migrations (Settings.configVersion), each one-shot:
 
-    Settings.configVersion records which migrations have run. Each one is
-    one-shot and idempotent: re-running load (e.g. /loadall) re-checks the
-    version and does nothing.
+    v0 -> v1  The Settings split: feature toggles moved to Radio, Automation,
+              AutoVest (frisk rules) and Faction (backup). The deprecated keys
+              stay declared in the entry so cjc loads their old values for
+              this to copy.
+    v1 -> v2  enableDebugMessages became a log level (on -> debug).
 
-    v0 -> v1  The Settings grab-bag split. Feature toggles moved to Radio,
-              Automation, AutoVest (frisk rules) and Faction (backup). cjc
-              merges a file into its table key by key, so a user upgrading has
-              their values sitting in settings.json under the OLD names; the
-              deprecated keys are still declared in the entry purely so cjc
-              loads them and this can copy them across. Once every install has
-              run this, both the deprecated declarations and this migration can
-              go.
-
-    v1 -> v2  The debug on/off flag (enableDebugMessages) became a log
-              level. An install that had it on gets debug, which is what it
-              was seeing; one that had it off stays off.
-
-    Runs AFTER load, so cjc has already captured the pristine defaults for
-    reset() - a factory reset should return the defaults, not the values
-    inherited from the old schema.
+    After load, so cjc's reset defaults stay pristine.
 ]]
 local CONFIG_VERSION = 2
 
@@ -228,24 +186,15 @@ local function resetAllConfigs()
     loaded()
 end
 
--- The registry itself, for callers that need one config rather than all of them
--- (M.configs():save('settings')).
+-- The registry itself, for one config (M.configs():save('settings')).
 local function configs()
     return ensureSet()
 end
 
---[[
-    Can the download manager do `method`?
-
-    `downloads` is built in the entry from akacross.downloads, a SHARED file
-    in lib/akacross. An install can end up holding a copy without the method
-    (reported in the wild: "attempt to call method 'queueFetch' (a nil
-    value)"), or with no manager at all, and calling it anyway throws out of
-    the update check and every auto-fetch. So each entry point checks first,
-    reports the problem once, and fails the way a failed download already
-    fails: the caller's callback fires with no data on the next tick, and the
-    path it already has for "the network said no" takes over.
-]]
+-- Can the download manager do `method`? An install can hold an akacross.downloads
+-- without it (or no manager at all): the problem is reported once and the
+-- caller's callback fires with no data on the next tick, like a failed
+-- download.
 local reportedMissing = {}
 local function downloadsCan(method)
     if downloads ~= nil and type(downloads[method]) == 'function' then return true end
@@ -258,12 +207,16 @@ local function downloadsCan(method)
     return false
 end
 
--- Fire `fn` on the next tick: a real download never completes inside the
--- call that queued it, and callers set their "checking..." state after it.
+-- Fire `fn` on the next tick: a real download never completes inside the call
+-- that queued it.
 local function later(fn, ...)
     local args = {...}
     if lua_thread and lua_thread.create then
-        lua_thread.create(function() fn(unpack(args)) end)
+        local creator = coroutine.running()
+        lua_thread.create(function()
+            local _ = creator   -- holds its creator coroutine: see deps.thread
+            fn(unpack(args))
+        end)
     else
         fn(unpack(args))
     end
@@ -300,23 +253,16 @@ local function fetchJsonDataDirectlyFromURL(url, callback)
     downloads:queueFetch(url, onComplete)
 end
 
--- A texture is usable when EITHER its DDS variant or its PNG exists (the
--- loader prefers the DDS).
--- Only the skins atlas now: the map sets moved out with the `fastmap` mod,
--- along with resource/autobind/sa_map*. Leaving them here would have autobind
--- re-download 39 MB it no longer draws.
--- `asset` is the DDS's manifest path, the same one autobind.lua's ASSETS and
--- textureAssets name.
+-- A texture is usable when its DDS or its PNG exists (the loader prefers the
+-- DDS). Only the skins atlas (the maps are fastmap's). `asset` is the DDS's
+-- manifest path, as in ASSETS and textureAssets.
 local imageSets = {
     { name = "Skins", flag = "skins", dds = "skinsDds", png = "skins", asset = "autobind/sa_skins.dds" }
 }
 
---[[
-    THE INSTALLED RELEASE'S MANIFEST (lib/<mod>/manifest.lua), which is what
-    says which ASSETS this build draws with and what they should hash to. A
-    working copy has none; everything below then falls back to the old
-    "download it when it is missing" behaviour.
-]]
+-- The installed release's manifest (lib/<mod>/manifest.lua): which assets this
+-- build draws with and their hashes. A working copy has none (fetch when
+-- missing).
 local installedManifest
 local function releaseManifest()
     if installedManifest ~= nil then return installedManifest or nil end
@@ -331,15 +277,9 @@ local function releaseManifest()
 end
 M.releaseManifest = releaseManifest
 
---[[
-    Bring the release's assets into resource/. A hash that does not match means
-    the published asset CHANGED, so it is fetched again - the case the
-    fetch-only-when-missing rule could never see. `only` fetches one asset
-    (the lazy skin atlas, when the Skins window first asks for it).
-
-    cb(ok, message, count). Returns false when there is no manifest to work
-    from, so the caller can fall back.
-]]
+-- Bring the release's assets into resource/: a mismatched hash means a
+-- republished asset, fetched again. `only` fetches one (the lazy skin atlas).
+-- cb(ok, message, count). false without a manifest (the caller falls back).
 local function syncAssets(only, cb)
     local m = releaseManifest()
     local okDeps, depsM = pcall(require, 'akacross.deps')
@@ -349,8 +289,7 @@ local function syncAssets(only, cb)
         workDir = workingDir,
         resourceDir = Paths.resource,
         only = only,
-        -- one callback carries both progress and trouble; only the trouble
-        -- is worth a warning
+        -- Progress and trouble share the callback; only trouble warns.
         log = function(msg)
             msg = tostring(msg)
             if msg:find('discard') or msg:find('invalid') or msg:find('fail') or msg:find('could not') then
@@ -370,19 +309,10 @@ local function syncAssets(only, cb)
     end)
 end
 
---[[
-    A LAZY ASSET THAT IS PRESENT BUT OUT OF DATE. The texture loader fetches
-    only while a texture is not ready, and ready used to mean "the file
-    exists" - so an install holding an older atlas loaded it, drew the old
-    layout into the new Skins grid, and never fetched the republished one.
-
-    So an asset whose hash does not match the release is held back until one
-    fetch of it has been tried this session. That fetch either replaces it
-    (the download is verified against the same hash) or fails, and after a
-    failure the old file is still better than no texture at all. The check is
-    the manifest's own plan, so it hashes through deps' size+mtime cache: the
-    atlas is read whole only when it actually changed.
-]]
+-- A lazy asset present but out of date is held back until one fetch of it was
+-- tried this session (the loader fetches only what is not ready): that fetch
+-- replaces it, or fails and the old file is better than none. The hashing goes
+-- through deps' size+mtime cache.
 local staleAssets, fetchTried = {}, {}
 
 local function assetIsStale(path)
@@ -394,7 +324,7 @@ local function assetIsStale(path)
 end
 
 --- Whether the installed copy of a manifest asset is known not to be the
---- release's. The texture loader skips such a DDS when the PNG is there.
+--- release's (the loader then skips the DDS for the PNG).
 local function isAssetStale(path) return staleAssets[path] == true end
 
 local function checkImageFiles()
@@ -416,8 +346,8 @@ local function checkImageFiles()
     return true
 end
 
---- The lazy fetch for one asset. Marked tried BEFORE checkImageFiles runs
---- again, success or not, so a failed download cannot re-trigger every frame.
+--- The lazy fetch for one asset, marked tried before checkImageFiles runs again
+--- (a failed download must not re-trigger every frame).
 local function fetchLazyAsset(path, cb)
     return syncAssets(path, function(ok, message, count)
         fetchTried[path] = true
@@ -427,18 +357,15 @@ local function fetchLazyAsset(path, cb)
 end
 
 local function downloadImageFiles()
-    -- With a release manifest the assets are hashed, so a REPUBLISHED atlas
-    -- reaches installs that already hold the old one. The list below is the
-    -- fallback for a working copy (no manifest) and for releases that predate
-    -- the assets section.
+    -- With a release manifest the assets are hashed; the list below is the
+    -- fallback for a working copy and older releases.
     if syncAssets(nil, function() checkImageFiles() end) then
         checkImageFiles()
         return
     end
 
-    -- DDS preferred (replace=false: only missing files download, so this
-    -- also backfills DDS on installs that already have the PNGs). On a DDS
-    -- failure the PNG is fetched as a fallback.
+    -- DDS preferred (replace=false: only missing files, which also backfills DDS
+    -- beside existing PNGs); on a DDS failure the PNG.
     local downloadList = {
         {name = "Skins", url = Urls.skinImageDds, path = Files.skinsDds, fallbackUrl = Urls.skinImage, fallbackPath = Files.skins, replace = false},
     }
@@ -472,17 +399,14 @@ local function downloadImageFiles()
 end
 
 local function checkAutoFetches()
-    -- data is nil when the fetch fails (downloads 1.1.0 reports failures
-    -- instead of silently never calling back)
-    -- Skins and names: the current username's active profile, when it is a
-    -- URL profile with auto-fetch on. Both validate the whole response before
-    -- they replace anything (akacross.profiles).
+    -- data is nil when the fetch fails.
+    -- Skins and names: the current user's active profile, when it is a URL
+    -- profile with auto-fetch; the whole response is validated first.
     require('autobind.skins').autoFetch()
     require('autobind.names').autoFetch()
 end
 
--- Wiring points (entry via core.*, commands/menus via their init-kept core
--- table). downloadFilesFromURL is internal-only and not exported.
+-- Wiring points (the entry via core.*, commands/menus via their init's core).
 M.clearConfigs = clearConfigs
 M.configs = configs
 M.migrateConfigs = migrateConfigs

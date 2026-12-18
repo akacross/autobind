@@ -5,6 +5,179 @@ Autobind versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b82] - 2026-12-05 - an Updates tab of its own
+
+### Changed
+- Checking for updates, the beta channel and the shared runtime moved out of
+  Display into an Updates tab of their own. It also says when autobind runs
+  on an older copy of the shared runtime until it updates. Built on shared
+  runtime 1.4.4.
+- Telling when you are AFK comes from the shared runtime (`akacross.player`),
+  the same timer wanted and vstorage use. It works as before: 90 seconds
+  without moving, firing, typing or driving.
+- The skin pictures in the settings come from a shared lookup
+  (`akacross.textures.atlasRect`) that makes no garbage per picture drawn.
+- The buttons under the settings are the shared row every mod uses
+  (`akacross.style.footer`): Save, Reload, Reset and a new Close button, then
+  Update, the mode and the leaf as before. Save and Reset still cover every
+  configuration file.
+
+## [1.8.32b81] - 2026-12-03 - fewer stutters
+
+### Changed
+- The HUD elements, chat display, lockers and settings menus build far less
+  garbage each frame, so there are fewer short stutters. Built on shared
+  runtime 1.4.3.
+
+## [1.8.32b80] - 2026-11-30 - opt-in error reports to akacross.com
+
+### Added
+- `/ab errors on` shares error reports with akacross.com so they can be
+  fixed; `/ab errors off` stops it and `/ab errors test` sends a test report.
+  Reports are off until you turn them on, and the choice covers every
+  akacross mod.
+
+### Changed
+- Error reporting moved into the shared runtime (1.4.2); errors are still
+  written to `logs\autobind\` either way.
+
+## [1.8.32b79] - 2026-11-29 - updates from updates.akacross.com
+
+### Changed
+- Updates and repairs now come from updates.akacross.com, with GitHub as
+  the fallback when it is down; GitLab is no longer used. Built on shared
+  runtime 1.4.0.
+
+## [1.8.32b78] - 2026-11-29 - built on runtime 1.3.0
+
+### Changed
+- Error reports go through the shared runtime's HTTPS client instead of a
+  lane of their own.
+- The feature scan skips items that run every 50 ms or slower between their
+  turns, and deathtrace no longer allocates memory every frame.
+- Built on shared runtime 1.3.0: the interface code uses the Dear ImGui
+  1.93.1 API and runs on whichever mimgui build you picked.
+
+## [1.8.32b77] - 2026-11-19 - built on runtime 1.2.0
+
+### Changed
+- Built on shared runtime 1.2.0, so it runs on the shared runtime again
+  instead of a pinned copy of 1.1.0.
+
+## [1.8.32b76] - 2026-11-18 - built on runtime 1.1.0
+
+### Changed
+- Screen text (Offered To/From, Peds, Auto Find, Last Backup, Badge) always
+  draws through ImGui. The renderer setting is gone; a saved choice is dropped.
+- Unchanged screen text costs nothing per frame, and the slower main-loop
+  steps run 20 times a second instead of every frame.
+- Editing the screen text layout no longer allocates memory every frame.
+- Keybinds: left and right Shift, Ctrl and Alt are separate keys, and a
+  modifier on its own can be a bind.
+- Built on shared runtime 1.1.0: if a later runtime drops something this
+  version needs, it keeps running on its own copy of the older files.
+
+### Fixed
+- Textdraws with a model preview read their colors correctly.
+
+## [1.8.32b75] - 2026-11-06 - its screen text can be drawn through ImGui
+
+### Added
+- Settings > Display > Screen text > ImGui renderer: the screen text
+  (Offered To/From, Peds, Auto Find, Last Backup, Badge) is drawn through
+  ImGui instead of the game renderer, as hud's ImGui renderer does. It needs
+  the shared overlay host; without it the game renderer draws the text.
+
+## [1.8.32b74] - 2026-11-01 - the time and weather overrides apply again
+
+### Fixed
+- Modify Time and Modify Weather did nothing: the server's time and weather
+  went through unchanged. Its SetPlayerTime and SetWeather handlers return
+  the replacement values as the table `samp.events` writes back.
+- Modify Time also holds against the server's SetWorldTime, which set the
+  hour on its own.
+
+## [1.8.32b73] - 2026-11-01 - its screen text joins the layout edit with the menu closed
+
+### Fixed
+- In a layout edit (/layout, or Edit all mods in any akacross mod), autobind's
+  screen text (Offered To/From, Peds, Auto Find, Last Backup, Badge) could
+  only be moved while autobind's menu was open: with it closed the text
+  showed its preview but had no outline and could not be grabbed. It is
+  outlined and editable in layout mode whether the menu is open or not.
+
+## [1.8.32b72] - 2026-11-01 - one notice while editing every mod's layout
+
+### Fixed
+- Edit all mods (Interface > Display > Layout) showed two notices at the top
+  of the screen: autobind's Done bar and the overlay host's /layout banner.
+  An edit of every mod's layout now has the banner alone, however it was
+  started; the Done bar is for editing autobind's layout by itself
+  (shared `window` 0.10.6).
+
+## [1.8.32b71] - 2026-10-26 - the shared runtime updates on its own
+
+### Changed
+- The akacross libraries autobind shares with the other akacross mods are
+  their own release (`gitlab.com/akacross/runtime`, 1.0.0): a fix to them
+  arrives as Shared runtime in Interface > Updates, without a new autobind.
+- The SetSpawnInfo memory patch at `0x460773` is no longer applied by
+  autobind: fixes.lua applies it (CRestart::AddHospitalRestartPoint
+  overflow), so keep fixes.lua installed for it.
+
+### Fixed
+- A rare crash in lua51.dll when a background task was cleaned up after the
+  task that started it had finished: `safeThread` keeps its creator alive.
+
+## [1.8.32b70] - 2026-10-16 - out of the way of open.mp launcher 1.7's server browser
+
+### Fixed
+- With open.mp launcher 1.7, autobind's menus and on-screen elements drew
+  over the in-game server browser (F9) again: the launcher's rebuilt
+  omp-client was not recognised. They hide while it is open again (shared
+  `omp_browser` 0.1.1, which finds the browser state in both clients).
+
+### Changed
+- With only on-screen elements up and no menu open, the shared cursor checks
+  the game's pause, chat and dialog state at most ten times a second instead
+  of every frame; with a menu open it still checks every frame (`cursor`
+  0.2.10).
+
+## [Radio 2.2.3] - 2026-10-16
+
+### Fixed
+- With open.mp launcher 1.7, the player and the settings window drew over the
+  in-game server browser (F9) again: the launcher's rebuilt omp-client was not
+  recognised. They hide while it is open again (shared `omp_browser` 0.1.1).
+
+### Changed
+- The player costs less per frame while it is on screen: the game's chat,
+  dialog and pause state is checked at most ten times a second instead of
+  every frame, and still every frame while a menu is open (`cursor` 0.2.10).
+
+## [1.8.32b69] - 2026-10-14 - out of the way of open.mp's server browser, keys pressed in one frame
+
+### Fixed
+- Autobind's menus and on-screen elements drew over open.mp's in-game server
+  browser (F9). They now hide while it is open and come back when it closes,
+  like every akacross mod (shared `window` 0.10.4, `overlay_host` 0.6.1,
+  `extra_funcs` 0.2.3, new `omp_browser` 0.1.0, which reads omp-client's own
+  browser state). Without open.mp nothing changes.
+
+### Changed
+- Game keys go through the shared `akacross.pad` (CPad's new and old state
+  written directly). The bike bind runs from the game tick and presses its
+  key as a fresh press every frame while held (it used to press and release
+  on a timer from the render callback); farming (`chat` 0.4.12) and the
+  Sprunk machine (`features` 0.2.11) press their keys within one frame.
+
+## [Radio 2.2.2] - 2026-10-14
+
+### Fixed
+- The player and the settings window hide while open.mp's in-game server
+  browser (F9) is open, instead of drawing over it, and come back when it
+  closes (shared `window` 0.10.4, new `omp_browser` 0.1.0).
+
 ## [1.8.32b68] - 2026-10-11 - /perf, one runtime for every mod, other mods see the login /stats again
 
 ### Fixed

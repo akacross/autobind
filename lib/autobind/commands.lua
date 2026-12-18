@@ -1,24 +1,17 @@
 --[[
-    autobind.commands - chat-command definitions and registrars split out of
-    autobind.lua. Loaded with require() into the same Lua state.
-
-    De-globalized: clientCommands and the registrars are module-local and
-    exported on M - the settings UI (ui/menus) binds M.clientCommands for
-    its "/<cmd>" labels and the entry uses commandsM.* (the
-    registrars; akacross.commands hands them back on terminate). autobindCommands stays
-    module-private (only the registrar uses it). Entry-script locals used
-    by the /version command are injected via M.init(core).
+    autobind.commands - chat-command definitions and registrars. ui/menus
+    binds M.clientCommands for its "/<cmd>" labels; the entry uses the
+    registrars (akacross.commands hands them back on terminate). M.init(core)
+    injects the entry locals /version needs.
 ]]
 
-local M = { _VERSION = '0.4.9' }  -- 0.4.9: registered through akacross.commands (only ours are handed back)
+local M = { _VERSION = '0.4.11' }
 
 local logM = require('akacross.log')
 local cmdM = require('akacross.commands')   -- cached: the entry's DEPENDENCIES row loads it first
 
 
--- autobind.vest loads after this module in the entry sequence, so it can't
--- be top-required here; resolved on first use (a cache hit - command
--- callbacks run long after all modules are loaded)
+-- autobind.vest loads after this module: resolved on first use
 local vestM
 local function vest()
     vestM = vestM or require('autobind.vest')
@@ -26,19 +19,15 @@ local function vest()
 end
 
 
-
--- autobind.keybinds loads EARLIER in the entry sequence, but resolve it the
--- same way so this file never depends on that ordering (/manual prints the
--- player's actual shift keys, so it needs getKeybindKeys).
+-- keybinds loads earlier but is resolved lazily too, so load order doesn't
+-- matter (/manual prints the player's shift keys).
 local keybindsM
 local function keybinds()
     keybindsM = keybindsM or require('autobind.keybinds')
     return keybindsM
 end
 
--- autobind.features loads after this module in the entry sequence, so it
--- can't be top-required here; resolved on first use (a cache hit - every
--- caller runs long after all modules are loaded)
+-- autobind.features loads after this module: resolved on first use
 local featuresM
 local function features()
     featuresM = featuresM or require('autobind.features')
@@ -46,7 +35,7 @@ local function features()
 end
 
 -- injected from autobind.lua via M.init (values come from core.setup)
-local coreM -- the core module table itself (config save/load, fetch helpers)
+local coreM -- the core module (config save/load, fetch helpers)
 local scriptName, scriptVersion, shortName, getBranchFile
 
 function M.init(core)
@@ -637,10 +626,8 @@ local clientCommands = {
 
 local function registerClientCommands()
     for _, command in pairs(clientCommands) do
-        -- A command belonging to a claim another script owns is not ours to
-        -- register. sampRegisterChatCommand does not arbitrate - a second
-        -- registration shadows the first - so registering it anyway would take
-        -- the command from the mod that owns the feature behind it.
+        -- A command whose claim another script owns is not ours:
+        -- sampRegisterChatCommand doesn't arbitrate, a second registration shadows.
         if command.claim and not coreM.owns(command.claim) then
             goto nextCommand
         end
@@ -691,7 +678,7 @@ local autobindCommands = {
                 {cmd = "detectmode", desc = "Delects the mode"},
                 {cmd = "saveall", desc = "Saves all configs"},
                 {cmd = "loadall", desc = "Loads all configs"},
-                {cmd = "errors", desc = "Shows error stats; 'toggle' switches remote reporting"},
+                {cmd = "errors", desc = "Error stats; 'on'/'off' shares error reports with akacross.com (all mods)"},
                 {cmd = "perf", desc = "Toggles the UI performance overlay (frame ms, allocations, per-window cost)"},
                 {cmd = "cursor", desc = "Shows cursor/input refcounts and which guard is suppressing the cursor"}
             }
@@ -859,8 +846,7 @@ local autobindCommands = {
             return
         end)
     end,
-    -- What is printed, and where: answered in handleChatCommand before this
-    -- table is consulted (the two lines every mod carries); listed for `help`.
+    -- handled in handleChatCommand before this table; listed for `help`
     ["log"] = function() end,
     -- The old on/off switch, kept as a shortcut onto the levels.
     ["debug"] = function(newParams, cmd, alias)
@@ -896,15 +882,7 @@ local autobindCommands = {
             ::continue::
         end
     end,
-    --[[
-        The colour editors moved into the settings window, so this opens that
-        rather than toggling the separate floating window it used to raise.
-
-        Page 7, not 6: Colors was split off Display in b55 when six pickers
-        under four scale rows stopped fitting the body. The id has to follow
-        the pickers, or the one command named after them lands on the tab they
-        are no longer on.
-    ]]
+    -- Colors is page 7 of the settings window.
     ["editcolors"] = function()
         menu.Settings.pageId = 7        -- topMenuButtons id 7 = Colors
         menu.Settings.window[0] = true
@@ -944,9 +922,8 @@ local autobindCommands = {
         end
         formattedAddChatMessage(string.format("UI performance monitor %s.", perfStats.enabled and "enabled" or "disabled"))
     end,
-    -- Cursor/input ownership diagnostics (akacross.cursor). "the cursor didn't
-    -- come up" is otherwise invisible: this names the refcounts, which guard is
-    -- firing, and which window is blocked by it.
+    -- Cursor/input ownership diagnostics (akacross.cursor): refcounts, the
+    -- firing guard, and which window it blocks.
     ["cursor"] = function()
         local snap = cursorM.snapshot()
         formattedAddChatMessage(string.format(
@@ -979,8 +956,7 @@ local autobindCommands = {
                     if row.blockedBy and row.blockedInput then
                         blocked = (" BLOCKED by %s"):format(row.blockedBy)
                     elseif row.blockedBy then
-                        -- cursor-only guard: something else owns a pointer, but the
-                        -- window is still clickable
+                        -- cursor-only guard: the window is still clickable
                         blocked = (" cursor off (%s), input still live"):format(row.blockedBy)
                     elseif row.blockedInput then
                         blocked = (" input off (%s)"):format(row.blockedInput)
@@ -998,44 +974,19 @@ local autobindCommands = {
         end
     end,
     ["errors"] = function(newParams, cmd, alias)
+        -- akacross.errors: /ab errors [on|off|test]. Reporting is off until the
+        -- player turns it on, and the choice covers every akacross mod.
         local errors = require('autobind.errors')
-        if newParams:match("^toggle$") then
+        errors.command(newParams, function(text) formattedAddChatMessage(text, clr_GREY) end,
+            "/" .. alias .. " " .. cmd)
+        if #newParams < 1 then
             local stats = errors.getStats()
-            errors.setEnabled(not stats.enabled)
-            formattedAddChatMessage(string.format("Error reporting is now %s.", not stats.enabled and "enabled" or "disabled"))
-        elseif newParams:match("^test$") then
-            local ok, reason = errors.sendTest()
-            formattedAddChatMessage(ok
-                and "Test event queued - check '/" .. alias .. " " .. cmd .. "' in a few seconds for the delivery result."
-                or "Cannot send test: " .. reason)
-        elseif #newParams < 1 then
-            local stats = errors.getStats()
-            formattedAddChatMessage(string.format(
-                "Errors this session: %d unique (%d total) | queued: %d, sent: %d | reporting: %s%s",
-                stats.unique, stats.total, stats.queued, stats.sent,
-                stats.enabled and "enabled" or "disabled",
-                -- `remote` false with reporting enabled has two causes now;
-                -- naming the right one keeps this from reading as broken
-                stats.remote and "" or (stats.heldBack and " (held back)" or " (no DSN configured)")
-            ), clr_GREY)
             if stats.integrity == "modified" then
                 formattedAddChatMessage(string.format(
-                    "{%06x}%d file(s) of this build were edited locally. Remote reports are %s: a traceback from edited code does not describe the release. Reinstall from the update window puts the published copies back.",
+                    "{%06x}%d file(s) of this build were edited locally. Reports are %s: a traceback from edited code does not describe the release. Reinstall from the update window puts the published copies back.",
                     clr_YELLOW, stats.modifiedCount,
                     stats.heldBack and "held back" or "tagged"), clr_GREY)
             end
-            if stats.lastResult then
-                local r = stats.lastResult
-                formattedAddChatMessage(string.format("Last delivery (%s): %s", r.when,
-                    r.code == -1 and ("FAILED - " .. tostring(r.err))
-                    or (r.code >= 200 and r.code < 300) and ("HTTP " .. r.code .. " (accepted)")
-                    or ("HTTP " .. r.code .. (r.err and (" - " .. r.err) or ""))
-                ), clr_GREY)
-            elseif stats.sent > 0 then
-                formattedAddChatMessage("Last delivery: result not received yet (worker still posting).", clr_GREY)
-            end
-        else
-            formattedAddChatMessage(string.format("USAGE: '/%s %s [toggle|test]'", alias, cmd))
         end
     end,
 }

@@ -5,7 +5,7 @@ parts of faction and family life: vest offers, wanted-list tracking, locker
 kits, capture timing, and dozens of quality-of-life commands - with a full
 mimgui settings UI and a draggable fast map.
 
-**Version:** 1.8.32b68 - **Author:** akacross - **Server:** Horizon Roleplay
+**Version:** 1.8.32b82 - **Author:** akacross - **Server:** Horizon Roleplay
 (HZRP); Lawless Roleplay handler slot exists but is currently empty.
 
 ## Layout
@@ -37,8 +37,8 @@ sync.sh                 refresh the separate autobind release snapshot
 ## Requirements
 
 - GTA San Andreas + SA-MP 0.3.7 with **MoonLoader**
-- **RakLua** (`lib/RakLua.lua`, `RakLuaDll.dll`) and **SF.lua** (`lib/SFlua/`)
-  for the SAMPFUNCS-compatible API
+- **SAMPFUNCS + CLEO**, or **moonsamp** (`moonsamp.asi`), for the SA-MP Lua
+  API
 - Everything else (mimgui, samp.events, LuaSocket, the akacross libs, fonts,
   map images) is auto-downloaded by the built-in dependency bootstrap on
   first run.
@@ -100,6 +100,5 @@ source, so forks remain open and credited.
 
 The GPL covers autobind's own code (`autobind.lua`, `lib/autobind/`,
 `lib/akacross/`). Third-party components shipped or required alongside it
-(mimgui, inicfg, lanes, carbJsonConfig, and the user-installed
-RakLua/SF.lua/sampapi) remain under their own terms and are not relicensed
-here.
+(mimgui, inicfg, lanes, carbJsonConfig) remain under their own terms and are
+not relicensed here.

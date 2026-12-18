@@ -7,40 +7,649 @@ workspace's runtime and do not have separate release-history files, so this
 page records the current version inventory and shared changes without inventing
 per-mod version bumps.
 
+## 2026-11-29 releases: runtime 1.3.0 and every mod on the 1.93.1 API
+
+Runtime 1.3.0 ships `akacross.net` (net.dll: static libcurl over Schannel,
+then LuaSocket lanes, then `downloadUrlToFile`) under `downloads` 1.2.0, and
+`mimgui/compat193`, which runs code written for the Dear ImGui 1.93.1 API on
+the 1.72 and 1.92.8 builds. The 1.93.1 build itself (`mimgui/v1_93_1`) ships
+as a third choice in `mimgui/settings.lua`; the default stays 1.72. The 1.92.8 cdefs
+pack `ImGuiBoxSelectState.KeyMods` as MS bitfields now, so later
+`ImGuiContext` fields line up.
+
+Released on it, each with its UI code ported to the 1.93.1 API:
+autobind 1.8.32b78 (error reports through `akacross.net`, feature scan and
+deathtrace without per-frame allocation), autologin 0.3.9, badge 0.4.11
+(the label redraws only when it changes), driving 0.1.16, fastmap 0.2.12
+(the minimap holds unless a 3D GPS route draws), hitinformer 2.1.4, hud
+1.4.57, keybinds 0.2.7, Script-Helper 1.12, sensitivity 0.5.6, radio 2.2.6,
+vstorage 0.1.12 and wanted 0.2.12.
+
+## fixes 0.27.6, and the work on top of it (2026-11-24)
+
+`fixes.lua` is `script_version("0.27.6")`. There is no 0.26.2 through 0.26.7
+in this tree: 0.26.1 is followed by 0.27.0. The four commits after 0.27.6 are
+not a new version yet. Detail of the patches is in
+[MEMORY_FIXES.md](MEMORY_FIXES.md). The frame-cost notes are in
+[PERF.md](PERF.md).
+
+**0.27.6.** Car glass stays. A car that found the 200-link alpha list full
+was drawn at once and lost its glass and light covers. `glasslist` grows
+that list (`alpha7`, `alpha8`). `glassdepth` draws the opaque meshes, then
+the blended ones without depth writes. `glasssort` keys each part by its own
+distance. `farsideparts` stops cars past 20 m from skipping the far-side
+parts. `widesky` widens the sky quads with the field of view. `mirroraa`
+builds the mirror buffer without multisampling. `lightslot` moves the
+car-paint specular light to slot 7, and stands down when SilentPatch already
+moved it to slot 8.
+
+**Not versioned yet.**
+
+- The single-player wasted respawn does not run. Three seconds after a fall
+  death the game teleported the player to the closest hospital. That list is
+  kept empty, so the point was unset and the next life started at 0, 0,
+  falling from the sky, with health refilled (2026-11-24 16:38, after a death
+  at 1288.6, -1399.5). A dead ped (`0x442CEF`) and a dying ped that is stuck
+  (`0x442CFD`) jump to the arrest test instead. The server's respawn stands.
+- A known player teleport is kept. The position guard was storing 0, 0, 0,
+  where a ped is born, and putting the ped back there over a `SetPlayerPos`
+  or `SetPlayerPosFindZ` that had passed the range check. That origin is not
+  stored over a real position. The teleport is written into the slot before
+  SA-MP applies it.
+- A NaN ped is put back to its last finite position before the follow camera
+  runs, including after a respawn replaces the ped. The camera is placed
+  behind that position.
+- Deathtrace reads the player ped from a cached pointer and no longer
+  allocates a timer cast every frame.
+
+**0.27.0 through 0.27.5.**
+
+- **0.27.5.** `rollwheels` scales the push that puts a slow car back onto its
+  wheels, so a car on its side does not flip over at a high frame rate.
+- **0.27.4.** `poollimits` raises the object-instance list from 12000 to 90000.
+- **0.27.3.** `misc39` follows a mod's hook inside `FindTextureCB`, so wheels
+  textured from `vehicle2.txd` and the like keep their textures. The square
+  weapon icon ships off.
+- **0.27.2.** `poollimits.asi` raises 23 pool sizes before the game builds
+  them, and again inside `CPools::Initialise` where SA-MP writes its own
+  smaller sizes. Anisotropic textures magnify linearly. Widescreen modes are
+  the `widemodes` option.
+- **0.27.1.** `planesteer4` hooks only the rudder's `fmul`, so it no longer
+  covers a jump target and faults every plane but the Vortex.
+- **0.27.0.** HighFpsFixes' frame-rate rows (timers, vehicles, cameras,
+  weapons, effects), standing down when that ASI already fixes the same
+  thing. The spectate camera does not fault when the followed ped has no
+  primary task.
+
 ## Current versions
 
 | Mod | Entry file | Current version | Changelog source |
 | --- | --- | --- | --- |
-| autobind | `autobind.lua` | `1.8.32b68` | [CHANGELOG.md](../CHANGELOG.md) |
-| autofps | `autofps.lua` | `0.5.3` | this file |
-| autologin | `autologin.lua` | `0.3.3` | this file |
-| badge | `badge.lua` | `0.4.5` | this file |
+| autobind | `autobind.lua` | `1.8.32b78` | [CHANGELOG.md](../CHANGELOG.md) |
+| autofps | `autofps.lua` | `0.5.7` | this file |
+| autologin | `autologin.lua` | `0.3.9` | this file |
+| badge | `badge.lua` | `0.4.11` | this file |
 | camera | `camera.lua` | `0.1.3` | this file |
 | carbCrosshair | `carbCrosshair.lua` | `1.2.1` | this file |
 | litefoot | `csgo.lua` | `3.0` | this file |
-| driving | `driving.lua` | `0.1.9` | this file |
-| fastmap | `fastmap.lua` | `0.2.3` | this file |
+| driving | `driving.lua` | `0.1.16` | this file |
+| fastmap | `fastmap.lua` | `0.2.12` | this file |
 | gamesettings | `gamesettings.lua` | `0.2.1` | this file |
-| hud | `hud.lua` | `1.4.50` | this file |
-| hitinformer | `hitinformer.lua` | `2.0.1` | this file |
-| keybinds | `keybinds.lua` | `0.2.2` | this file |
-| radio | `radio.lua` | `2.2.1` | [CHANGELOG.md](../CHANGELOG.md) |
-| scriptHelper | `!scriptHelper.lua` | `1.7` | this file |
-| sensitivity | `sensitivity.lua` | `0.5.1` | this file |
+| hud | `hud.lua` | `1.4.57` | this file |
+| hitinformer | `hitinformer.lua` | `2.1.4` | this file |
+| keybinds | `keybinds.lua` | `0.2.7` | this file |
+| radio | `radio.lua` | `2.2.6` | [CHANGELOG.md](../CHANGELOG.md) |
+| scriptHelper | `!scriptHelper.lua` | `1.12` | this file |
+| sensitivity | `sensitivity.lua` | `0.5.6` | this file |
 | sprint | `sprint.lua` | `1.3` | this file |
-| snipertoys | `snipertoys.lua` | `0.1.5` | this file |
-| vstorage | `vstorage.lua` | `0.1.7` | this file |
-| wanted | `wanted.lua` | `0.2.7` | this file |
+| snipertoys | `snipertoys.lua` | `0.2.0` | this file |
+| vstorage | `vstorage.lua` | `0.1.12` | this file |
+| wanted | `wanted.lua` | `0.2.12` | this file |
+| admintools | `admintools.lua` | `1.5.2` | `/mnt/data/Projects/samp/admintools` |
 
-Versions are the values declared by each entry script on 2026-10-11. A shared
+Versions are the values declared by each entry script on 2026-11-29. A shared
 runtime change does not automatically mean a mod's own version should be
 bumped; bump the entry only when that mod's published behavior or release
 payload changes.
 
+## 2026-11-15: a modifier key can be a bind by itself (not yet released)
+
+`akacross.keybinds` 0.4.4 and `akacross.hotkeys` 0.3.2. Rebinding used to
+wait forever on Shift, Ctrl or Alt, because a modifier only counted once
+another key followed it. Releasing the modifier with nothing else held now
+saves that key. Holding it and pressing another key is still a chord.
+Left and right are separate: the scan code tells the two Shifts apart, and
+the extended bit tells the two Ctrls and the two Alts apart.
+
+## 2026-11-15: runtime helpers from admintools (not yet released)
+
+- `akacross.player.timestep()` (CTimer::ms_fTimeStep) and
+  `akacross.player.bonePosition(ped, bone)` (CPed::GetBonePosition, one
+  reused buffer).
+- `akacross.hotkeys.repeatSteps(key)` / `clearRepeat(key)`: a held key's
+  repeat, one step on the press, a pause, then a ramp; a list of keys
+  shares one state.
+
+admintools uses them, and MoonLoader's `game.weapons` for weapon names;
+`utils/memory`, `utils/math`, `utils/strings` and `utils/tables` are gone.
+
+## 2026-11-15: mimgui is the only renderer (not yet released)
+
+MoonLoader's native drawing is gone; everything draws through mimgui
+(`akacross.draw` and its ImDrawList backend). Without mimgui nothing is
+drawn and the error is logged once; there is no native fallback.
+
+**Native functions no longer called anywhere:** `renderDrawBox`,
+`renderDrawBoxWithBorder`, `renderDrawLine`, `renderDrawPolygon`,
+`renderDrawTexture`, `renderLoadTextureFromFile`, `renderReleaseTexture`,
+`renderCreateFont`, `renderReleaseFont`, `renderFontDrawText`,
+`renderGetFontDrawTextLength`, `renderGetFontDrawHeight`.
+
+**Removed from the runtime:**
+- `akacross.draw`'s native backend; `draw.use('native')` is refused.
+  New primitives `draw.line` and `draw.circle` (laser aim, the GPS ribbon),
+  `draw.describeFont`, and text takes an optional `align`.
+- `akacross.render`'s font cache and drawing (`acquire`, `release`, `swap`,
+  `releaseAll`, `stats`, `describe`, `measure`, `height`, `draw`,
+  `drawAligned`). Flags, `plain` and alignment helpers stay.
+- draw_imgui sizes text from GDI directly (what MoonLoader's fonts were
+  built on), so text keeps its size without `renderCreateFont`.
+- The overlay host paints every stream with ImGui (a producer that still says
+  `native` is drawn the same way, with square corners); its `/layout` banner
+  and the `/perf` overlay draw with mimgui.
+
+**Removed options** (an old config that still has the key loads without an
+error and the key is dropped):
+- hud: `renderer` in `settings.json`, and the "ImGui renderer" checkbox.
+  `/hud render` reports the mimgui metrics only.
+- hitinformer: `Renderer` in the damage config, and its "ImGui renderer"
+  checkbox.
+- autobind: `imguiText` in the settings, and its "ImGui renderer" toggle.
+  Screen text goes to the overlay host as ImGui; without the host it is not
+  drawn.
+
+**Other scripts:** admintools' laser aim and fastmap's GPS world ribbon draw
+with mimgui.
+
+**Files:** `lib/akacross/{draw, draw_imgui, render, overlay_host,
+overlay_painter, overlay_queue, perf_host}.lua`; `hud.lua`,
+`lib/hud/settings.lua`; `hitinformer.lua`, `lib/hitinformer/settings.lua`;
+`autobind.lua`, `lib/autobind/{hud, ui/menus}.lua`; `fastmap.lua`,
+`lib/fastmap/gps/{init, render_map}.lua`; `admintools.lua`,
+`admintools/hacks/{laseraim}.lua`, `admintools/hacks.lua`; tests, with a
+shared stand-in backend in `lib/akacross/test/fake_draw.lua`.
+
+## 2026-11-15: admintools 1.3.0 on the shared runtime
+
+`admintools.lua` now boots, logs, saves and draws the way the other mods do:
+`deps.boot`, `akacross.config` (with a one-time copy of `config/pgrpadmin.ini`),
+the window registry, shared keybinds, and the offer-only updater. Duty still
+comes from the server's on-duty and off-duty SUCCESS lines. Not published.
+
+## 2026-10-24: a changed overlay frame costs a tenth of the garbage (not yet released)
+
+Every animated HUD overlay (hitinformer's hit numbers, the HUD's clock and
+stats) resends its frame to the overlay host when it changes. In the
+2026-10-24 /perf run that was 71 packets a second, and the host made about
+23 KB of garbage per packet: it rebuilt and re-sorted every stream's rows
+(the HUD's 26 commands too) and prepared all of them again. Measured on a
+HUD-plus-hitinformer frame, per changed packet:
+
+| | before | after, one of three lines moved | after, all three moved |
+| --- | --- | --- | --- |
+| host collect + prepare | 14.9 us, 22.7 KB | 4.0 us, 1.4 KB | 4.3 us, 2.2 KB |
+| producer send, with the host's decode | 7.5 us, 3.9 KB | 3.0 us, 1.2 KB | 4.5 us, 2.9 KB |
+
+- overlay_client 0.2.0 sends only the changed commands (a patch of the last
+  packet), and every packet in a flat text format: encoding it is about five
+  times faster than JSON. An older host gets JSON and full packets, as before.
+- overlay_host 0.7.0 / overlay_queue 0.4.0 keep one row per command until it
+  changes and merge the streams in paint order instead of sorting them.
+  JSON from an older client is still read.
+- overlay_painter 0.4.0 reuses what it prepared for an unchanged row.
+
+In game (/perf in a fight, 12:58 against 13:48, per packet): the host's collect
+went from 19.8 KB to 1.5 KB and its prepare from 11.3 KB to 5.1 KB, and
+hitinformer's send from 2.4 KB and 0.14 ms to 1.1 KB and 0.08 ms. The overlay
+host's garbage fell from 2673 to 1132 KB/s while it took 1.8 times the
+packets.
+
+What is drawn is unchanged: moondev screenshots of two overlapping producers
+are pixel-identical before and after.
+
+## 2026-10-24: hitinformer's hit numbers sit on whole pixels (not yet released)
+
+hitinformer.effects 0.2.2. Damage numbers and hitmarkers (and their settings
+template) are drawn at whole-pixel positions. The overlay resends a frame only
+when something changed. The camera's sub-pixel drift and the 0.28 px a frame
+the numbers rise at 214 fps used to count as a change every time: in the
+2026-10-24 /perf run, 71 packets a second for a few lines of text, each one
+JSON-encoded here and decoded into new tables by the overlay host (most of
+its 1.8 MB/s of garbage). Text on a pixel is also sharper.
+
+## 2026-10-23: "cannot resume non-suspended coroutine" no longer loses the mod (not yet released)
+
+MoonLoader sometimes kills a script from its own C code with `cannot resume
+non-suspended coroutine`. No pcall in the script can catch it. Seen three
+times, each inside an unrelated C call (`script.find`, `imgui.GetIO`,
+`lfs.attributes` in autobind's integrity check on 2026-10-22).
+
+- perf_host 0.5.0: when a script dies that way (and the game is not
+  quitting), it is loaded again from its own path half a second later, at
+  most three times per script per session. Ordinary errors and unloads are
+  left alone. Each restart is a warning in akacross.log (area perf).
+- akacross.perf 0.2.4, the thread probe: every `wait()` return and every event
+  handler checks the OS thread. The first time a script runs on a thread
+  other than the game's, it logs `thread probe:` with that thread's start
+  module. That tests the working theory that another thread is driving
+  MoonLoader's script loop.
+
+## 2026-10-21: fastmap minimap does less per draw (not yet released)
+
+`/perf` (2026-10-21 13:42) put a minimap draw at about 0.42 ms of Lua and
+12.7 KB allocated, at 77 draws a second.
+
+- `fastmap.lua` (lib) 0.6.5: the radar-trace passes (icons, coordBlips,
+  off-stream players) decode a blip's display/type/appearance without the
+  table of flag names each call built and dropped.
+- Gang zones wholly outside the map's clip rect, or outside the round
+  minimap's disc, are skipped before their colour is worked out.
+- The rotating minimap skips tiles whose centre lies farther from the pivot
+  than the farthest visible point plus half a tile diagonal, instead of
+  clipping them away.
+- The entry stays 0.2.7 until the release: a script_version without a
+  matching local manifest makes deps fetch one that is not published yet.
+- `/perf` 2026-10-22 07:32: 0.27 ms and 1.8 KB a draw (tiles 0.104 -> 0.060
+  ms, gang zones 0.104 -> 0.039 ms).
+
+## 2026-10-21: one updater thread and one message handler per script (not yet released)
+
+`/perf` (2026-10-21 01:37, 23 scripts) put each mod's cursor guard thread at
+7-14 us a frame (0.140 ms over 15 mods) and its `onWindowMessage` handler at
+about 2 us (668 messages/s), next to mimgui's updater thread and handler
+doing the same rounds in the same Lua state.
+
+- mimgui wrappers 1.7.8 / 1.92.8.6: `mimgui.OnUpdate(cb)` runs `cb` at the
+  start of the updater tick, before the Conditions; `mimgui.OnWindowMessage(cb)`
+  runs `cb` first in mimgui's message handler, registered when it is called.
+- `akacross.cursor` 0.2.12 uses both: `update()` runs in mimgui's updater,
+  so HideCursor/LockPlayer are fresh the tick mimgui reads them, and the
+  focus latch and `lastInput()` are fed from mimgui's handler. Its own thread
+  runs only until mimgui's updater starts (or for good with a mimgui without
+  `OnUpdate`, such as stock).
+- `akacross.mimgui.gate` 0.1.3 reads the cursor position only for wheel
+  messages.
+- Tests: `cursor_test.lua` (11 new checks), `mimgui_gate_runtime_test.lua`
+  (5 new per build: one handler per state, update before Conditions).
+
+## 2026-10-17: a lua_thread no longer outlives its creator (not yet released)
+
+Fixes a crash at `lua51.dll+0x77D6`/`+0x77D8`, seen twice on 2026-10-17
+about 15 s after autobind started. MoonLoader's thread object keeps the
+lua_State of the coroutine that called `lua_thread.create`, and it unrefs
+through that state when the object is collected. Autobind's startup thread
+made one through `deps.ensureAssets` ("nothing to fetch"). The startup thread
+finished first and was freed, so the unref read freed memory.
+
+- `deps.thread(fn, ...)`: `lua_thread.create` with a body that holds the
+  creating coroutine, so the registry keeps it alive until the unref. Every
+  thread in `deps.lua` uses it.
+- The same hold is in autobind's `safeThread` and `later`, `updater.fetch`'s
+  settle, cursor's update thread and `reconnectToServer`.
+- Threads made from `main()`, events, commands or render callbacks are safe
+  as they are: their creator lives as long as the script.
+
+## 2026-10-17: comments say what the code cannot (not yet released)
+
+Developer-only: no behaviour changes. Across our own Lua (vendored libraries
+excluded), comment lines went from 26,994 to 13,884 with the 60,327 code lines
+untouched. The rule is in `docs/runtime-master.prompt.json` (`style.comments`):
+short, present tense, about the code as it is - a constraint, a hazard, units,
+an address and its source. History lives in git, `changelog.json` and this
+page; `_VERSION` carries the version only; no commented-out code. A long design
+moves to the mod's page (the sensitivity camera math is now in
+[SENSITIVITY.md](SENSITIVITY.md)).
+
+- Every edit compiles to the same stripped bytecode (`string.dump(f, "sd")`),
+  checked per file before it was written. The boot block and generated files
+  (`signature_scanner/fields.lua`, manifests) are unchanged.
+- Each shipped lib file that changed has a patch bump over its last released
+  version, so the release check sees new bytes under a new version. The mods'
+  own versions are unchanged: the DRIFT each check reports is expected until
+  that mod's next release.
+- Removed dead code that only lived in comments: carbCrosshair's SF console
+  commands and recoil patch, a commented-out damage handler in
+  `autobind.features`, a `WM_SIZE` branch in `autobind.lua`.
+
+## 2026-10-16: the shared runtime is its own release (not yet released)
+
+Two fleet releases in three days (omp_browser 0.1.1, cursor 0.2.10) were each
+a one-file runtime fix: every mod's repo carried `lib/akacross`, its manifest
+pinned those files to the mod's own tag, so a runtime change was a new
+version of every mod. `lib/akacross` is now released on its own:
+`gitlab.com/akacross/runtime`, version = the newest entry of
+`lib/akacross/changelog.json` (**runtime 1.0.0**), tags `v<version>`, a
+manifest (mod `akacross`, no entry) and update.json.
+
+- **Mods** still list every akacross file they need, with its minimum
+  version, but at the runtime tag they were built against; their repos stop
+  carrying `lib/akacross` (sync_release.sh removes it). A mod gets a new
+  version only for its own files, or when it needs a newer runtime file.
+  Every mod ships `akacross/changelog.json`, which tells the runtime's
+  version on an install that never installed the runtime by itself.
+- **Players** get runtime releases from any mod's Interface tab > Updates
+  (Shared runtime, `updater` 0.4.0 / `update_ui` 0.2.0); installing one
+  reloads every akacross script. Offers stay quiet at startup.
+- **The bootstrap** finds `deps.lua` through the release's manifest (the
+  runtime's tag), since the mod's repo no longer has it - and is a stub now:
+  everything after that is one `deps.boot{...}` call (deps 0.11.0), which
+  builds the tag-pinned URLs, marker, reload and reinstall link the block
+  used to spell out in every entry. A change to booting is a runtime
+  release; the block keeps only the deps.lua fetch and the two lines a
+  library cannot do (park while repairing, end the chunk on a failed load).
+- `deps` 0.10.0 (the runtime's identity, entryless installs, fallback URLs),
+  `manifest.lua akacross` (82 files: the union of every mod's akacross
+  closure), `release.py` (a mod's zip adds its runtime files from the
+  runtime clone), `release_check.py` (a runtime row), a shared-runtime stage
+  in autobind's check.
+- **Publishing order** from now on: the runtime first, then any mod built
+  against it (RELEASE.md, gitlab-sync prompt 1.3.0). The first publish
+  creates `akacross/runtime` and releases every mod once more, with
+  manifests pointing at runtime v1.0.0.
+
+## 2026-10-16: entries list no files and carry no changelog (not yet released)
+
+A one-file runtime fix touched every entry twice over: each entry listed every
+file its release ships (`OWN_FILES`, 270 lines across 16 entries; adding
+`omp_browser.lua` meant editing all of them) and carried its in-game
+changelog as a table (487 lines), so every release edited the entry beyond
+its version line.
+
+- **No `OWN_FILES`.** It was only the no-manifest fallback of `deps.sync`, and
+  the manifest generator read it. What ships now comes from the code: the
+  require closure, plus `local SHIPS = {...}` in the module that loads a file
+  the scan cannot see - `perf.lua` (0.2.3) -> `perf_host.lua`,
+  `overlay_client.lua` (0.1.8) -> `overlay_host.lua`, `chat_gate_client.lua`
+  (0.2.1) -> `chat_gate.lua` (each `import()`s it), and
+  `lib/autobind/core.lua` (0.5.2) -> the third-party libraries autobind
+  serves. Every mod's shipped list is a superset of what it was (checked per
+  mod against HEAD): nine mods (autofps, autologin, badge, gamesettings,
+  hitinformer, radio, scriptHelper, sensitivity, snipertoys) require
+  `overlay_client` but never shipped the host it imports, and now do.
+- **`deps` 0.9.8**: without a manifest for the running version, selfHeal's
+  list is `deps.fallbackFiles` - a stale manifest's files, else the
+  akacross/<mod> modules `DEPENDENCIES` names. A `changelog.json` is
+  versioned by its newest entry, so an update fetches the new one.
+- **In-game changelogs are `lib/<mod>/changelog.json`** (15 mods), in the
+  shape autobind publishes, newest first. `updater` 0.3.2 reads it when no
+  `changeLog` table is passed. keybinds had two tables and passed both to
+  `release{}` (the later key won, so `/keybinds version` showed nothing for
+  0.2.3/0.2.4); they are merged, and its unreachable `version` branch is gone.
+- `entry_check.lua`: an entry with `OWN_FILES` fails; META-4 reads the file
+  and wants the running version as its first entry. The bootstrap block
+  (`boot_block.lua`) loses its `files = OWN_FILES` line - the last edit it
+  needed for this.
+- A release prep now changes one line of an entry (`script_version`) and adds
+  one entry to `lib/<mod>/changelog.json`.
+
+## 2026-10-16 releases
+
+Published to GitLab from the workspace: autobind 1.8.32b70 (beta), autofps
+0.5.5, autologin 0.3.6, badge 0.4.7, driving 0.1.11, fastmap 0.2.7,
+hitinformer 2.0.3, hud 1.4.52, keybinds 0.2.4, radio 2.2.3, scriptHelper 1.9,
+sensitivity 0.5.3, snipertoys 0.1.7, vstorage 0.1.9 and wanted 0.2.9. camera
+and sprint ship no changed file and stay at 0.1.3 and 1.3.
+
+- Every mod: hidden under open.mp's in-game server browser again with open.mp
+  launcher 1.7 (`omp_browser` 0.1.1, the 2026-10-16 entry below), and
+  `cursor` 0.2.10 (the 2026-10-14 entry below), which fastmap, driving, radio
+  and hitinformer notice most: their overlays are up most of the time.
+- autobind: see [CHANGELOG.md](../CHANGELOG.md); radio 2.2.3 likewise.
+
+## 2026-10-16: omp_browser 0.1.1 - the browser of open.mp launcher 1.7's client
+
+open.mp launcher 1.7 ships a rebuilt omp-client.dll. Its F9 check compares the
+message in memory (`cmp dword [ebp+0Ch], WM_KEYDOWN`) and the key in another
+register, so 0.1.0's pattern, written against omp-client 0.2.2, matched
+nothing: moonloader.log said "its browser flag was not found" and every mod
+drew over the browser again.
+
+- The pattern is now the check's tail, common to both builds:
+  `cmp <key>, VK_F9` / `jne` / `cmp byte [flag], 0` / `sete al`. omp-client
+  0.2.2: base+0x1D1690 as before; launcher 1.7's client: base+0x1DBD00,
+  which its toggle sets to 1 on open and 0 on close. One match in each.
+- Tests: `omp_browser_test.lua` (29): the 1.7 layout, and the real-DLL test
+  takes several DLLs and checks both builds by size.
+
+## 2026-10-14: cursor 0.2.10 - guards read every frame only for a pointer or lock
+
+`/perf` (2026-10-13) put each mod's cursor thread at about 16 us a frame
+while an overlay is up (fastmap, driving, radio, hitinformer) against about
+6 us with nothing on screen: a visible overlay counted as a request, and a
+request read all nine guards (pause, chat, dialog, scoreboard, SA-MP's
+cursor, console, spawn ...) every frame.
+
+- While a consumer wants the pointer or the lock, the guards are still read
+  every update: the pointer gives way to chat or a dialog on the frame it
+  opens.
+- While only overlays are up, they are read at most 0.1 s apart; they then
+  decide only whether an overlay is clickable under another pointer and
+  whether pause or alt-tab took its input.
+- Each consumer's condition is asked once per update, and the scope walk runs
+  over the guards that fired. `cursor_test.lua` adds 15 checks for the
+  interval and now runs from autobind's check.
+
+## 2026-10-14 releases
+
+Published to GitLab from the workspace: autobind 1.8.32b69 (beta), autofps
+0.5.4, autologin 0.3.5, badge 0.4.6, driving 0.1.10, fastmap 0.2.6,
+hitinformer 2.0.2, hud 1.4.51, keybinds 0.2.3, radio 2.2.2, scriptHelper 1.8,
+sensitivity 0.5.2, snipertoys 0.1.6, vstorage 0.1.8 and wanted 0.2.8. camera
+and sprint ship no changed file and stay at 0.1.3 and 1.3.
+
+- Every mod: hidden while open.mp's in-game server browser is open (the
+  2026-10-13 entry below); each ships `akacross/omp_browser.lua` and
+  `window` 0.10.4.
+- fastmap 0.2.6 carries the held 0.2.5 (a reset pack's tiles outlive the
+  frames that draw them) and the mini map grab (`window` 0.10.3).
+- keybinds 0.2.3: binds do not fire while the browser is open.
+- autobind 1.8.32b69, driving 0.1.10, vstorage 0.1.8: game keys through
+  `akacross.pad` (the 2026-10-12 entry below). autobind: see
+  [CHANGELOG.md](../CHANGELOG.md); radio 2.2.2 likewise.
+
+## 2026-10-13: every mod steps aside for open.mp's in-game server browser
+
+omp-client.dll draws its F9 server browser with its own ImGui before
+MoonLoader draws, so every mod's HUD, overlays, windows and toasts landed on
+top of it. The browser takes the screen and the input while it is up, like
+the pause menu.
+
+- `akacross.omp_browser` 0.1.0 (new, in every mod's `OWN_FILES`): reads
+  omp-client's own "browser open" byte, found through its F9 check in the
+  window procedure (`cmp edi, WM_KEYDOWN` / `cmp ebx, VK_F9` /
+  `cmp byte [flag], 0`) rather than a fixed offset; omp-client 0.2.2 has it
+  at base+0x1D1690. Every match must name the same byte inside the image.
+  Without omp-client, or without a match (logged once), it is never open.
+- `window` 0.10.4: every window counts as hidden while it is up - no drawing,
+  clicks, cursor or player lock, `open` untouched, so each comes back as it
+  was - and nothing is handed to the overlay host, toasts included.
+- `overlay_host` 0.6.1: no foreign frames or HUD text either.
+- `extra_funcs` 0.2.3: `checkChatDialogScoreboardConsolePause`'s scoreboard
+  guard covers it, so keybinds (and autobind's and fastmap's guarded paths)
+  do not act while you type into the browser's search box.
+- Tests: `omp_browser_test.lua` (23, including the real omp-client.dll from
+  the game folder; run by autobind's check), `window_test.lua` (219).
+
+## 2026-10-13: window 0.10.3 - the mini map grabs wherever nothing is on top of it
+
+A `dragOverWindows` overlay (fastmap's mini map) asked the overlay host's
+occluder, which answers "does a higher window from another mod overlap this
+one anywhere". The mini map is on the bottom layer, so one element over a
+corner of it - hitinformer's damage boxes sit at its left and right edges -
+made the whole mini map ungrabbable, in `/layout` and in fastmap's own layout
+edit. It now asks the host's `coveredAt` for the point under the cursor, the
+question mimgui's mouse filter already asks; under the other mod's box the
+grab still goes to that box.
+
+## 2026-10-12: game keys through akacross.pad (autobind, driving, vstorage)
+
+`setGameKeyState` only writes CPad's NewState, so a tap needed a press, a
+wait of a frame or more and a release. `akacross.pad` writes NewState and
+OldState together, so the game sees a fresh press on the same frame.
+
+- autobind: the bike bind runs from the game tick (render is a frame late for
+  vehicle controls) and presses every frame while held; farming (`chat`
+  0.4.12) and the Sprunk machine (`features` 0.2.11) press within one frame.
+- vstorage: the storage window's enter/exit button is pressed on the next
+  game tick instead of a thread waiting 100 ms, and not while the game has
+  the player's controls disabled.
+- driving: Realistic Reverse releases the brake/accelerate key through it
+  (`gearbox` 0.4.1); no change in behaviour.
+
+## 2026-10-12: fixes 0.7.0 - a skin change mid-fall no longer leaves the fall task on freed memory (workspace only)
+
+The crash: `gta_sa.exe+0x41214A` reading `0xC100001C`, about 30 s after
+reconnecting from open.mp's in-game browser, which deleted the player's car.
+The dump showed a car model's material list overwritten with -8.0, 1,
+0x4D1390 and 0. That is exactly what `CTaskSimpleInAir::MakeAbortable` writes
+into its fall animation when it blends it out. It wrote them through a
+pointer to an animation that had already been deleted.
+
+SA deletes all of a ped's animations at once when its clump is destroyed (a
+skin change, `CPed::SetModelIndex`) through
+`RpAnimBlendClumpRemoveAllAssociations` (0x4D6C00). Unlike GTA III and VC, it
+never runs the delete callbacks through which tasks clear their pointers.
+`fixAnimationWipe()` makes that function jump to a copy of its loop that first
+runs the delete callback, if it is one of the 9 the game itself registers.
+Each of those only clears its task's pointer or sets a flag. Everything else
+is deleted exactly as before. The whole stock function is checked first.
+Another mod's hook there is named and left alone. `/fixes` shows how many
+callbacks have run. Details:
+[MEMORY_FIXES.md](MEMORY_FIXES.md#20-wiping-a-peds-animations-leaves-its-tasks-pointing-at-freed-memory).
+
+Tests: `fixes_test.lua` 81 checks (21 new). `anim_wipe_test.c` runs the new
+code under Wine (25 checks). Given gta_sa.exe, it also runs the stock
+function, which leaves the falling task on the deleted animation, and then
+the patch with the game's own `CTaskSimpleInAir::DeleteAnimCB`, which clears
+it. Not yet run in game.
+
+## 2026-10-12: fixes 0.6.1 - stands down for open.mp's client by name (workspace only)
+
+With `omp-client.dll` loaded, open.mp replaces SA-MP's whole removed-building
+handler (0x9D3D0) and its lookup (0x9D050) with jmps into its own code, which
+keeps its own table. SA-MP's count stays 0. Read from the running game on
+2026-10-12. fixes 0.6.0 already left that code alone, but it logged a
+"refusing ... found E9" line. Now a jmp at the start of either function is
+recognised. fixes logs the module that owns it ("replaced by
+omp-client.dll, which keeps its own table; standing down"), and `/fixes` says
+the removals are left to that module.
+
+Forced on Unity RP with several reconnects: no crash with fixes 0.6.0 alone,
+and none with open.mp, where its own fix handled it. `fixes_test.lua`: 60
+checks. In MoonLoader's `lua51.dll`, a jmp planted at the lookup is named by
+its module.
+
+## 2026-10-12: fixes 0.6.0 - more than 1000 removed buildings no longer crash the game (workspace only: fixes is never published)
+
+SA-MP keeps every `RemoveBuildingForPlayer` in a table of exactly 1000
+entries with no bounds check, and its count and other globals sit right after
+the table. A server that removes more than 1000 buildings overwrites them.
+Entry 1028's Y coordinate lands on an object pointer, and the game dies at
+`samp.dll+0x12A80` reading a float, e.g. `0xC37A01FF`. Unity RP sends about
+1240 (1235 and 1242 in two forced crashes, read from sampcmd's full dumps).
+SA-MP also never resets the count, so a reconnect in the same game run stores
+the same removals again.
+
+`fixRemovedBuildings()` runs as soon as SA-MP is up, before a server can send
+any. It moves the table into a block of its own with room for 5000 entries.
+The store becomes a jmp to 117 bytes of new code that keeps each entry only
+once and stops at 5000. The lookup (SA-MP's hook on
+`CFileLoader::LoadObjectInstance`) is pointed at the new table. Entries
+already stored are carried over.
+
+Both sites are found by signature, with a per-build table as fallback
+(`RemoveBuildingStore`/`RemoveBuildingLookup` in
+`lib/signature_scanner/patterns.lua`). Each is checked against the stock code
+before anything is written. That code is the same on DL, R1, R3-1 and R5, and
+it is the only code that touches the table: every relocation into it, on all
+four builds. A reload finds the patch in place and leaves it. `/fixes` shows
+how many removals are stored. Details:
+[MEMORY_FIXES.md](MEMORY_FIXES.md#19-sa-mps-removed-building-table-overflow-sampdll).
+
+Tests:
+- `lib/fixes/test/fixes_test.lua` (53 checks) runs the real script against
+  R5's store and lookup bytes, at its own base and relocated.
+- `lib/fixes/test/rb_store_test.c` runs the new store as x86 code under Wine
+  (16 checks). Given R5's samp.dll, it also runs SA-MP's own handler and
+  lookup (18 more): the stock code puts `0xC37A01FF` on the pointer at
+  `samp+0x14FFAC`; with the patch, 1500 removals sent twice store 1503
+  entries, SA-MP's memory is untouched, and its lookup finds entries past 1000.
+- The real fixes.lua also ran in MoonLoader's own `lua51.dll` against that
+  samp.dll, both through the signature scanner and through the fallback table.
+
+## 2026-10-12: fastmap 0.2.5 - a reset pack's tiles outlive the frames that draw them
+
+(Built and held for testing, never published on its own: it ships in
+fastmap 0.2.6.)
+
+`fastmap.tiles.reset(key)` (0.2.0, for a pack's switch, an install or a
+removal) released the pack's tile textures at the next pump. Unlike an
+evicted tile - never one the last render drew - those may be in the last
+frame, and the overlay host paints a held frame again without the script
+re-rendering it (mimgui HOLD): a frame pointing at released textures, a
+use-after-free inside DXVK - the shape of the d3d9.dll+0x1A63E9 heap
+corruption, though not shown to be its cause. `fastmap.tiles` 0.2.1 takes a
+reset pack's textures off every table at once (nothing hands them out again)
+and parks them in a graveyard, freed at the first pump after a render that
+followed the drop, or after a second without one. An in-flight tile whose
+texture already exists is parked the same way (get() draws it before the
+next pump calls it resident). `tiles_test.lua`: 69 checks, both release
+paths.
+
+## 2026-10-12: fastmap 0.2.4 - detail tiles are opt-in upgrades
+
+The detail packs were fetched on their own the first time the map was zoomed
+in far enough (`fetchTilePack`, wired to `fastmap.tiles`' fetch). Now they
+are upgrades the player starts: Interface > Detail tiles has a row per pack
+with its own switch (`FastMap.TilesMap512`, `TilesHD512`, `TilesHD1024`, on
+by default so a pack 0.2.3 fetched keeps working) and Download with byte
+progress, a check (size, `tiles.check`, SHA-256 hashed 64 KB a slice between
+frames) and then the install over `<pack>.part`, a `<pack>.sha256` record,
+Update when the bytes are not the published ones, and Remove. The base
+overviews still come in on their own. The packs left `ASSETS` (the updater
+and the update window never see them) for `TILE_PACKS`, which pins each
+pack's URL, size and SHA-256; the 1024 px pack is served from
+`https://akacross.com/download?file=sa_map_hd_tiles_1024.pak` (verified
+byte for byte against the built pack, 5477b686...). `fastmap.tiles` 0.2.0:
+`reset(key)` drops a pack's tiles from the next pump (`tiles_test.lua`, 60
+checks). Checked in moondev with a fake downloader: a good pack installs and
+records its hash; a pack with one byte changed fails its checksum and
+installs nothing; the settings rows show Installed, Update and Download.
+
+## 2026-10-11: autologin 0.3.4 - a saved password can be fixed, and open.mp logins
+
+Released the same night as 0.3.3, on top of it.
+
+- Saving a password on the Save tab replaces the answer already saved for
+  that dialog (`accounts.saveAnswer`, accounts 0.1.1); the old code kept the
+  first answer saved for a dialog and ignored every later Save, so a wrong or
+  changed password could not be fixed in the menu.
+- A login dialog shown again after its saved answer was sent means the
+  server refused it: it is left to the player for the rest of the connection
+  instead of being answered (and hidden) again until the server kicks
+  (`accounts.nextAnswer` / `answerSent`, one session table per connection). A
+  duplicate show before the answer went out is covered by that answer.
+- The dialog response is sent with list item -1, as the client itself sends
+  for an input or password box: open.mp dropped the old 0 without a word, so
+  the login dialog never closed there. SA-MP ignores the field.
+- `logs\akacross.log` says why each login dialog was or was not answered
+  (name, server, dialog id; never the password).
+- Test: `lib/autologin/test/autologin_test.lua` (46 checks).
+
 ## 2026-10-11 releases
 
 Published to GitLab from the workspace: autobind 1.8.32b68 (beta, and
-promoted to main), autofps 0.5.3, autologin 0.3.3, badge 0.4.5, camera
+promoted to main), autofps 0.5.3, autologin 0.3.3 and then 0.3.4, badge 0.4.5, camera
 0.1.3, driving 0.1.9, fastmap 0.2.3, hitinformer 2.0.1, hud 1.4.50,
 keybinds 0.2.2, radio 2.2.1, scriptHelper 1.7, sensitivity 0.5.1,
 snipertoys 0.1.5, sprint 1.3, vstorage 0.1.7 and wanted 0.2.7. fastmap's two

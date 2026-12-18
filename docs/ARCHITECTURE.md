@@ -132,12 +132,10 @@ construction (`factionData` reads `Faction.activeFactions`) or using
   shows in a native `render*` window, not chat. **Do not add a
   `samp*`/`isSamp*`-that-connects call in the download phase** - it would
   re-couple downloading to SAMP.
-- **SAMP-API layer (b33)**: `RakLua`/`SF.lua` load at the top of the script,
-  skipped when `isSampfuncsLoaded()` (SAMPFUNCS/CLEO provide the API). They
-  and `sampapi` are an **end-user base-install prerequisite** - NOT in the
-  `dependencies` table, not downloaded. Loading them only *defines* the SAMP
-  API (no call), so the download phase stays SAMP-free. `moonloader.lua` and
-  `sampfuncs.lua` stay in `dependencies` (always needed).
+- **SA-MP API**: SAMPFUNCS + CLEO or moonsamp, an **end-user base-install
+  prerequisite**, never downloaded. `isSampfuncsLoaded()` is true under both;
+  main() stops without one. `moonloader.lua` and `sampfuncs.lua` stay in
+  `dependencies` (always needed).
 - **Atomic updates (b25)**: `core.updateScript` upgrades the release as one
   set - new entry + the release manifest's `files` list (update.json,
   lib-relative paths; falls back to the entry's own module+akacross set).
@@ -167,9 +165,3 @@ Plus a plain-luajit smoke that requires the full chain in entry order with
 Table constructors run at require time, so the smoke catches load-order
 regressions that static audits cannot.
 
-## Local third-party patches
-
-`lib/SFlua/player.lua:47` (`RefInput` -> `RefInputBox`) and
-`lib/SFlua/input.lua:17` (`dialog.` -> `input.`) fix upstream SF.lua typos
-that crashed every slash-command `sampSendChat`. An SFlua update will clobber
-these - re-apply if slash commands start crashing again.

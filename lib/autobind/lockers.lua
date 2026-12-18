@@ -1,36 +1,26 @@
 --[[
-    autobind.lockers - Black Market / Faction Locker subsystem split out of
-    autobind.lua. Loaded with require() into the same Lua state.
-
-    De-globalized: every function here is module-local; consumers reach the
-    public surface through the returned M table (entry: handleLockerDialog,
-    renderLockers; keybinds: handleLocker; features/chat:
-    createFarmerDialog, resetLockerProcessing). Shared state (`lockers`
-    runtime table, Lockers config, maxLockerKits, currentLockerType) still
-    lives in autobind.lua as globals and is read at call time - never bind
-    this module to a local named `lockers` (shadowing hazard).
-    Note: updateLockersPrices currently has no callers (dead, preserved).
+    autobind.lockers - Black Market / Faction Locker dialogs and menu. Shared
+    state (the `lockers` runtime table, Lockers config, maxLockerKits,
+    currentLockerType) is the entry's and read at call time: never bind this
+    module to a local named `lockers`. updateLockersPrices has no callers.
 ]]
 
-local M = { _VERSION = '0.4.2' }  -- 0.4.2: the kit bind is a row of the shared editor
+local M = { _VERSION = '0.4.5' }
 
 local logM = require('akacross.log')
 local logLockers = logM.scope('lockers')
 
-local scaleM = require('autobind.ui.scale') -- leaf module: safe to top-require regardless of entry load order
+local scaleM = require('autobind.ui.scale') -- leaf module: safe to top-require
 
--- autobind.features loads after this module in the entry sequence, so it
--- can't be top-required here; resolved on first use (a cache hit - every
--- caller runs long after all modules are loaded)
+-- autobind.features loads after this module: resolved on first use
 local featuresM
 local function features()
     featuresM = featuresM or require('autobind.features')
     return featuresM
 end
 
--- ui/widgets + ui/style also load after this module; likewise keybinds
--- top-requires THIS module (so we must not top-require it back - Lua 5.1
--- has no require cycle detection). All bound on first render, a cache hit.
+-- ui/widgets and ui/style load after this module, and keybinds top-requires
+-- it (Lua 5.1 has no require cycle detection): bound on first render.
 local getImGuiFontIcon, imguiRGBA, renderKit
 local function bindUiLibs()
     if not getImGuiFontIcon then
@@ -326,11 +316,8 @@ local function handleLocker(kitNumber, name, label)
     return false
 end
 
--- Word-group title matching: every group must contribute at least one plain
--- substring hit. Replaces the old Lua-pattern cfg strings - "[LSPD|FBI|ARES]"
--- was a single-CHARACTER class, which matched real titles by coincidence but
--- also false-positived (e.g. "FBI Warrant" has 'I'+' '+'W') and could
--- auto-respond to an unrelated dialog mid-processing.
+-- Every word group must contribute at least one plain substring hit (not a
+-- Lua pattern: "[LSPD|FBI]" would be a character class).
 local function titleHasWords(title, groups)
     if not groups then return false end
     for _, group in ipairs(groups) do
@@ -369,9 +356,7 @@ end
 local createLockerMenu -- forward declaration: renderLockers calls it, defined below
 local renderWipLocker  -- forward declaration: renderLockers calls it for `wip` tabs
 
--- Scaled locker-menu sizes. scaleM.v2 allocates an ImVec2, so these are built
--- once at load and rebuilt only when the UI scale changes (never per frame).
--- Kept module-local (de-globalization pass) rather than in the entry script.
+-- scaleM.v2 allocates an ImVec2: built at load, rebuilt only on a UI scale change.
 local lockerTabHeight, lockerKitComboWidth, lockerEdgePad, lockerTopGap, lockerColGap
 local function rebuildLockerSizes()
     lockerTabHeight     = scaleM.f(24)
@@ -383,15 +368,11 @@ end
 rebuildLockerSizes()
 scaleM.onRebuild(rebuildLockerSizes)
 
--- Tab widths are computed per frame to fill the row, so their size can't be a
--- fixed constant. Reuse two scratch ImVec2s instead of allocating every frame.
+-- Tab widths fill the row per frame; two scratch ImVec2s avoid allocating.
 local tabSizeScratch, weaponChildSize
 
--- Display metadata for the lockers we know about (tab order, icon, hint). Any
--- other locker present in the runtime `lockers` table still gets a tab - a
--- default icon, sorted after the known ones - so future lockers are automatic.
--- `wip` tabs have no runtime `lockers` data yet - they still appear (mocked up)
--- so the layout for planned lockers can be designed ahead of the data.
+-- Known lockers (tab order, icon, hint). Other lockers in the runtime table get
+-- a default tab after these; `wip` tabs appear without runtime data (mock-ups).
 local LOCKER_TAB_META = {
     BlackMarket   = {order = 1, icon = "STORE",       hint = "Buy weapons, ammo and armor."},
     FactionLocker = {order = 2, icon = "USER_SHIELD", hint = "Faction-issued gear (requires Faction mode)."},
@@ -399,9 +380,7 @@ local LOCKER_TAB_META = {
 }
 local DEFAULT_LOCKER_ICON = "SHOPPING_CART"
 
--- Ordered tab list, rebuilt only when the number of lockers changes - so adding
--- a locker to the config makes a new tab appear on its own, at no per-frame cost.
--- Known `wip` metas are appended even without runtime data (mock-up tabs).
+-- Rebuilt only when the locker count changes; known `wip` metas are appended.
 local tabList, tabListCount
 local function lockerTabs()
     local n = 0
@@ -464,8 +443,7 @@ local function renderLockers()
         currentLockerType[0] = 1
     end
 
-    -- Tab row: equal-width buttons that together fill the panel width (less a
-    -- right margin), however many lockers there are.
+    -- equal-width tab buttons filling the panel width less a right margin
     tabSizeScratch = tabSizeScratch or imgui.ImVec2(0, 0)
     local spacing = imgui.GetStyle().ItemSpacing.x
     local avail = imgui.GetContentRegionAvail().x - lockerEdgePad
@@ -481,7 +459,10 @@ local function renderLockers()
             imguiRGBA["ALTRED"], imguiRGBA["RED"], tab.wip and imguiRGBA["GREY"] or imguiRGBA["WHITE"], tabSizeScratch) then
             currentLockerType[0] = i
         end
-        if tab.wip then
+        -- (the text is built only while it is shown)
+        if not imgui.IsItemHovered() then
+            -- no tooltip
+        elseif tab.wip then
             imgui_funcs.CustomTooltip(string.format("%s {%06x}[work in progress]{%06x}\n%s",
                 tab.label, clr_YELLOW, clr_WHITE, tab.hint or ""))
         else
@@ -536,9 +517,7 @@ end
 
 local WEAPON_GRID_COLUMNS = 2
 
--- Display order for the grid: follow the combineGroups sequence first (keeps
--- related weapons adjacent as the list flows down the columns), then append
--- anything not placed by a group. Cached per item table (the config is static).
+-- Grid order: the combineGroups sequence first, then the rest. Cached per item table.
 local orderCache = setmetatable({}, {__mode = "k"})
 local function orderedItemIndices(items, combineGroups)
     local cached = orderCache[items]
@@ -564,11 +543,9 @@ local function orderedItemIndices(items, combineGroups)
     return order
 end
 
--- Weapon selection as an aligned multi-column list: each row is a checkbox with
--- its price right-aligned in the column (green for a cost, grey for free gear).
--- Filled column-major (top-to-bottom, then next column) so the grouped display
--- order stays contiguous down each column. Exclusive-group rules are enforced in
--- createCheckbox regardless of layout.
+-- Multi-column checkbox list, prices right-aligned (green cost, grey free),
+-- filled column-major so groups stay contiguous. createCheckbox enforces the
+-- exclusive groups.
 local function renderWeaponGrid(items, tbl, exclusiveGroups, maxSelections, combineGroups)
     local order = orderedItemIndices(items, combineGroups)
     local cols = WEAPON_GRID_COLUMNS
@@ -600,9 +577,8 @@ local function renderWeaponGrid(items, tbl, exclusiveGroups, maxSelections, comb
     imgui.Columns(1)
 end
 
--- Per-item price breakdown for the Kit Total tooltip. Built lazily (only while
--- hovered) and kept plain - no {colour} tokens - so it renders as clean
--- multi-line text through CustomTooltip's fast path.
+-- Built only while hovered; plain text (no {colour} tokens) for
+-- CustomTooltip's fast path.
 local function kitBreakdown(kit, items, totalPrice)
     local lines = {}
     for _, index in ipairs(kit) do
@@ -620,8 +596,8 @@ local function kitBreakdown(kit, items, totalPrice)
     return table.concat(lines, "\n")
 end
 
--- Selection count (left) + kit total (right) on one line, above the grid.
--- rightInset lines the total's right edge up with the weapon price column below.
+-- Selection count (left) and kit total (right); rightInset aligns the total
+-- with the price column.
 local function renderKitSummary(kit, items, maxSelections, totalPrice, rightInset)
     imgui.AlignTextToFramePadding()
     local selected = #kit
@@ -637,8 +613,7 @@ local function renderKitSummary(kit, items, maxSelections, totalPrice, rightInse
     if avail > totalW then
         imgui.SetCursorPosX(imgui.GetCursorPosX() + (avail - totalW))
     end
-    -- group the label so the WHOLE "Kit Total: $x" is one hover target, not
-    -- just the trailing price segment.
+    -- one hover target for the whole "Kit Total: $x"
     imgui.BeginGroup()
     imgui_funcs.TextColoredRGB(totalStr)
     imgui.EndGroup()
@@ -654,18 +629,19 @@ local function centeredGreyLine(text, w)
     imgui_funcs.TextColoredRGB(string.format("{%06x}%s", clr_GREY, text))
 end
 
--- Reserved panel to the right of the weapon grid: a faint placeholder holding
--- space for planned per-locker features (Black Market spawn-inside automation,
--- house-kit tools, ...). Purely cosmetic until those land.
+-- The panels' faint fill, made once (an ImVec4 per frame before).
+local panelTint
+-- Placeholder panel reserved for planned per-locker features.
 local reservedChildSize
 local function renderReservedPanel(name, w, h)
     reservedChildSize = reservedChildSize or imgui.ImVec2(0, 0)
     reservedChildSize.x = w
     reservedChildSize.y = h
 
-    imgui.PushStyleColor(imgui.Col.ChildBg, imgui.ImVec4(1, 1, 1, 0.03))
-    imgui.PushStyleVarFloat(imgui.StyleVar.ChildRounding, scaleM.f(6))
-    if imgui.BeginChild("##locker_reserved_" .. name, reservedChildSize, true) then
+    panelTint = panelTint or imgui.ImVec4(1, 1, 1, 0.03)
+    imgui.PushStyleColor(imgui.Col.ChildBg, panelTint)
+    imgui.PushStyleVar(imgui.StyleVar.ChildRounding, scaleM.f(6))
+    if imgui.BeginChild("##locker_reserved_" .. name, reservedChildSize, imgui.ChildFlags.Borders) then
         local innerW = w - imgui.GetStyle().WindowPadding.x * 2
         local heading = name == "BlackMarket" and "Spawn-inside" or "More features"
         imgui.SetCursorPosY(imgui.GetCursorPosY() + math.max((h - scaleM.f(52)) * 0.5, 0))
@@ -676,8 +652,10 @@ local function renderReservedPanel(name, w, h)
     imgui.EndChild()
     imgui.PopStyleVar()
     imgui.PopStyleColor()
-    imgui_funcs.CustomTooltip("Reserved for upcoming " ..
-        (name == "BlackMarket" and "Black Market spawn-inside features." or "kit features."))
+    if imgui.IsItemHovered() then   -- built only when shown
+        imgui_funcs.CustomTooltip("Reserved for upcoming " ..
+            (name == "BlackMarket" and "Black Market spawn-inside features." or "kit features."))
+    end
 end
 
 function createLockerMenu(name) -- assigns the forward-declared local above
@@ -687,8 +665,7 @@ function createLockerMenu(name) -- assigns the forward-declared local above
     local pageId = locker.currentKit or 1
     local kit = cfg["Kit" .. pageId]
     if not kit then
-        -- stale currentKit (e.g. persisted beyond maxKits): fall back to Kit 1,
-        -- which always exists, so downstream ipairs(kit) can't error.
+        -- stale currentKit (beyond maxKits): Kit 1 always exists
         pageId, kit = 1, cfg.Kit1
         locker.currentKit = 1
     end
@@ -718,15 +695,14 @@ function createLockerMenu(name) -- assigns the forward-declared local above
             Keybinds[name .. cfg.maxKits[0]] = {Toggle = new.bool(false), Keys = {VK_MENU, VK_V}, Types = {'KeyDown', 'KeyPressed'}}
         end
     end
-    imgui_funcs.CustomTooltip(string.format("Add another kit {%06x}(up to %d total).", clr_GREY, maxLockerKits))
+    if imgui.IsItemHovered() then imgui_funcs.CustomTooltip(string.format("Add another kit {%06x}(up to %d total).", clr_GREY, maxLockerKits)) end   -- built only when shown
 
     -- The kit's bind, as one row of the shared editor.
     renderKit(name .. pageId)
 
     imgui.Separator()
 
-    -- Two columns below: weapon selection (left) and a reserved panel (right)
-    -- held for planned per-locker features (Black Market spawn-inside, etc.).
+    -- weapon grid (left), reserved panel (right)
     local totalW    = imgui.GetContentRegionAvail().x - lockerEdgePad
     local reservedW = math.floor(totalW * 0.30)
     local weaponW   = totalW - reservedW - lockerColGap
@@ -745,7 +721,7 @@ function createLockerMenu(name) -- assigns the forward-declared local above
     weaponChildSize = weaponChildSize or imgui.ImVec2(0, 0)
     weaponChildSize.x = weaponW
     weaponChildSize.y = panelH
-    if imgui.BeginChild("##locker_weapon_panel", weaponChildSize, false) then
+    if imgui.BeginChild("##locker_weapon_panel", weaponChildSize) then
         renderWeaponGrid(locker.Items, kit, locker.ExclusiveGroups, locker.maxSelections, locker.combineGroups)
     end
     imgui.EndChild()
@@ -760,9 +736,10 @@ function renderWipLocker(tab) -- assigns the forward-declared local above
     wipChildSize.x = imgui.GetContentRegionAvail().x - lockerEdgePad
     wipChildSize.y = imgui.GetContentRegionAvail().y - lockerEdgePad
 
-    imgui.PushStyleColor(imgui.Col.ChildBg, imgui.ImVec4(1, 1, 1, 0.03))
-    imgui.PushStyleVarFloat(imgui.StyleVar.ChildRounding, scaleM.f(6))
-    if imgui.BeginChild("##locker_wip_" .. tab.key, wipChildSize, true) then
+    panelTint = panelTint or imgui.ImVec4(1, 1, 1, 0.03)
+    imgui.PushStyleColor(imgui.Col.ChildBg, panelTint)
+    imgui.PushStyleVar(imgui.StyleVar.ChildRounding, scaleM.f(6))
+    if imgui.BeginChild("##locker_wip_" .. tab.key, wipChildSize, imgui.ChildFlags.Borders) then
         local innerW = wipChildSize.x - imgui.GetStyle().WindowPadding.x * 2
         imgui.SetCursorPosY(imgui.GetCursorPosY() + math.max((wipChildSize.y - scaleM.f(90)) * 0.5, 0))
 

@@ -1,6 +1,138 @@
 {
     "entries": [
         {
+            "version": "1.8.32b82",
+            "date": "12/05/26",
+            "changes": [
+                "Checking for updates, the beta channel and the shared runtime have an Updates tab of their own, apart from the interface settings. It also says when the mod runs on an older copy of the shared runtime until it updates.",
+                "Telling when you are AFK comes from the shared runtime now, the same timer wanted and vstorage use. It works as before: 90 seconds without moving, firing, typing or driving.",
+                "The skin pictures in the settings come from a shared lookup that makes no garbage per picture drawn.",
+                "The buttons under the settings are the shared row every mod uses: Save, Reload, Reset and a new Close button, then Update, the mode and the leaf as before. Save and Reset still cover every configuration file.",
+                "Built on shared runtime 1.4.4."
+            ]
+        },
+        {
+            "version": "1.8.32b81",
+            "date": "12/03/26",
+            "changes": [
+                "The HUD elements, chat display, lockers and settings menus build far less garbage each frame, so there are fewer short stutters.",
+                "Built on shared runtime 1.4.3."
+            ]
+        },
+        {
+            "version": "1.8.32b80",
+            "date": "11/30/26",
+            "changes": [
+                "/ab errors on shares error reports with akacross.com so they can be fixed; /ab errors off stops it, and /ab errors test sends a test report. Reports are off until you turn them on, and the choice covers every akacross mod.",
+                "Error reporting moved into the shared runtime (1.4.2); errors are still written to logs\\autobind\\ either way."
+            ]
+        },
+        {
+            "version": "1.8.32b79",
+            "date": "11/29/26",
+            "changes": [
+                "Updates and repairs now come from updates.akacross.com, with GitHub as the fallback when it is down; GitLab is no longer used. Built on shared runtime 1.4.0."
+            ]
+        },
+        {
+            "version": "1.8.32b78",
+            "date": "11/29/26",
+            "changes": [
+                "Error reports go through the shared runtime's HTTPS client instead of a lane of their own.",
+                "The feature scan skips items that run every 50 ms or slower between their turns, and deathtrace no longer allocates memory every frame.",
+                "Built on shared runtime 1.3.0: the interface code uses the Dear ImGui 1.93.1 API and runs on whichever mimgui build you picked."
+            ]
+        },
+        {
+            "version": "1.8.32b77",
+            "date": "11/19/26",
+            "changes": [
+                "Built on shared runtime 1.2.0, so it runs on the shared runtime again instead of a pinned copy of 1.1.0."
+            ]
+        },
+        {
+            "version": "1.8.32b76",
+            "date": "11/18/26",
+            "changes": [
+                "Screen text (Offered To/From, Peds, Auto Find, Last Backup, Badge) always draws through ImGui. The renderer setting is gone; a saved choice is dropped.",
+                "Unchanged screen text costs nothing per frame, and the slower main-loop steps run 20 times a second instead of every frame.",
+                "Editing the screen text layout no longer allocates memory every frame.",
+                "Textdraws with a model preview read their colors correctly.",
+                "Keybinds: left and right Shift, Ctrl and Alt are separate keys, and a modifier on its own can be a bind.",
+                "Built on shared runtime 1.1.0: if a later runtime drops something this version needs, it keeps running on its own copy of the older files until it updates."
+            ]
+        },
+        {
+            "version": "1.8.32b75",
+            "date": "11/06/26",
+            "changes": [
+                "Settings > Display > Screen text > ImGui renderer draws the screen text through ImGui instead of the game renderer: smoothed edges and proper transparency, as hud's ImGui renderer."
+            ]
+        },
+        {
+            "version": "1.8.32b74",
+            "date": "11/01/26",
+            "changes": [
+                "Modify Time and Modify Weather work again: the server's time and weather no longer replace the ones you set.",
+                "Modify Time also holds when the server sets the world time."
+            ]
+        },
+        {
+            "version": "1.8.32b73",
+            "date": "11/01/26",
+            "changes": [
+                "Its screen text can be moved and edited in layout mode (/layout, or Edit all mods) without opening its menu first."
+            ]
+        },
+        {
+            "version": "1.8.32b72",
+            "date": "11/01/26",
+            "changes": [
+                "Edit all mods no longer shows two notices at the top of the screen: editing every mod's layout shows only the banner (Escape or /layout finishes), and the Done bar is for editing this mod's layout alone."
+            ]
+        },
+        {
+            "version": "1.8.32b71",
+            "date": "10/26/26",
+            "changes": [
+                "The akacross libraries it shares with the other akacross mods now update on their own, as Shared runtime in Interface > Updates: a fix to them no longer waits for a new version of this mod.",
+                "Fixed a rare crash in lua51.dll when a background task was cleaned up after the task that started it had finished.",
+                "The SetSpawnInfo memory patch at 0x460773 is no longer applied by autobind: fixes.lua applies it (CRestart::AddHospitalRestartPoint overflow), so keep fixes.lua installed for it."
+            ]
+        },
+        {
+            "version": "1.8.32b70",
+            "date": "10/16/26",
+            "changes": [
+                "Its menus and on-screen elements hide again while open.mp's in-game server browser (F9) is open with open.mp launcher 1.7, whose updated client was not recognised, so they drew over the browser.",
+                "With only on-screen elements up and no menu open, the game's pause, chat and dialog state is checked up to ten times a second instead of every frame."
+            ]
+        },
+        {
+            "version": "2.2.3",
+            "date": "10/16/26",
+            "changes": [
+                "The player and the settings window hide again while open.mp's in-game server browser (F9) is open with open.mp launcher 1.7, whose updated client was not recognised.",
+                "The player uses a little less time per frame while it is on screen."
+            ]
+        },
+        {
+            "version": "1.8.32b69",
+            "date": "10/14/26",
+            "changes": [
+                "Its menus and on-screen elements hide while open.mp's in-game server browser (F9) is open, instead of drawing over it, and come back when the browser closes.",
+                "The bike bind presses from the game's own tick: a fresh press of the pedal (bicycles) or of the lean (motorbikes) on every frame while the bind is held, instead of a timed press and release.",
+                "The keys autobind presses for you while farming and at a Sprunk machine are one press in one frame, instead of a hold and release over several."
+            ]
+        },
+        {
+            "version": "2.2.2",
+            "date": "10/14/26",
+            "changes": [
+                "The player and the settings window hide while open.mp's in-game server browser (F9) is open, instead of drawing over it, and come back when the browser closes."
+            ]
+        },
+        {
             "version": "1.8.32b68",
             "date": "10/11/26",
             "changes": [

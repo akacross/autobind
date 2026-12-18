@@ -1,69 +1,43 @@
 --[[
-    autobind.ui.menus - settings-window tab/menu renderers split out of
-    autobind.lua. Loaded with require() into the same Lua state.
-
-    De-globalized: every renderer is module-local; the entry binds `menusM`
-    and wires renderFunctions / settings tabs to menusM.render*.
-    Entry-script locals used by the Settings/Confirm tabs are injected via
-    M.init(core); SKINS_ATLAS co-moved (only renderSkins/renderNames use it).
-    UI-state globals (topMenuButtons, ...) still live in
-    autobind.lua.
+    autobind.ui.menus - the settings window and its tabs, the skins and names
+    editors and the ATM. Module-local renderers; the entry binds `menusM` and
+    wires renderFunctions and the settings tabs to menusM.render*. Entry
+    state comes through M.init(core).
 ]]
 
-local M = { _VERSION = '0.4.0', _COMPAT = '0.4.0' }  -- 0.4.0: the update window is akacross.update_ui's (banner, Interface section)
+local M = { _VERSION = '0.4.7', _COMPAT = '0.4.0' }
 
--- render-path locals: every renderer in this file runs per frame while its
--- window is open; resolving imgui/imgui_funcs as globals on each of the
--- hundreds of calls per frame is wasted work (same cached instances the
--- dependency loop later injects into _G)
+-- Bound once: these renderers run every frame their window is open.
 local imgui = require('akacross.mimgui')
 local imgui_funcs = require('akacross.imgui_funcs')
--- cached (entry loads commands earlier); bound once so the many
--- "/<cmd>" label sites read clientCommands.<name>.cmd unchanged
+-- Bound once; label sites read clientCommands.<name>.cmd.
 local clientCommands = require('autobind.commands').clientCommands
--- ui/widgets + ui/style (entry loads both earlier); bound by name so the
--- render sites below read unchanged
+-- ui/widgets and ui/style, bound by name.
 local widgetsM = require('autobind.ui.widgets')
 local styleM = require('autobind.ui.style')
 local scaleM = require('autobind.ui.scale') -- Phase 2 inline sweep: scaleM.f() is a non-allocating scalar, safe on render paths
 local getImGuiFontIcon, createFontMenuElement = widgetsM.getImGuiFontIcon, widgetsM.createFontMenuElement
 local imguiRGBA, pivotTypes = styleM.imguiRGBA, styleM.pivotTypes
--- The update button's colour follows the update state, which is the only cue
--- that one is waiting. Bound here rather than read as a global: the entry
--- binds it as a local of its own, and that is not visible from this module.
+-- The update button's colour follows the update state (the only cue one is
+-- waiting).
 local updateButtonColor = styleM.updateButtonColor
 local editColor, comparePivots, findPivotIndex = styleM.editColor, styleM.comparePivots, styleM.findPivotIndex
--- The Display/Colors section: undoColor is autobind's own widget, and the
--- accent editors re-apply the theme through apply_custom_style, which is now a
--- one-line delegation into akacross.style.
+-- undoColor is autobind's own widget; apply_custom_style re-applies the theme
+-- through akacross.style.
 local undoColor, apply_custom_style = styleM.undoColor, styleM.apply_custom_style
--- The x where a colour row's caption starts, so the swatches line up in a
--- column. Same 195 vstorage and wanted use, for the same reason: these panels
--- sit next to each other and a different gutter reads as a different program.
+-- Where a colour row's swatch sits, so they line up (as in vstorage and wanted).
 local SWATCH_X = 195
 local setDonorGuardTime = require('autobind.vest').setDonorGuardTime -- cached (entry loads vest earlier)
---[[
-    akacross.style - the theme, and its section/card helpers.
-
-    Bound as `sharedStyleM` rather than `styleM` because `styleM` is
-    autobind.ui.style, which is still a real module: it owns the imguiRGBA
-    palette, the window chrome and undoColor. What it no longer owns is a
-    theme. Since ui/style.lua 0.3.0 its apply_custom_style is a one-line call
-    into THIS module, which takes autobind's accent as an argument.
-
-    That is also why `section` now draws in the user's accent instead of the
-    shared purple: the heading colour is derived when apply() runs, so there is
-    one accent per mod and it reaches the frame and the headings inside it
-    alike. Before, this window wore two.
-]]
+-- akacross.style - the theme and its section/card helpers, as `sharedStyleM`
+-- (`styleM` is autobind.ui.style: the imguiRGBA palette, the window chrome,
+-- undoColor). Headings follow autobind's accent through apply().
 local sharedStyleM = require('akacross.style')
 local editorM = require('autobind.ui.element_editor') -- the text elements are edited on screen now
 local logM = require('akacross.log')
+local atlasRect = require('akacross.textures').atlasRect
 
--- Short-TTL caches for per-frame data-model rebuilds (UI plan Phase C):
--- these windows rebuilt + sorted their lists EVERY frame; 250 ms staleness
--- is imperceptible in a settings window and, unlike dirty flags, cannot
--- miss a mutation site.
+-- Short-TTL caches (250 ms) for lists rebuilt and sorted per frame: invisible in
+-- a settings window, and unlike dirty flags they cannot miss a mutation.
 local listCache = {}
 local function cachedList(key, ttl, build)
     local now = os.clock()
@@ -96,21 +70,10 @@ function M.init(core)
 end
 
 
---[[
-    The skin atlas, and why its size is 4096x4096 when the artwork is
-    4012x3928.
-
-    A mipmapped D3D9 texture with a non-power-of-two dimension is decompressed
-    AND RESCALED when it is created - that rescale, not the DXT decode, is the
-    cost, and it is what made opening the Skins window hitch. The maps and the
-    fastmap icon strip were padded to POT for exactly this reason (the strip
-    measured 73 ms at 4096x68 against ~4 ms once padded); the skin atlas was
-    the one left behind.
-
-    The pixels are unchanged and still start at the top-left - the padded
-    region is transparent - so every cell keeps its position and only these
-    denominators move, because the UVs are x/W and y/H.
-]]
+-- The skin atlas is padded to 4096x4096 (the artwork is 4012x3928): a mipmapped
+-- D3D9 texture with a non-power-of-two side is decompressed and rescaled at
+-- creation. The pixels start top-left, so the cells stay put; only these
+-- denominators changed (UVs are x/W, y/H).
 local SKINS_ATLAS = {
     atlas_sizes = { { 4096, 4096 } },
     cell_size = { 165, 300 },
@@ -121,11 +84,12 @@ local SKINS_ATLAS = {
 local skinImageSizeVec = imgui.ImVec2(0, 0)
 local skinUv0 = imgui.ImVec2(0, 0)
 local skinUv1 = imgui.ImVec2(1, 1)
+local skinNoBg = imgui.ImVec4(0, 0, 0, 0)
 
 -- tint nil draws the skin at full colour.
 local function drawSkinImage(id, tint)
     if imguiTextures.skins == nil then return end
-    local u0, v0, u1, v1 = getTextureRect(SKINS_ATLAS, tonumber(id))
+    local u0, v0, u1, v1 = atlasRect(SKINS_ATLAS, tonumber(id))
     if not (u0 and v0 and u1 and v1) then return end
     if perfStats and perfStats.enabled then
         if perfStats.skinImageLimit and perfStats.skinImages >= perfStats.skinImageLimit then
@@ -137,12 +101,12 @@ local function drawSkinImage(id, tint)
     skinImageSizeVec.x, skinImageSizeVec.y = skinImageSize.x, skinImageSize.y
     skinUv0.x, skinUv0.y = u0, v0
     skinUv1.x, skinUv1.y = u1, v1
-    imgui.Image(imguiTextures.skins, skinImageSizeVec, skinUv0, skinUv1, tint)
+    imgui.ImageWithBg(imguiTextures.skins, skinImageSizeVec, skinUv0, skinUv1, skinNoBg, tint)
 end
 
 local function skinGridColumns()
-    -- Reserve the scrollbar gutter even before it appears, so the column
-    -- count stays stable when a long list first opens.
+    -- Reserve the scrollbar gutter up front, so the column count holds when a
+    -- long list first opens.
     local width = imgui.GetContentRegionAvail().x - imgui.GetStyle().ScrollbarSize
     return math.max(1, math.floor((width + scaleM.f(6)) /
         (skinImageSize.x + scaleM.f(6))))
@@ -151,23 +115,17 @@ end
 local function placeSkinCell(x, y)
     imgui.SetCursorPosX(x)
     imgui.SetCursorPosY(y)
-    -- Clipped images still need layout space or the child cannot scroll to
-    -- its last row. Reset the cursor to draw over the reserved rectangle.
+    -- Clipped images still need layout space (or the child cannot scroll to its
+    -- last row): reserve it, then draw over it.
     imgui.Dummy(skinImageSize)
     imgui.SetCursorPosX(x)
     imgui.SetCursorPosY(y)
 end
 
---[[
-    LOGGING - the menu face of akacross.log, the same state /ab log changes.
-
-    One dropdown for what shows in chat, worded as what you will SEE rather
-    than the level names, and a checkbox per area for following one part of
-    the mod without drowning in the rest. Both go through the logger, which
-    saves on every change, so there is no Apply and nothing to lose on a
-    crash. moonloader.log gets errors and warnings whatever is chosen here,
-    and logs\akacross.log gets info and above as well (akacross.log 0.2.0).
-]]
+-- Logging: the menu face of akacross.log (the same state as /ab log). One
+-- dropdown for what shows in chat, worded as what you will see, and a checkbox
+-- per area. Saved on every change. moonloader.log always gets errors and
+-- warnings; logs\akacross.log info and above.
 local LOG_CHOICES = {
     [0] = 'Off',
     'Errors',
@@ -258,50 +216,20 @@ local function renderAutoBind()
     imgui.PopFont()
 end
 
---[[
-    THE DISPLAY TAB.
-
-    This was the tail of renderAutoBind - the UI-scale slider and the colour
-    editors sat underneath that page's feature toggles, so "how the mod looks"
-    and "what the mod does" shared one scroll. It is a tab of its own now, which
-    is also how the settings reach it: /ab editcolors opens this page directly
-    rather than the Autobind page with a scroll to the bottom.
-
-    Its own PushFont/PopFont pair, because it is no longer inside
-    renderAutoBind's.
-]]
+-- The Display tab: how the mod looks (UI scale, windows), apart from what it does.
+-- /ab editcolors opens it. Its own PushFont/PopFont pair.
 local function renderDisplay()
     imgui.PushFont(fontData.medium.ptr)
 
-    --[[
-        DISPLAY - the UI section, in the shape every other mod in the runtime
-        already uses.
-
-        vstorage, wanted and driving all lay their UI options out with
-        akacross.style's labelled()/endLabelled() gutter and group the colours
-        under their own heading. autobind used none of those: the scale slider
-        set its own PushItemWidth, its two buttons hung off a SameLine after it,
-        and the colours lived in a SEPARATE floating "Color Editor" window
-        opened by /ab editcolors - raw imgui.Begin, never registered with
-        akacross.window, positioned at a hard-coded unscaled ImVec2(10, 610)
-        that lands off-screen below 720p, and with a manual "Re-Apply Style"
-        button because nothing re-applied on change.
-
-        It is one section here now, laid out like its siblings.
-    ]]
+    -- Display, laid out like the sibling mods (akacross.style's labelled gutter).
     sharedStyleM.section("Display")
 
-    -- The shared Interface block every mod's menu draws: a pending scale
-    -- behind Apply/Revert, committed on the render thread before the next
-    -- frame (akacross.app: recompute, font re-bake, theme). autobind keeps its
-    -- wider range.
+    -- The shared Interface block: a pending scale behind Apply/Revert, committed
+    -- on the render thread before the next frame. autobind keeps its wider range.
     INTERFACE_OPTS.uiScale = Settings.uiScale
     interfaceM.render(INTERFACE_OPTS)
-    updateUiM.section(coreM.release)
 
-    -- recenter the openable menu windows (overlays keep their user-set HUD
-    -- position); the on-load clamp already prevents a hard off-screen lockout,
-    -- so this is a manual convenience.
+    -- Recenter the openable menu windows (overlays keep their HUD positions).
     if imgui.Button("Reset Windows") then
         for _, data in pairs(menu) do
             if data.pos and data.overlay and not data.overlay[0] then
@@ -314,33 +242,18 @@ local function renderDisplay()
     end
     imgui_funcs.CustomTooltip("Recenter the autobind menu windows (use if one is stuck off-screen).")
 
-    --[[
-        Whether a menu left open when you quit comes back open next launch.
-
-        sharedStyleM.toggle is the runtime's state-carrying checkbox - it
-        appends On/Off to the caption, which is the convention the sibling mods
-        use for anything whose state you want to read without hunting for the
-        tick. Its `id` argument is the ImGui id, so the caption can change with
-        the state without the widget losing identity.
-
-        The change takes effect at the NEXT launch by construction: the restore
-        happens once at startup (see Settings.restoreOpenWindows in the entry),
-        so the note says so rather than leaving the user to wonder why nothing
-        moved.
-    ]]
+    -- Whether a menu left open at quit reopens next launch (sharedStyleM.toggle:
+    -- On/Off in the caption; `id` keeps its identity). Takes effect next launch:
+    -- the restore happens once at startup.
     sharedStyleM.toggle("Reopen menus on launch", "abRestoreWins",
         Settings.restoreOpenWindows)
     imgui_funcs.CustomTooltip("On: a menu left open when you quit comes back open next launch.\nOff: autobind always starts with every menu closed.\nWhich windows were open is still recorded either way, so turning this\nback on restores what you had. Applies from the next launch.")
 
     renderLogging()
 
-    --[[
-        The text elements (Offered To/From, Peds, Auto Find, Last Backup,
-        Badge) are edited where they are drawn, not from rows here: while this
-        window is open each one is outlined and clicking it opens its own
-        panel beside it. "Edit screen text" does the same with this window out
-        of the way. See autobind.ui.element_editor.
-    ]]
+    -- The text elements (Offered To/From, Peds, Auto Find, Last Backup, Badge) are
+    -- edited where they are drawn: outlined while this window is open, clicked to
+    -- open their panel (autobind.ui.element_editor).
     sharedStyleM.section("Screen text")
     imgui.TextWrapped("Click any text on screen while this window is open to edit it, or drag it to move it.")
     if imgui.Button("Edit screen text") then editorM.open() end
@@ -350,28 +263,21 @@ local function renderDisplay()
 end
 
 --[[
-    COLORS - the accent, and the chrome derived from it.
-
-    Its own tab since b55. It was the second half of Display, and at the
-    window's 480px design height the last picker ("Text") sat under the fold
-    behind a scrollbar - on the one page whose whole job is to be looked at
-    while you change it. Four rows of scale and window options above six
-    colour rows is more than the page holds, and they are two different jobs
-    anyway: one decides how big the UI is, the other what colour it is.
-
-    Every editor re-applies the theme on change instead of leaving it to a
-    button, because akacross.style 0.3.0 takes the accent as an argument:
-    `main` IS the accent the whole window is themed from, so an edit that did
-    not re-apply left the picker and the window disagreeing until the user
-    found the button. Re-applying only when an editor actually returns true
-    keeps it off the idle path.
+    Colors: the accent and the chrome derived from it, on a page of its own
+    (Display had no room left above the fold). Every editor re-applies the
+    theme when it returns true: `main` IS the accent the window is themed
+    from.
 ]]
-local function renderColors()
-    imgui.PushFont(fontData.medium.ptr)
-
-    sharedStyleM.section("Colors")
-
-    local COLORS = {
+-- The rows are built once and again only when one of the six colour buffers
+-- is a different object (they are globals a reload may replace); the ids too.
+local colorRows
+local function colorRowsCurrent()
+    local r = colorRows
+    if r and r[1].buf == mainWindowColor and r[2].buf == titleBarWindowColor and r[3].buf == mainAltWindowColor
+        and r[4].buf == hoveredWindowColor and r[5].buf == activeWindowColor and r[6].buf == textWindowColor then
+        return r
+    end
+    r = {
         {buf = mainWindowColor,     key = "main",     label = "Accent",
          tip = "The colour the whole window theme is built from."},
         {buf = titleBarWindowColor, key = "titleBar", label = "Title bar",
@@ -385,17 +291,26 @@ local function renderColors()
         {buf = textWindowColor,     key = "text",     label = "Text",
          tip = "Caption colour on the chrome above."},
     }
+    for i = 1, #r do r[i].id = "##abClr_" .. r[i].key end
+    colorRows = r
+    return r
+end
 
+local function renderColors()
+    imgui.PushFont(fontData.medium.ptr)
+
+    sharedStyleM.section("Colors")
+
+    local COLORS = colorRowsCurrent()
     for i = 1, #COLORS do
         local c = COLORS[i]
-        -- Caption in the gutter, swatch at SWATCH_X - the order vstorage and
-        -- wanted use. AlignTextToFramePadding because the caption is plain text
-        -- next to a frame-height control; without it the label rides high.
+        -- Caption in the gutter, swatch at SWATCH_X; AlignTextToFramePadding, or
+        -- the label rides high beside a frame-height control.
         imgui.AlignTextToFramePadding()
         imgui.Text(c.label)
         imgui_funcs.CustomTooltip(c.tip)
         imgui.SameLine(scaleM.f(SWATCH_X))
-        if editColor("##abClr_" .. c.key, c.buf, Windows.colors[c.key], "", true) then
+        if editColor(c.id, c.buf, Windows.colors[c.key], "", true) then
             apply_custom_style(Windows.colors.main)
         end
         imgui_funcs.CustomTooltip(c.tip)
@@ -412,8 +327,8 @@ local function renderGuard()
         imgui.Text("Mode not found.")
         return
     end
-    -- Faction mode adds a guarded-colors badge line and a "Use Skins" toggle;
-    -- everything else is identical across modes, so it renders from one path.
+    -- Faction mode adds a guarded-colors line and a "Use Skins" toggle; the rest
+    -- renders from one path.
     local isFaction = mode == "Faction"
 
     imgui.PushFont(fontData.medium.ptr)
@@ -425,7 +340,7 @@ local function renderGuard()
     imgui_funcs.CustomTooltip("When this is disabled all features related to accepting vest requests will be disabled.")
 
     imgui.Text(string.format("Current Mode: %s", mode))
-    imgui_funcs.CustomTooltip(string.format("Mode is automatically detected but you can use /%s to switch the current mode.", clientCommands.changemode.cmd))
+    if imgui.IsItemHovered() then imgui_funcs.CustomTooltip(string.format("Mode is automatically detected but you can use /%s to switch the current mode.", clientCommands.changemode.cmd)) end   -- built only when shown
 
     if isFaction then
         imgui.SameLine()
@@ -560,20 +475,8 @@ end
 -- ---------------------------------------------------------------------------
 -- The status card
 -- ---------------------------------------------------------------------------
---[[
-    What the window is configuring, live, at the top of it - the pattern autofps
-    settled on and akacross.style.card now carries for every mod in this set:
-    the roleplay mode and the server.
-
-    It used to carry a status line naming the features "handed to other
-    scripts" (manual gearbox, speedometer, wanted list, fast map, vehicle
-    storage) through akacross.claims. Those were DELETED from autobind in the
-    split, not left to stand down, so the line only ever listed things autobind
-    no longer has. Gone with it; the card is one line tall.
-
-    Every string is cached on the value that decides it: the card's callbacks
-    run once per frame.
-]]
+-- The roleplay mode and the server, live (akacross.style.card). Strings cached
+-- on what decides them: the callbacks run every frame.
 local cardCache = {
     modeFor = nil, mode = 'AUTOBIND',
     serverFor = nil, server = '',
@@ -598,12 +501,7 @@ local function cardRight()
     return cardCache.server
 end
 
---[[
-    No onClick. The other mods' cards toggle the one thing the window is about;
-    this window is about thirty things and the mode is not a switch - cycling
-    it from a headline nobody expected to be a button would be a surprise, not
-    a shortcut.
-]]
+-- No onClick: the window holds thirty settings, and the mode is not a switch.
 local CARD = {
     title = cardTitle,
     right = cardRight,
@@ -611,32 +509,14 @@ local CARD = {
     tooltip = 'The roleplay mode this script is running in. Change it on the Autobind page.',
 }
 
---[[
-    THE SETTINGS WINDOW BODY.
+-- The settings window body: the status card, a tab bar over a measured body,
+-- and a labelled footer - the shape every mod draws. The tab bodies are
+-- renderAutoBind, renderGuard, lockersM.renderLockers, keybindsM.renderKeybinds
+-- and renderGroups.
 
-    WHAT THIS REPLACED. Four children at literal SetCursorPos offsets - a
-    column of five UNLABELLED square icon buttons, a 5x2 grid of tab buttons
-    with its own column/row/spacing arithmetic, a fixed-size page child, and a
-    one-button strip along the bottom - plus a dozen scaled layout constants in
-    the entry that all had to be rebuilt by hand on every UI-scale change.
-
-    It is what hud looked like before 1.4.38, and this is the same rebuild:
-    a status card, a real tab bar over a MEASURED body, and a labelled footer.
-    driving, wanted, vstorage, fastmap, reports and hud all draw this shape.
-
-    The tab bodies themselves are untouched - renderAutoBind, renderGuard,
-    lockersM.renderLockers, keybindsM.renderKeybinds and renderGroups are the
-    same functions the old grid called. Only the chrome around them changed.
-]]
-
---[[
-    Tab captions, built once rather than concatenated per button per frame.
-
-    The Factions/Families tab is the exception: its caption follows the roleplay
-    mode. It therefore carries an explicit `###` id, because ImGui keys a tab on
-    its LABEL - a caption that changes would be a brand new tab, and switching
-    mode would silently drop the user back to the first one.
-]]
+-- Tab captions, built once. The Factions/Families caption follows the mode, so
+-- it carries a `###` id (ImGui keys a tab on its label; a changed caption would
+-- be a new tab).
 local tabCaptionCache = {}
 
 local function tabCaption(button, mode)
@@ -650,17 +530,9 @@ local function tabCaption(button, mode)
     return cached
 end
 
---[[
-    ImGuiTabItemFlags_SetSelected, so `/ab lockers` can still open its tab.
-
-    commands.lua sets menu.Settings.pageId to jump straight to a page; under
-    the old custom buttons that WAS the selection. A real tab bar owns its own
-    selection, so the id becomes a REQUEST that is honoured for one frame.
-
-    Read off the enum rather than hard-coded, with the literal as the fallback
-    for a mimgui too old to carry it - a wrong value here would silently pin
-    the window to one tab, so it is worth the pcall.
-]]
+-- ImGuiTabItemFlags_SetSelected, so `/ab lockers` can open its tab: the tab bar
+-- owns the selection, and a page id becomes a one-frame request. From the enum,
+-- the literal as fallback (a wrong value would pin the window to one tab).
 local TAB_SET_SELECTED = 2
 do
     local ok, lib = pcall(function() return require('akacross.mimgui').lib end)
@@ -670,44 +542,23 @@ do
     end
 end
 
---[[
-    The page the next frame should switch to, or nil. Consumed once.
-
-    `lastDrawnPage` is what makes an EXTERNAL write to menu.Settings.pageId
-    still work: commands.lua sets it directly (`/ab lockers` -> page 3), and
-    under the old custom buttons that assignment WAS the selection. A real tab
-    bar owns its selection, so a pageId that no longer matches the tab actually
-    being drawn is read as "someone asked for this page" and honoured once.
-]]
+-- The page the next frame switches to, or nil (consumed once). A
+-- menu.Settings.pageId that no longer matches the drawn tab (`/ab lockers` sets
+-- it directly) is read as a request (`lastDrawnPage`).
 local pendingPage = nil
 local lastDrawnPage = nil
 
 --[[
-    THE WATERMARK
-
-    Name, version and copyright, dim, in the bottom-right corner of the
-    settings, update, skins and names windows. It exists so a screenshot
-    answers "which build is this?" without anyone having to ask - the update
-    window was the only place the version appeared, and it appeared there as a
-    row in a plan, not as something you could read off a picture.
-
-    Two short lines rather than one long one: it shares its band with a footer
-    row, and one line of this runs into the last button at the narrower window
-    sizes.
-
-    NOT the ATM window: 350x256 already overflows into a scrollbar, and its
-    buttons reach the corner.
-
-    Drawn LAST in each render function and positioned absolutely, so it costs
-    the layout nothing: nothing is drawn after it, and the cursor it moves is
-    about to be discarded. `small` is the 10pt face; the icon glyphs are merged
-    into it like every other, though this draws none.
+    The watermark: name, version and copyright, dim, bottom-right of the
+    settings, update, skins and names windows (not the ATM: no room), so a
+    screenshot says which build. Two short lines (it shares a band with a
+    footer row). Drawn last and absolutely positioned: it costs the layout
+    nothing. `small` is the 10pt face.
 ]]
 local WATERMARK_AUTHOR = '(C) 2026 akacross'
 local watermarkLines
 
--- built on first draw, not at load: scriptName/scriptVersion arrive with
--- M.init, which runs after this file is required
+-- Built on first draw: scriptName/scriptVersion arrive with M.init.
 local function watermarkText()
     if not watermarkLines then
         watermarkLines = {
@@ -718,14 +569,8 @@ local function watermarkText()
     return watermarkLines
 end
 
---[[
-    The room a footer has to leave the watermark.
-
-    Settings, Skins and Names have footers that stop well short of the right
-    edge, so the corner is already free. The update window's does not: its
-    buttons split the whole content width between them, and the watermark
-    landed on the last one. Its two footers subtract this first.
-]]
+-- The room a footer leaves for the watermark (the update window's footers span
+-- the full width and subtract this).
 local function watermarkWidth()
     local lines = watermarkText()
     imgui.PushFont(fontData.small.ptr)
@@ -737,52 +582,28 @@ local function watermarkWidth()
     return width + imgui.GetStyle().ItemSpacing.x * 2
 end
 
+local watermarkPos   -- one ImVec2 for the lines' positions (one per line per frame before)
 local function watermark()
     local lines = watermarkText()
+    watermarkPos = watermarkPos or imgui.ImVec2(0, 0)
     imgui.PushFont(fontData.small.ptr)
     local line = imgui.GetTextLineHeight()
-    -- ContentRegionMax, not GetWindowSize: it is already in the cursor's own
-    -- coordinates and already excludes a visible scrollbar. ScrollY puts the
-    -- block at the VISIBLE bottom of a window that scrolls, since SetCursorPos
-    -- is relative to the content origin and that origin scrolls away.
+    -- ContentRegionMax is in cursor coordinates and excludes a visible scrollbar;
+    -- ScrollY keeps the block at the visible bottom of a scrolling window.
     local right = imgui.GetWindowContentRegionMax().x
     local bottom = imgui.GetWindowHeight() - imgui.GetStyle().WindowPadding.y + imgui.GetScrollY()
     local top = bottom - line * #lines
     for i = 1, #lines do
         local text = lines[i]
-        imgui.SetCursorPos(imgui.ImVec2(right - imgui.CalcTextSize(text).x, top + line * (i - 1)))
+        watermarkPos.x, watermarkPos.y = right - imgui.CalcTextSize(text).x, top + line * (i - 1)
+        imgui.SetCursorPos(watermarkPos)
         imgui.TextDisabled('%s', text)
     end
     imgui.PopFont()
 end
 
---- Height for a tab body: measured, never guessed. akacross.style owns the
---- rule now - this was one of ten identical copies, and the hard-coded-278px
---- story that used to be written out above is in its comment.
+--- Height for a tab body: measured (akacross.style).
 local bodySize = sharedStyleM.tabBodySize
-
---[[
-    The footer, which is what the unlabelled side column became.
-
-    Every one of those five buttons was a bare glyph whose tooltip was the only
-    thing that said what it did. They are captioned buttons now, in the order
-    they are actually used, and the Update one keeps its status-driven colour
-    because that colour is the only indication an update is waiting.
-]]
-local FOOTER = {
-    {name = 'Save',   icon = 'SAVE',   label = 'Save',   tip = 'Write every configuration file.'},
-    {name = 'Reload', icon = 'SYNC',   label = 'Reload', tip = 'Re-read every configuration file, discarding unsaved changes.'},
-    {name = 'Reset',  icon = 'ERASER', label = 'Reset',  tip = 'Load the default configuration for every feature.'},
-}
-
-local footerCaptionCache = {}
-local function footerCaption(entry)
-    local cached = footerCaptionCache[entry.name]
-    if cached then return cached end
-    cached = ('%s %s'):format(getImGuiFontIcon(entry.icon), entry.label)
-    footerCaptionCache[entry.name] = cached
-    return cached
-end
 
 --- The side-button action of the same name, so the behaviour is not copied.
 local function sideAction(name)
@@ -800,6 +621,22 @@ local function runAction(name)
     end
 end
 
+local reloadCaption
+-- Save / Reload / Reset / Close (akacross.style). Save and Reset cover every
+-- configuration file, not just the settings. "Reset" keeps the row clear of
+-- the watermark.
+local settingsFooter = sharedStyleM.footer{
+    save = function() runAction('Save') end,
+    extra = function()
+        reloadCaption = reloadCaption or (getImGuiFontIcon('SYNC') .. ' Reload')
+        if imgui.Button(reloadCaption) then runAction('Reload') end
+        imgui_funcs.CustomTooltip('Re-read every configuration file, discarding unsaved changes.')
+    end,
+    reset = function() runAction('Reset') end,
+    resetLabel = 'Reset',
+    close = function() menu.Settings.window[0] = false end,
+}
+
 local drawFails = 0
 
 local function renderMainSettings()
@@ -814,21 +651,10 @@ local function renderMainSettings()
         pendingPage = menu.Settings.pageId
     end
 
-    --[[
-        Guarded INSIDE Begin/End rather than around it: an error thrown by a
-        page must not skip the EndChild/EndTabItem/EndTabBar that balance it.
-        Bounded reporting, because a page that faults faults every frame.
-    ]]
-    --[[
-        The font is pushed OUTSIDE the pcall for the same reason the Begins
-        are: a page that throws must not skip the PopFont that balances it, or
-        every frame after the first leaks a font-stack entry.
-
-        It also has to be pushed at all - the icon glyphs are merged into these
-        faces, not into ImGui's default one, so anything drawn outside a
-        PushFont renders every icon as the '?' fallback. That is what the old
-        side buttons were doing with their per-button PushFont.
-    ]]
+    -- The page runs in a pcall inside Begin/End (an error must not skip the
+    -- EndChild/EndTabItem/EndTabBar), with bounded reporting. The font is pushed
+    -- outside it, for the same balance - and must be pushed: the icon glyphs are
+    -- merged into these faces only (outside them every icon is '?').
     imgui.PushFont(fontData.medium.ptr)
     local ok, err = pcall(function()
         if imgui.BeginTabBar('##abTabs') then
@@ -836,11 +662,10 @@ local function renderMainSettings()
                 local button = topMenuButtons[i]
                 local flags = (pendingPage == button.id) and TAB_SET_SELECTED or 0
                 if imgui.BeginTabItem(tabCaption(button, mode), nil, flags) then
-                    -- The bar owns the selection; pageId follows it so the rest
-                    -- of the script can still ask which page is open.
+                    -- The bar owns the selection; pageId follows it.
                     menu.Settings.pageId = button.id
                     lastDrawnPage = button.id
-                    if imgui.BeginChild('##abBody' .. button.id, bodySize(), false) then
+                    if imgui.BeginChild('##abBody' .. button.id, bodySize()) then
                         if button.render then
                             local okPage, result = pcall(button.render, mode)
                             if not okPage then
@@ -864,19 +689,11 @@ local function renderMainSettings()
     end
 
     -- Outside every child, so it cannot be scrolled away from.
-    imgui.Separator()
-    for i = 1, #FOOTER do
-        if i > 1 then imgui.SameLine() end
-        if imgui.Button(footerCaption(FOOTER[i])) then runAction(FOOTER[i].name) end
-        imgui_funcs.CustomTooltip(FOOTER[i].tip)
-    end
+    settingsFooter()
 
-    -- The update button keeps its status colour: it is the only thing that
-    -- says an update is waiting without opening the menu.
+    -- The update button keeps its status colour.
     imgui.SameLine()
-    -- coreM, not `core`: the module table is handed in by M.init and kept
-    -- module-local. `core` is the entry's own name for it and is not visible
-    -- from here.
+    -- coreM: the module table M.init handed in.
     local release = coreM.release
     local updateIcon = (updateStatusIcons[release.status] or updateStatusIcons.idle)(true)
     if imgui_funcs.CustomButton(updateIcon .. ' Update', updateButtonColor(),
@@ -886,11 +703,7 @@ local function renderMainSettings()
     end
     imgui_funcs.CustomTooltip('Check for and install updates.')
 
-    --[[
-        The roleplay mode, which was a lone button in a child of its own along
-        the bottom. Same button, same cycle, now next to the rest of the footer
-        instead of in a strip that existed only to hold it.
-    ]]
+    -- The roleplay mode button, cycling, beside the rest of the footer.
     imgui.SameLine()
     if imgui.Button(mode ~= '' and mode or 'N/A') then
         if mode == 'Civilian' then
@@ -903,16 +716,7 @@ local function renderMainSettings()
     end
     imgui_funcs.CustomTooltip('The roleplay mode this script runs in. Cycles Civilian - Faction - Family.')
 
-    --[[
-        The leaf. It was the first of the five side buttons and the only one
-        that was not a config action, so it has no place among Save/Reload/
-        Reset - but it is a feature someone wrote on purpose, and dropping it
-        silently while tidying the chrome would be deleting it by accident.
-
-        Kept at the end of the row, still icon-only, still with its tooltip.
-        It is not a mystery button any more: everything beside it is captioned,
-        so this reads as the decoration it is.
-    ]]
+    -- The leaf, icon-only with its tooltip, at the end of the row.
     imgui.SameLine()
     if imgui_funcs.CustomButton(getImGuiFontIcon('CANNABIS'), Windows.colors.main,
             Windows.colors.hovered, Windows.colors.active, imguiRGBA['GREEN'], nil) then
@@ -930,22 +734,17 @@ function M.requestPage(id)
     pendingPage = id
 end
 
--- The update window and its changelog page are akacross.update_ui's now, over
--- the release (coreM.release): every mod draws the same one.
+-- The update window and its changelog page are akacross.update_ui's, over the
+-- release (coreM.release).
 
 --[[
-    SKINS AND NAMES WINDOWS
-
-    Both edit the logged-in username's profiles (autobind.skins and
-    autobind.names, on akacross.profiles) with one editor. A sidebar lists the
-    profiles - the highlighted one is what the vest check uses - and the panel
-    beside it edits the selected profile: a URL profile fetches its list
-    (read-only), a Manual profile is typed or picked. What differs between the
-    two is the KIND table below: its words, how a list is drawn, and the picker
-    (every skin, or the players online).
-
-    Faction mode's Skins window shows the built-in skins of the factions being
-    guarded instead, read-only, with a note saying exactly that.
+    Skins and names windows: both edit the logged-in username's profiles
+    (autobind.skins, autobind.names, on akacross.profiles) with one editor. A
+    sidebar lists the profiles (the highlighted one is what the vest check
+    uses); the panel edits the selected one - a URL profile fetches its list
+    (read-only), a Manual profile is typed or picked. What differs is the KIND
+    table below: its words, how a list is drawn, and the picker. Faction
+    mode's Skins window shows the guarded factions' built-in skins, read-only.
 ]]
 local skinsM = require('autobind.skins')
 local namesM = require('autobind.names')
@@ -976,9 +775,7 @@ local function newProfileUi(textSize)
     }
 end
 
--- Was its own truncate-and-copy; setBuffer (akacross.functions) is the same
--- clamp plus the zero-fill this one skipped, so the tail of a shortened
--- profile name no longer keeps the bytes of the longer one behind its NUL.
+-- setBuffer (akacross.functions): clamped and zero-filled.
 local function setProfileBuffer(buf, text)
     setBuffer(buf, tostring(text or ''))
 end
@@ -1075,7 +872,7 @@ local function drawSkinGrid(ids, selected, onToggle)
     local stepX = skinImageSize.x + scaleM.f(6)
     local stepY = skinImageSize.y + (skinSpacing[0] / 4) + scaleM.f(5)
     local dl = imgui.GetWindowDrawList()
-    local accent = imgui.GetColorU32Vec4(Windows.colors.main)
+    local accent = imgui.GetColorU32_Vec4(Windows.colors.main)
     for index, skinId in ipairs(ids) do
         local posX = startPos.x + ((index - 1) % columns) * stepX
         local posY = startPos.y + math.floor((index - 1) / columns) * stepY
@@ -1083,11 +880,11 @@ local function drawSkinGrid(ids, selected, onToggle)
         if imgui.IsRectVisible(skinImageSize) then
             if onToggle then
                 local isSelected = selected[tostring(skinId)] == true
-                imgui.PushIDInt(skinId)
+                imgui.PushID(skinId)
                 if imgui.InvisibleButton('##skincell', skinImageSize) then onToggle(skinId) end
                 imgui.PopID()
                 local hovered = imgui.IsItemHovered()
-                imgui_funcs.CustomTooltip(('Skin %d - click to %s'):format(skinId, isSelected and 'remove' or 'add'))
+                if imgui.IsItemHovered() then imgui_funcs.CustomTooltip(('Skin %d - click to %s'):format(skinId, isSelected and 'remove' or 'add')) end   -- built only when shown
                 imgui.SetCursorPosX(posX)
                 imgui.SetCursorPosY(posY)
                 local tint = nil
@@ -1097,11 +894,11 @@ local function drawSkinGrid(ids, selected, onToggle)
                     local a, b = imgui.GetItemRectMin(), imgui.GetItemRectMax()
                     skinCellMin.x, skinCellMin.y = a.x - 1, a.y - 1
                     skinCellMax.x, skinCellMax.y = b.x + 1, b.y + 1
-                    dl:AddRect(skinCellMin, skinCellMax, accent, scaleM.f(4), 15, scaleM.f(2))
+                    dl:AddRect(skinCellMin, skinCellMax, accent, scaleM.f(4), scaleM.f(2))
                 end
             else
                 drawSkinImage(skinId)
-                imgui_funcs.CustomTooltip('Skin ' .. skinId)
+                if imgui.IsItemHovered() then imgui_funcs.CustomTooltip('Skin ' .. skinId) end   -- built only when shown
             end
         end
     end
@@ -1131,7 +928,7 @@ local function drawNameChips(names, opts)
         else
             x = total
         end
-        imgui.PushIDStr(name)
+        imgui.PushID(name)
         chipSize.x, chipSize.y = w, 0
         if opts.onToggle then
             local isSelected = opts.selected[name] == true
@@ -1147,7 +944,7 @@ local function drawNameChips(names, opts)
                 if imgui_funcs.CustomButton('x', Windows.colors.mainAlt, imguiRGBA['RED'], imguiRGBA['RED'], Windows.colors.text, nil) then
                     opts.onRemove(name)
                 end
-                imgui_funcs.CustomTooltip('Remove ' .. name)
+                if imgui.IsItemHovered() then imgui_funcs.CustomTooltip('Remove ' .. name) end   -- built only when shown
             end
         end
         imgui.PopID()
@@ -1280,7 +1077,7 @@ local function renderProfileUserRow(K, current, viewing)
     local mod, ui = K.mod, K.ui
     imgui.AlignTextToFramePadding()
     imgui.Text('%s', getImGuiFontIcon('USER'))
-    imgui_funcs.CustomTooltip(K.Words .. ' profiles are stored per username.\nThe one you are logged in as is marked (you).')
+    if imgui.IsItemHovered() then imgui_funcs.CustomTooltip(K.Words .. ' profiles are stored per username.\nThe one you are logged in as is marked (you).') end   -- built only when shown
     imgui.SameLine()
     imgui.PushItemWidth(scaleM.f(190))
     if imgui.BeginCombo('##profuser', viewing == current and (viewing .. ' (you)') or viewing) then
@@ -1332,13 +1129,13 @@ end
 local function renderProfileSidebar(K, user, viewing)
     local mod, ui = K.mod, K.ui
     sharedStyleM.section('Profiles')
-    imgui_funcs.CustomTooltip(('The highlighted profile is the list autobind uses while you play as %s.'):format(viewing))
+    if imgui.IsItemHovered() then imgui_funcs.CustomTooltip(('The highlighted profile is the list autobind uses while you play as %s.'):format(viewing)) end   -- built only when shown
     local rowH = scaleM.f(24)
     local width = imgui.GetContentRegionAvail().x
     for index, p in ipairs(user.profiles) do
         local isActive = index == user.active
         profFullSize.x, profFullSize.y = width, rowH
-        imgui.PushIDInt(index)
+        imgui.PushID(index)
         local rowY = imgui.GetCursorPosY()
         if imgui.Selectable('##profile', isActive, 0, profFullSize) then
             mod.setActive(index, viewing)
@@ -1418,7 +1215,7 @@ local function renderProfileEditor(K, user, viewing)
         mod.setSource(p, 'manual')
         ui.showPicker = true
     end
-    imgui_funcs.CustomTooltip(('Pick %s yourself. The current list is kept as the starting point.'):format(K.words))
+    if imgui.IsItemHovered() then imgui_funcs.CustomTooltip(('Pick %s yourself. The current list is kept as the starting point.'):format(K.words)) end   -- built only when shown
 
     if p.source == 'url' then
         local label = getImGuiFontIcon('DOWNLOAD') .. ' Fetch'
@@ -1497,10 +1294,10 @@ local function renderProfileEditor(K, user, viewing)
         setClipboardText(text)
         profileNote(K, K.Words .. ' copied.')
     end
-    imgui_funcs.CustomTooltip('Copy the ' .. K.words)
+    if imgui.IsItemHovered() then imgui_funcs.CustomTooltip('Copy the ' .. K.words) end   -- built only when shown
 
     imgui.Separator()
-    if imgui.BeginChild('##proflist', imgui.ImVec2(0, 0), false) then
+    if imgui.BeginChild('##proflist', imgui.ImVec2(0, 0)) then
         local items = profileItems(K, p)
         if p.source == 'manual' and ui.showPicker then
             K.drawPicker(K, p)
@@ -1524,12 +1321,12 @@ local function renderProfileWindow(K)
     end
     imgui.Spacing()
 
-    if imgui.BeginChild('##profsidebar', imgui.ImVec2(scaleM.f(PROFILE_SIDEBAR_W), 0), false) then
+    if imgui.BeginChild('##profsidebar', imgui.ImVec2(scaleM.f(PROFILE_SIDEBAR_W), 0)) then
         renderProfileSidebar(K, user, viewing)
     end
     imgui.EndChild()
     imgui.SameLine()
-    if imgui.BeginChild('##profeditor', imgui.ImVec2(0, 0), false, imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
+    if imgui.BeginChild('##profeditor', imgui.ImVec2(0, 0), imgui.ChildFlags.None, imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
         renderProfileEditor(K, user, viewing)
     end
     imgui.EndChild()
@@ -1554,7 +1351,7 @@ local function renderFactionSkins()
     imgui.TextDisabled('%s', 'These are the skins the factions you guard use. They are built into autobind and are only checked when "Use Skins" is on; otherwise guarding goes by player colour.')
     imgui.PopTextWrapPos()
     imgui.Separator()
-    if imgui.BeginChild('##factionskins', imgui.ImVec2(0, 0), false) then
+    if imgui.BeginChild('##factionskins', imgui.ImVec2(0, 0)) then
         if #skinList.list == 0 then
             emptyHint('No faction is being guarded right now.')
         else
@@ -1569,7 +1366,7 @@ local function renderSkins()
     local mode = _str(Settings.mode)
     imgui.PushFont(fontData.medium.ptr)
     imgui.SetCursorPos(cursorMenuPos)
-    if imgui.BeginChild('##skinsbody', imgui.ImVec2(0, 0), false, imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
+    if imgui.BeginChild('##skinsbody', imgui.ImVec2(0, 0), imgui.ChildFlags.None, imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
         if mode == "Faction" then
             renderFactionSkins()
         else
@@ -1585,7 +1382,7 @@ end
 local function renderNames()
     imgui.PushFont(fontData.medium.ptr)
     imgui.SetCursorPos(cursorMenuPos)
-    if imgui.BeginChild('##namesbody', imgui.ImVec2(0, 0), false, imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
+    if imgui.BeginChild('##namesbody', imgui.ImVec2(0, 0), imgui.ChildFlags.None, imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse) then
         renderProfileWindow(namesKind)
         renderProfileConfirm(namesKind)
     end
@@ -1597,24 +1394,16 @@ end
 local renderATMTargetInput -- forward declaration: renderATM calls it, defined below
 
 -- --------------------------------------------------------------------------
--- ATM helpers (NEW)
+-- ATM helpers
 -- --------------------------------------------------------------------------
--- Disabled button colours. Local constants rather than imguiRGBA keys: these
--- are a widget state, not one of the mod's palette entries, and they never
--- scale, so there is nothing for rebuildScaledConstants to own.
+-- Disabled button colours (a widget state; they never scale).
 local ATM_DISABLED_BG   = imgui.ImVec4(0.24, 0.24, 0.26, 1)
 local ATM_DISABLED_TEXT = imgui.ImVec4(0.55, 0.55, 0.58, 1)
 local ATM_AMOUNT_HINT   = "{C86464}Enter a whole amount above 0."
 
---[[
-    The amount the three buttons act on, or nil when the box does not hold one.
-
-    Whole numbers only, and no sign or exponent: the field feeds a chat command
-    the server parses, and "1e3", "-50" and "12.5" are all things it would take
-    badly. Parsing here, once, is also what keeps the three call sites from
-    disagreeing about what counts as valid - they each had their own copy of
-    the test, which is how all three ended up with the same nil crash.
-]]
+-- The amount the three buttons act on, or nil when the box does not hold one:
+-- whole numbers only, no sign or exponent (it feeds a chat command). Parsed in
+-- one place for all three.
 local function atmAmount()
     local raw = _str(menu.ATM.inputAmount):trim()
     if raw == "" or raw:find("%D") then return nil end
@@ -1623,13 +1412,8 @@ local function atmAmount()
     return n
 end
 
---[[
-    Resolve a typed name to a connected player, at most once per 250 ms.
-
-    Single slot, invalidated by the query changing as well as by age, so editing
-    the box re-resolves on the next frame instead of showing the previous name's
-    verdict for a quarter second.
-]]
+-- Resolve a typed name to a connected player at most once per 250 ms; a single
+-- slot, invalidated by a changed query as well as by age.
 local atmTarget = {query = nil, stamp = 0, result = {}}
 local function atmTargetLookup(query)
     local now = os.clock()
@@ -1651,8 +1435,8 @@ local function atmTargetLookup(query)
     return found
 end
 
--- One send button, greyed and inert when the amount is not usable. Kept next to
--- atmAmount so the disabled look and the guard cannot drift apart.
+-- One send button, greyed and inert when the amount is not usable (beside
+-- atmAmount, so the look and the guard cannot drift).
 local function atmSendButton(label, enabled, color, hovered, active)
     if not enabled then
         imgui_funcs.CustomButton(label, ATM_DISABLED_BG, ATM_DISABLED_BG,
@@ -1663,31 +1447,11 @@ local function atmSendButton(label, enabled, color, hovered, active)
         imguiRGBA["WHITE"], atmBtnSize)
 end
 
---[[
-    CHANGED - the ATM body used to open its font scope outside the child and
-    close it inside (and vice versa for the medium font), call EndChild only on
-    the BeginChild success path, and allocate its child size every frame.
-
-    Three separate faults, one visible symptom:
-
-    1. EndChild inside the `if`. BeginChild pushes a window whatever it returns,
-       so it must always be matched - every other BeginChild in this file and in
-       lockers.lua already pairs it outside the branch; this was the one outlier.
-       When the child was clipped the parent's End() closed the child instead,
-       corrupting the window stack for every window drawn after the ATM.
-    2. Fonts crossing the child boundary. ui/style.lua's titlebar already
-       documents this: ImGui 1.92 snapshots stack sizes at Begin*/End* and
-       complains if they moved inside the scope. Pushing `large` before
-       BeginChild and popping it after, then pushing `medium` inside and popping
-       it after EndChild, trips that check in both directions, every frame.
-    3. PushFont(large) with no pop at all when BeginChild returned false, so the
-       font stack grew by one per frame and the rest of the UI drew large.
-
-    Both fonts are now pushed and popped wholly inside the child, and EndChild
-    is unconditional.
-]]
+-- The ATM body. EndChild is unconditional (BeginChild pushes a window whatever
+-- it returns), and both fonts are pushed and popped wholly inside the child
+-- (ImGui 1.92 checks stack sizes across Begin*/End*).
 local function renderATM()
-    local shown = imgui.BeginChild("##atm_content", atmChildSize, false,
+    local shown = imgui.BeginChild("##atm_content", atmChildSize, imgui.ChildFlags.None,
         imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoScrollWithMouse)
     if shown then
         imgui.PushFont(fontData.large.ptr)
@@ -1719,18 +1483,9 @@ local function renderATM()
         imgui.SetCursorPosX(scaleM.f(30))
         renderATMTargetInput()
 
-        --[[
-            CHANGED - each button used to do `tonumber(_str(...)) > 0` on the
-            raw field. tonumber returns nil for an empty or non-numeric box, and
-            `nil > 0` throws "attempt to compare nil with number" out of the
-            render callback. The draw is abandoned mid-child, so the unclosed
-            BeginChild and unpopped PushFont above turn one click on an empty
-            box into a corrupted frame for every window drawn after this one -
-            which is why the pairing above had to be fixed as well.
-
-            The amount is parsed once, validated once, and the buttons say why
-            they will not fire instead of failing silently or throwing.
-        ]]
+        -- Parsed and validated once (tonumber of an empty box is nil, and `nil > 0`
+        -- would throw out of the render callback); the buttons say why they will
+        -- not fire.
         local amount = atmAmount()
         local enabled = amount ~= nil
 
@@ -1748,8 +1503,7 @@ local function renderATM()
             sampSendChat("/atransfer " .. amount)
         end
 
-        -- Inline reason, in the space the buttons already reserve. Silence
-        -- while the box is empty: that is "not finished typing", not an error.
+        -- Silent while the box is empty ("not finished typing").
         local raw = _str(menu.ATM.inputAmount)
         if not enabled and raw ~= "" then
             imgui.SetCursorPosY(imgui.GetCursorPosY() + scaleM.f(6))
@@ -1787,19 +1541,8 @@ function renderATMTargetInput() -- assigns the forward-declared local above
             imgui.SetKeyboardFocusHere(0)
             menu.ATM._targetFocus[0] = false
         end
-        --[[
-            CHANGED - SetMouseCursor ran unconditionally, so while this field
-            held any text the I-beam was forced for the WHOLE frame, over every
-            window drawn after the ATM as well. It is now set from the field's
-            own hover state, after the item exists to be asked about.
-
-            NOTE for the cursor-handling overhaul: this is a per-frame ImGui
-            cursor-shape call and does not go through akacross.cursor. If the
-            overhaul takes ownership of the shape as well as the refcounts, this
-            line is one of its call sites - it is deliberately left as the
-            narrowest correct version rather than rewritten against an API that
-            does not exist yet.
-        ]]
+        -- The I-beam only while this field is hovered. A per-frame ImGui cursor
+        -- shape, outside akacross.cursor.
         imgui.InputText("##atm_target", menu.ATM.inputTarget, sizeof(menu.ATM.inputTarget))
         if imgui.IsItemHovered() then
             imgui.SetMouseCursor(imgui.MouseCursor.TextInput)
@@ -1819,20 +1562,9 @@ function renderATMTargetInput() -- assigns the forward-declared local above
                 imgui.TextColored(imgui.ImVec4(1, 0, 0, 1), "Disconnected.")
             end
         else
-            --[[
-                CHANGED - this walked all 501 player slots, calling
-                sampIsPlayerConnected and sampGetPlayerNickname on each, EVERY
-                frame that the box held a non-numeric string. Typing a name meant
-                ~1000 SA-MP API calls per frame for as long as the window stayed
-                open.
-
-                It now resolves at most once per 250 ms, through a single-slot
-                cache rather than this file's shared `cachedList`: that table is
-                keyed by fixed strings everywhere else and never evicts, so
-                keying it by a box the user types into would add an entry per
-                keystroke and hold them all for the session. There is one target
-                field, so one slot is the whole requirement.
-            ]]
+            -- Resolved at most once per 250 ms through a single-slot cache (not
+            -- the shared `cachedList`, which never evicts and would gain an entry
+            -- per keystroke).
             local match = atmTargetLookup(input_str)
             if match.id then
                 imgui.TextColored(imgui.ImVec4(0, 1, 0, 1), string.format("ID %d: %s", match.id, match.name))
@@ -1844,7 +1576,6 @@ function renderATMTargetInput() -- assigns the forward-declared local above
 end
 
 -- Entry-facing wiring points (renderFunctions / settings tabs).
--- renderATMTargetInput is internal-only, not exported.
 M.renderAutoBind = renderAutoBind
 M.renderDisplay = renderDisplay
 M.renderColors = renderColors

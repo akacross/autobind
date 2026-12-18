@@ -301,8 +301,7 @@ keep taking clicks, so the menus stay usable and there are never two pointers on
 screen. `all` is reserved for states where the game itself is not interactive, so
 taking input costs nothing.
 
-Guards whose MoonLoader/SAMPFUNCS function is missing are dropped at load, so the
-module works on a RakLua-only install. A script disables one globally via
+Guards whose MoonLoader/SAMPFUNCS function is missing are dropped at load. A script disables one globally via
 `setup({ guards = { spawned = false } })`; a single consumer may only *relax* one
 via `register(..., { guards = { dialog = false } })`.
 

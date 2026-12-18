@@ -1,29 +1,21 @@
 --[[
-    autobind.features - feature loops and dialog/event glue split out of
-    autobind.lua: autofind, sprunk spam, AFK check, dialog responses, the
-    functionsToRun schedule + listenToFunctions, vehicle-storage dialog, and
-    the sampev onSendCommand/onTogglePlayerSpectating/onCreate3DText
-    handlers (single slot each - this module owns them; do not redefine).
-
-    Self-sufficient at load time: gkeys is required directly (same cached
-    instance the dependency loop later injects as _G.gkeys).
-
-    De-globalized: everything is module-local; consumers go through the M
-    table. The entry binds `featuresM`; chat top-requires this module (it
-    loads later); commands/lockers load EARLIER in the entry sequence, so
-    they resolve it lazily on first use instead of top-requiring it.
-    dialogIds is exported as M.dialogIds for those consumers.
+    autobind.features - autofind, sprunk spam, the AFK tick, dialog responses,
+    functionsToRun + listenToFunctions, and the single sampev
+    onSendCommand/onTogglePlayerSpectating/onCreate3DText handlers (this module
+    owns them). commands/lockers load earlier and resolve this module lazily.
 ]]
 
 local sampev = require('samp.events')
 local gkeys = require('game.keys')
-local lockersM = require('autobind.lockers') -- cached (entry loads it earlier); NOT `lockers` - that's the entry's state table
-local captureM = require('autobind.capture') -- cached (entry loads it earlier); loop bodies for functionsToRun
-local vestM = require('autobind.vest') -- cached (entry loads it earlier); vest send/accept loop bodies
+local pad = require('akacross.pad')
+local lockersM = require('autobind.lockers') -- NOT `lockers`: that is the entry's state table
+local captureM = require('autobind.capture') -- loop bodies for functionsToRun
+local vestM = require('autobind.vest') -- vest send/accept loop bodies
 local keybindsM = require('autobind.keybinds') -- cached (entry loads it earlier); createKeybinds loop body
 
-local M = { _VERSION = '0.2.10' }  -- 0.2.10: NoRadio through core.setNoRadio (the game.radio claim)
+local M = { _VERSION = '0.2.14' }
 local loginM = require('akacross.login')
+local playerM = require('akacross.player')
 
 local logM = require('akacross.log')
 local logFeatures = logM.scope('features')
@@ -55,7 +47,7 @@ local function createAutoFind()
         goto skipAutoFind
     end
 
-    if not autofind.enable[0] or checkTimer(timers.Muted) or isPlayerAFK[0] then
+    if not autofind.enable[0] or checkTimer(timers.Muted) or playerM.isAfk() then
         goto skipAutoFind
     end
 
@@ -99,12 +91,7 @@ local function createSprunkSpam()
 
     local health = getCharHealth(ped) - hzrpHealth[0]
     if health == 100 then
-        safeThread("thread:features:1", function()
-            setGameKeyState(gkeys.player.ENTERVEHICLE, 255)
-            wait(0)
-            setGameKeyState(gkeys.player.ENTERVEHICLE, 0)
-            return
-        end)
+        pad.setKeyJustDown(gkeys.player.ENTERVEHICLE)
 
         usingSprunk[0] = false
         goto skipSprunkSpam
@@ -121,86 +108,12 @@ local function createSprunkSpam()
     end
 
     if sampGetPlayerSpecialAction(playerId) == 23 then
-        safeThread("thread:features:2", function()
-            setGameKeyState(gkeys.player.FIREWEAPON, 255)
-            wait(0)
-            setGameKeyState(gkeys.player.FIREWEAPON, 0)
-            return
-        end)
+        pad.setKeyJustDown(gkeys.player.FIREWEAPON)
 
         timers.Sprunk.last = currentTime
     end
 
     ::skipSprunkSpam::
-end
-
-local afkKeys = {
-    gkeys.player.GOLEFT_GORIGHT,
-    gkeys.player.GOFORWARD_GOBACK,
-    gkeys.player.ENTERVEHICLE,
-    gkeys.player.SPRINT,
-    gkeys.player.FIREWEAPON,
-    gkeys.player.CROUCH,
-    gkeys.player.LOOKBEHIND,
-    gkeys.player.WALK,
-    gkeys.player.JUMP
-}
-
-local initialAFKStart = true
-
-local function setAFKInactive(time)
-    isPlayerAFK[0] = false
-    timers.AFK.last = time
-    timers.AFK.sentTime = time
-end
-
-local function createAFKCheck()
-    local currentTime = os.clock()
-
-    if initialAFKStart then
-        setTimer(timers.AFK.timer, timers.AFK)
-        initialAFKStart = false
-        isPlayerAFK[0] = false
-        goto skipAFKCheck
-    end
-
-    if currentTime - timers.AFK.last >= timers.AFK.timer then
-        timers.AFK.last = currentTime
-        isPlayerAFK[0] = true
-        goto skipAFKCheck
-    end
-    
-    if currentTime - timers.AFK.sentTime <= timers.AFK.timeOut then
-        goto skipAFKCheck
-    end
-
-    if chatInputActive[0] then
-        if currentTime - timers.AFK.sentTime >= timers.AFK.timeOut then
-            setAFKInactive(currentTime)
-            goto skipAFKCheck
-        end
-    end
-
-    if isCharInAnyCar(ped) then
-        local vehid = storeCarCharIsInNoSave(ped)
-        if getCarSpeed(vehid) > 1.0 then
-            if currentTime - timers.AFK.sentTime >= timers.AFK.timeOut then
-                setAFKInactive(currentTime)
-                goto skipAFKCheck
-            end
-        end
-    end
-
-    for _, key in ipairs(afkKeys) do
-        if isButtonPressed(h, key) then
-            if currentTime - timers.AFK.sentTime >= timers.AFK.timeOut then
-                setAFKInactive(currentTime)
-                goto skipAFKCheck
-            end
-        end
-    end
-
-    ::skipAFKCheck::
 end
 
 local dialogConfigs = {
@@ -280,18 +193,11 @@ local dialogConfigs = {
     }
 }
 
--- SF.lua doesn't implement sampHasDialogRespond (upstream TODO), and its
--- client-side dialogs never emit a response RPC, so dialog responses are
--- unobservable there. Emulation for OUR dialogs: markDialogForResponse()
--- (called right after sampShowDialog at the four response-needing sites)
--- flips the freshly-shown dialog to serverside, so the stock client sends
--- the DialogResponse RPC on close; the entry's sampev.onSendDialogResponse
--- passes it to handleLocalDialogResponse, which records it and returns true
--- so the entry blocks the RPC (the server never showed these ids). The
--- hasDialogRespond shim below then feeds createDialogResponses unchanged.
--- Under real SAMPFUNCS none of this activates and hasDialogRespond is the
--- real API function (captured at load; nothing else read the old global
--- shim, so it is module-local now).
+-- SF.lua has no sampHasDialogRespond and its dialogs send no response RPC.
+-- For our dialogs, markDialogForResponse() makes the shown dialog serverside
+-- so the client sends DialogResponse on close; the entry's
+-- onSendDialogResponse hands it to handleLocalDialogResponse, which records it
+-- and blocks the RPC. Under SAMPFUNCS none of this activates.
 local dialogShimActive = (sampHasDialogRespond == nil)
 local hasDialogRespond = sampHasDialogRespond
 local markedDialogs = {}
@@ -343,9 +249,7 @@ local functionsToRun = {
         name = "DownloadManager",
         func = function()
             if not downloads then return end
-            -- A downloads object without the pump methods (a mismatched
-            -- akacross.downloads) threw from here every 100ms. Pump what is
-            -- there; core.lua reports the missing half once, where it is used.
+            -- a mismatched akacross.downloads may lack the pump; core.lua reports it
             if downloads.isDownloading and type(downloads.updateDownloads) == 'function' then
                 downloads:updateDownloads()
             end
@@ -439,7 +343,7 @@ local functionsToRun = {
     {
         id = 9,
         name = "AFKCheck",
-        func = createAFKCheck,
+        func = playerM.afkTick,
         interval = 250 / 1000,
         lastRun = 0,
         enabled = true,
@@ -453,36 +357,9 @@ local functionsToRun = {
         interval = 500 / 1000,
         lastRun = 0,
         enabled = true,
-        -- NOT serverOnly: our dialogs (weather/radio lists, farmer prompts)
-        -- can be shown while disconnected (gamestate ~= 3), and with serverOnly
-        -- the poller never consumed their responses there - every button
-        -- appeared dead. Polling sampHasDialogRespond offline is harmless.
+        -- not serverOnly: our dialogs can show while disconnected, and their
+        -- responses must still be consumed
         serverOnly = false,
-        didFirstRun = false
-    },
-    {
-        id = 12,
-        --[[
-            All this entry used to do was decide whether the vehicle-storage
-            window should show itself while the chat box was open. That moved
-            to the `vstorage` mod, which polls it per frame rather than at
-            20 Hz - half a second is visible when the thing being tracked is a
-            chat box opening.
-
-            The entry SURVIVES because of its first line: `chatInputActive` is
-            read by the AFK check above, which has nothing to do with vehicles.
-            Deleting the whole thing would have left that flag frozen at
-            whatever it held when the feature was removed, and a player typing
-            in chat would have been marked AFK.
-        ]]
-        name = "ChatInput",
-        func = function()
-            chatInputActive[0] = sampIsChatInputActive()
-        end,
-        interval = 50 / 1000,
-        lastRun = 0,
-        enabled = true,
-        serverOnly = true,
         didFirstRun = false
     },
     {
@@ -519,60 +396,47 @@ for _, item in ipairs(functionsToRun) do
     item.label = "loop:" .. item.name -- precomputed: this loop runs every frame
 end
 
+-- The soonest an enabled item can be due. The list was walked on every game
+-- frame to notice a 50 ms chat check; nothing in it is finer than that.
+local nextListen = 0
+
 local function listenToFunctions()
     local currentTime = os.clock()
+    if currentTime < nextListen then return end
     local onServer = sampGetGamestate() == 3
+    local soonest = currentTime + 0.5
     for _, item in ipairs(functionsToRun) do
-        if item.enabled and (onServer or not item.serverOnly) and (currentTime - item.lastRun >= item.interval) then
-            local ok = safeCall(item.label, item.func)
-            if not ok then
-                item.errorCount = (item.errorCount or 0) + 1
-                if item.errorCount >= 5 then
-                    logFeatures.error("%s disabled after repeated errors", item.name)
-                    item.enabled = false
+        if item.enabled then
+            local runs = onServer or not item.serverOnly
+            local due = item.lastRun + item.interval
+            if runs and currentTime >= due then
+                local ok = safeCall(item.label, item.func)
+                if not ok then
+                    item.errorCount = (item.errorCount or 0) + 1
+                    if item.errorCount >= 5 then
+                        logFeatures.error("%s disabled after repeated errors", item.name)
+                        item.enabled = false
+                    end
+                else
+                    item.errorCount = 0
                 end
-            else
-                item.errorCount = 0
-            end
 
-            if not item.didFirstRun then
-                item.didFirstRun = true
-                logFeatures.trace("%s started", item.name)
+                if not item.didFirstRun then
+                    item.didFirstRun = true
+                    logFeatures.trace("%s started", item.name)
+                end
+                item.lastRun = currentTime
+                due = currentTime + item.interval
+            elseif not runs then
+                -- Off the server this item does not run, and a due time in the
+                -- past would make the scan happen on every frame.
+                due = currentTime + item.interval
             end
-            item.lastRun = currentTime
+            if item.enabled and due < soonest then soonest = due end
         end
     end
+    nextListen = soonest
 end
-
---[[function sampev.onSendTakeDamage(senderID, damage, weapon, Bodypart)
-	if damage < 1 then
-        debugMessage("damage less than 1 skipping timer", true, true)
-		goto skipHealTimer
-	end
-
-    if (weapon >= 49 and weapon <= 54) or weapon == 255 then
-        debugMessage("Skipping Weapon ID: " .. weapon, true, true)
-        goto skipHealTimer
-    end
-
-
-    local currentTime = os.clock()
-	if _str(Settings.mode) == "Family" then
-		if family.preventHealTimer[0] then
-			if currentTime - timers.Point.last >= timers.Point.timer then
-				family.preventHealTimer[0] = false
-			else
-				debugMessage("Heal timer is prevented for 3 minutes after leaving the pointbounds.", true, true)
-				goto skipHealTimer
-			end
-		end
-	end
-
-    timers.Heal.last = currentTime
-
-    ::skipHealTimer::
-    return {senderID, damage, weapon, Bodypart}
-end]]
 
 function sampev.onSendCommand(command)
     logCommands.trace("sent %s", command)
@@ -582,8 +446,7 @@ function sampev.onSendCommand(command)
         return false
     end
 
-    -- Only our automatic request belongs to the login schedule. A player
-    -- typing during an object load must not have their command swallowed.
+    -- only our automatic request; a player's own /stats is never swallowed
     if command == "/stats" then
         if loginM.automaticStats() and loginM.loadingObjects() then
             loginM.blockStats()
@@ -595,7 +458,7 @@ function sampev.onSendCommand(command)
         end
     end
 
-    if isPlayerAFK[0] and not isPlayerSpectating[0] then
+    if playerM.isAfk() and not isPlayerSpectating[0] then
         logCommands.debug("AFK, not sending %s", command)
         loginM.blockStats()
         return false
@@ -638,13 +501,8 @@ function sampev.onCreate3DText(id, color, position, distance, testLOS, attachedP
     end
 end
 
--- Wiring points for the entry (listenToFunctions, handleLocalDialogResponse)
--- and for commands/lockers/chat (dialogIds, markDialogForResponse). The
--- create* loop bodies are functionsToRun-only and stay module-private, as do
--- dialogConfigs/afkKeys.
---
--- DialogVehicleStorage went to the `vstorage` mod; see lib/vstorage/driver.lua
--- for the intent machine that replaced it.
+-- Wiring for the entry and for commands/lockers/chat; the create* loop bodies
+-- stay private.
 M.dialogIds = dialogIds
 M.markDialogForResponse = markDialogForResponse
 M.handleLocalDialogResponse = handleLocalDialogResponse

@@ -24,7 +24,7 @@ storage's response timeout plus a three-second gap. Common delays, including
 mute, focus/AFK and dialogs, move the predicted storage reservation. It retries
 at the existing refresh interval until a real listing or empty-list reply is
 parsed. `First /wanted after login` is configurable from ten to sixty seconds.
-After a reply its existing refresh behavior resumes. Paraiso is unchanged.
+After a reply its existing refresh behavior resumes.
 
 User commands are no longer blocked by object loading. The existing autobind
 mute and AFK rules remain. `/stats` and `/ab detectmode` refuse a duplicate only
@@ -66,8 +66,6 @@ are tested with independent module instances.
   was introduced into the standalone storage release.
 - Config defaults live in the entries. The two defaults were added there and
   their controls added in settings modules, using the existing config system.
-- Paraiso wanted already sends a panel-toggle command (with bounded reopening
-  attempts); it is not a passive source. Its behavior was left unchanged.
 - Wanted was already 0.2.6 in both working and release copies. That explicitly
   requested version is retained, with a new changelog entry.
 - Standalone mods have no separate changelog files. Their existing aggregate
