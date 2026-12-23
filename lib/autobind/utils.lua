@@ -309,6 +309,7 @@ function toggleBind(name, bool)
 end
 
 function getSampVersion()
+    if require('akacross.platform').x64 then return "R5" end   -- ReSAMP is 0.3.7-R5, with no samp.dll
     local version = "unknown"
     local versions = {[0xFDB60] = "DLR1",  [0x31DF13] = "R1", [0x3195DD] = "R2", [0xCC4D0] = "R3",  [0xCBCB0] = "R4", [0xCBC90] = "R5"}
     local sampHandle = getModuleHandle("samp.dll")
