@@ -5,6 +5,13 @@ Autobind versions follow the
 project's `major.minor.revision` + prerelease scheme (e.g. `1.8.32b7` =
 1.8.32, beta 7).
 
+## [1.8.32b83] - 2026-12-25 - runs in the 64-bit game too
+
+### Added
+- autobind also runs in ReSAMP, the 64-bit game, from the same release: the
+  64-bit files are downloaded and repaired there, the 32-bit files here.
+  Nothing changes on 32-bit. Built on shared runtime 1.5.0.
+
 ## [1.8.32b82] - 2026-12-05 - an Updates tab of its own
 
 ### Changed

@@ -7,6 +7,26 @@ workspace's runtime and do not have separate release-history files, so this
 page records the current version inventory and shared changes without inventing
 per-mod version bumps.
 
+## 2026-12-25: runtime 1.5.0 and every mod on it runs in ReSAMP (not yet released)
+
+One tree now serves both games. `akacross.platform` (new, 0.3.0) says which
+one the mods run in; on 64-bit the libraries live in `lib64` and the release
+files are `update64.json` and `lib64/<mod>/manifest.lua` ([RELEASE.md](../RELEASE.md)).
+`akacross.deps` 0.14.0 and `akacross.updater` 0.7.0 refuse the other game's
+manifests and DLLs. A shared file that several mods miss at once is staged per
+script, so their repairs no longer clash. `imgui_funcs.loadFontIcons` keeps
+its range table until the atlas is built, which was what turned icons into
+question marks. The api stays 2.
+
+Versions: autobind 1.8.32b83, autologin 0.3.13, badge 0.4.14, driving 0.1.20,
+fastmap 0.2.16, hitinformer 2.1.7, hud 1.4.60, keybinds 0.2.11, Script-Helper
+1.15, sensitivity 0.5.9, sprint 1.4, vstorage 0.1.15 and wanted 0.2.15 here;
+radio 2.2.8, autofps 0.5.9 and snipertoys 0.2.2 in their own clones. They need
+runtime 1.5.0, so it ships first. camera did not change.
+
+**sprint 1.4.** The move speed is read through `akacross.platform`, so sprint
+runs in ReSAMP as well. On 32-bit it is the same address as before.
+
 ## 2026-11-29 releases: runtime 1.3.0 and every mod on the 1.93.1 API
 
 Runtime 1.3.0 ships `akacross.net` (net.dll: static libcurl over Schannel,

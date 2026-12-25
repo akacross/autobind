@@ -4,7 +4,7 @@
 ]]
 
 -- _COMPAT 0.2.3: writeTableStructure (an unused debug dumper) was removed.
-local M = { _VERSION = '0.2.5', _COMPAT = '0.2.3' }
+local M = { _VERSION = '0.2.6', _COMPAT = '0.2.3' }
 
 local logM = require('akacross.log')
 local logPlayer = logM.scope('player')
